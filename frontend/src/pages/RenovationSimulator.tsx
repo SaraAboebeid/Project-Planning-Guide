@@ -415,6 +415,16 @@ function assumptionValue(country: "SE" | "UK" | "BE", key: string): number | nul
 }
 
 /** Is this row still in flight - i.e. is a batch actively working on it? */
+/** Batches sent to the backend at the same time (see submitSlots). */
+const MAX_PARALLEL_SUBMITS = 2;
+/** Status checks kept failing although the batch may well have finished. */
+const LOST_CONTACT_MSG = "Could not reach the server to check this run - press retry to pick up its results.";
+/** The server no longer has the batch (404): retry has to simulate again. */
+const BATCH_GONE_MSG = "This run is no longer on the server - press retry to run it again.";
+/** Before 2026-11-27 every polling failure got this text, mostly with the batch
+ *  finished on the server - retry reconnects those too. */
+const LEGACY_LOST_MSG = "Lost contact with this simulation batch - re-run it.";
+
 function isBuildingRunning(b: RenovationCalcBuildingResult) {
   return b.status === "queued" || b.status === "running";
 }
@@ -1001,6 +1011,22 @@ export default function RenovationSimulator() {
   // visible to the second invocation.
   const initializedRef = useRef(false);
   const pollHandles = useRef<Record<string, ReturnType<typeof setInterval>>>({});
+  /* At most MAX_PARALLEL_SUBMITS batches in flight (2026-11-27). The RC model
+     runs inside the one backend process, so 15 batches at once are not faster
+     than 2 at a time (8 parallel: ~40 s each vs ~9 s alone) - they only pile up
+     long requests in the browser, which then starts rejecting the status polls
+     and the packages were marked failed although every run had finished. */
+  const submitSlots = useRef<{ active: number; queue: (() => void)[] }>({ active: 0, queue: [] });
+  const acquireSubmitSlot = () => new Promise<void>((resolve) => {
+    const s = submitSlots.current;
+    if (s.active < MAX_PARALLEL_SUBMITS) { s.active++; resolve(); }
+    else s.queue.push(() => { s.active++; resolve(); });
+  });
+  const releaseSubmitSlot = () => {
+    const s = submitSlots.current;
+    s.active = Math.max(0, s.active - 1);
+    s.queue.shift()?.();
+  };
 
   const packages = project.renovationCalcPackages;
 
@@ -1079,7 +1105,12 @@ export default function RenovationSimulator() {
   const pollBatch = useCallback((packageId: string, batchId: string) => {
     stopPoll(packageId);
     let consecutiveErrors = 0;
+    // One status request at a time per package: a 1 s interval that fired
+    // regardless stacked hundreds of pending requests while the backend was busy.
+    let inFlight = false;
     const tick = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const status = await api.simulationBatchStatus(batchId);
         consecutiveErrors = 0;
@@ -1114,25 +1145,30 @@ export default function RenovationSimulator() {
         if (status.buildings.every((b) => b.status !== "queued" && b.status !== "running")) {
           stopPoll(packageId);
         }
-      } catch {
+      } catch (err) {
         // A hiccup or two is normal and worth riding out, but a batch the
         // backend no longer knows about (404 after the sim database was reset)
         // never recovers - polling it forever just spins the Status column with
         // no way for the user to tell anything is wrong. Surface it instead.
+        // A 404 means the batch is gone (Retry re-runs it); anything else is a
+        // connection problem and Retry reconnects to the same batch.
         if (++consecutiveErrors >= 5) {
           stopPoll(packageId);
+          const gone = /^API 404/.test((err as Error)?.message ?? "");
           setProject({
             renovationCalcPackages: useWizardStore.getState().project.renovationCalcPackages.map((p) =>
               p.id !== packageId ? p : {
                 ...p,
                 buildings: p.buildings.map((b) => isBuildingSettled(b) ? b : {
                   ...b, status: "failed" as const,
-                  error: b.error ?? translate("Lost contact with this simulation batch - re-run it."),
+                  error: translate(gone ? BATCH_GONE_MSG : LOST_CONTACT_MSG),
                 }),
               }
             ),
           });
         }
+      } finally {
+        inFlight = false;
       }
     };
     tick();
@@ -1141,6 +1177,14 @@ export default function RenovationSimulator() {
   }, [stopPoll]);
 
   const submitBatch = useCallback(async (packageId: string, overrides: Record<string, number>, packageLabel: string | undefined, entries: GeoEntry[]) => {
+    // Waiting for a free slot counts as queued, so the row spins and the
+    // progress banner counts it, instead of reading "not run".
+    setProject({
+      renovationCalcPackages: useWizardStore.getState().project.renovationCalcPackages.map((p) =>
+        p.id === packageId ? { ...p, buildings: p.buildings.map((b) => ({ ...b, status: "queued" as const, error: null })) } : p
+      ),
+    });
+    await acquireSubmitSlot();
     try {
       // Which components this package replaces (windows; "replace"-mode build-ups),
       // read from the package itself - every caller stores it before submitting.
@@ -1184,6 +1228,8 @@ export default function RenovationSimulator() {
             : p
         ),
       });
+    } finally {
+      releaseSubmitSlot();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geometries, isUK, isBE, pollBatch]);
@@ -1300,6 +1346,18 @@ export default function RenovationSimulator() {
       // must never happen just because the page was opened. The fallback that
       // submits one now sits behind the explicit "Run baseline" button below.
       seedBaselineFromStep3();
+    }
+    // A package still waiting for a submit slot when the page was left was never
+    // sent: show it as not run (its Simulate / retry button) instead of a
+    // spinner nothing will ever stop.
+    const waiting = useWizardStore.getState().project.renovationCalcPackages
+      .filter((p) => !p.isBaseline && !p.batchId && p.buildings.some(isBuildingRunning));
+    if (waiting.length) {
+      const ids = new Set(waiting.map((p) => p.id));
+      setProject({
+        renovationCalcPackages: useWizardStore.getState().project.renovationCalcPackages.map((p) =>
+          ids.has(p.id) ? { ...p, buildings: p.buildings.map((b) => isBuildingRunning(b) ? { ...b, status: "idle" as const } : b) } : p),
+      });
     }
     // Resume polling for every package with a live batch that has not settled.
     // Keyed on "not settled" rather than "queued || running" so a package left
@@ -1842,6 +1900,19 @@ export default function RenovationSimulator() {
 
   function retryPackage(pkg: RenovationCalcPackage) {
     if (geometries.length === 0) return;
+    // The batch itself finished (or is still running) and only the page lost
+    // track of it: pick the results up again instead of simulating twice.
+    const lost = new Set([translate(LOST_CONTACT_MSG), translate(LEGACY_LOST_MSG), LEGACY_LOST_MSG]);
+    if (pkg.batchId && pkg.buildings.some((b) => b.status === "failed")
+        && pkg.buildings.every((b) => b.status !== "failed" || lost.has(b.error ?? ""))) {
+      setProject({
+        renovationCalcPackages: useWizardStore.getState().project.renovationCalcPackages.map((p) =>
+          p.id === pkg.id ? { ...p, buildings: p.buildings.map((b) => b.status === "failed" ? { ...b, status: "queued" as const, error: null } : b) } : p
+        ),
+      });
+      pollBatch(pkg.id, pkg.batchId);
+      return;
+    }
     let overrides: Record<string, number> = {};
     if (isUK || isBE) {
       const sel = pkg.selections[UK_TIER_SELECTIONS_KEY];

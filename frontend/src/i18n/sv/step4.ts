@@ -70,6 +70,10 @@ export const SV_STEP4: Record<string, string> = {
   // ── Page logic: names, status, optimiser input ──
   "Building {n}": "Byggnad {n}",
   "Lost contact with this simulation batch - re-run it.": "Kontakten med den här simuleringskörningen förlorades – kör den igen.",
+  "Could not reach the server to check this run - press retry to pick up its results.":
+    "Kunde inte nå servern för att kontrollera körningen – tryck på försök igen för att hämta resultaten.",
+  "This run is no longer on the server - press retry to run it again.":
+    "Körningen finns inte längre på servern – tryck på försök igen för att köra den på nytt.",
   "new": "ny",
   "custom": "egen",
   "no price": "inget pris",

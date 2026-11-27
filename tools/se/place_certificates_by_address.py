@@ -42,7 +42,7 @@ from pathlib import Path
 import duckdb
 import geopandas as gpd
 import requests
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "se"))
@@ -109,16 +109,37 @@ def address_points(codes: list[str]) -> dict[str, list]:
     return out
 
 
+def kommuner_in_area(city: dict) -> dict[str, str]:
+    """{municipality: code} for the city's municipalities that reach into its area.
+    Gothenburg lists 14 region municipalities for the property link, but only a
+    few of them overlap its bounding box - no point fetching the others' addresses."""
+    names = city.get("kommun_codes") or L._kommun_codes(city["region_kommuns"])
+    if city.get("kommun_codes"):
+        return dict(names)
+    lo, la, LO, LA = city["bbox4326"]
+    kfile = ROOT / "data" / "se" / "kommuner.json"
+    boxes = {k["name"]: k.get("bbox4326") for k in json.loads(kfile.read_text(encoding="utf-8"))} if kfile.exists() else {}
+
+    def overlaps(b):
+        return b is None or not (b[2] < lo or b[0] > LO or b[3] < la or b[1] > LA)
+    return {n: c for n, c in names.items() if overlaps(boxes.get(n))}
+
+
 def main() -> int:
     city_id = sys.argv[1]
     city = get_city(city_id)
-    files = [p for p in (ROOT / "assets" / f"buildings_{city_id}.json", ROOT / "frontend" / "public" / f"buildings_{city_id}.json") if p.exists()]
+    # Gothenburg is the original buildings.json and its certificate-linked outlines
+    # are the pre-built `footprints` table in the EPC database.
+    name = "buildings.json" if city_id == "gothenburg" else f"buildings_{city_id}.json"
+    files = [p for p in (ROOT / "assets" / name, ROOT / "frontend" / "public" / name) if p.exists()]
     fp_file = ROOT / "data" / "lm" / f"footprints_{city['slug']}.parquet"
-    if not files or not fp_file.exists():
+    fp_src = "footprints" if city_id == "gothenburg" else f"read_parquet('{fp_file.as_posix()}')"
+    if not files or (city_id != "gothenburg" and not fp_file.exists()):
         print(f"[cert-by-address] {city_id}: no building data / footprints - skipped")
         return 0
-    codes = list((city.get("kommun_codes") or L._kommun_codes(city["region_kommuns"])).values())
-    kommuner = list(city.get("kommun_codes") or city["region_kommuns"])
+    in_area = kommuner_in_area(city)
+    codes, kommuner = list(in_area.values()), list(in_area)
+    print(f"[cert-by-address] {city_id}: municipalities {', '.join(kommuner)}", flush=True)
 
     recs = json.loads(files[-1].read_text(encoding="utf-8"))
     con = duckdb.connect(str(EPC_DB), read_only=True)
@@ -132,11 +153,16 @@ def main() -> int:
     certs["addrs"] = certs["addrs"].map(lambda v: [str(x) for x in v] if v is not None else [])
 
     # ── which certificates still need a building ────────────────────────────────
-    linked = set(duckdb.sql(f"SELECT DISTINCT FormularId FROM read_parquet('{fp_file.as_posix()}') WHERE FormularId IS NOT NULL").df()["FormularId"].astype("int64"))
+    linked = set(con.execute(f"SELECT DISTINCT FormularId FROM {fp_src} WHERE FormularId IS NOT NULL").df()["FormularId"].astype("int64"))
     linked |= {e["formular_id"] for e in json.loads(OSM_SECTIONS.read_text(encoding="utf-8")).get(city_id, [])} if OSM_SECTIONS.exists() else set()
     linked |= {r[TAG] for r in recs if TAG in r}
     addr_of = {r.FormularId: {norm(x) for a in (r.addrs or []) for x in expand(a)} for r in certs.itertuples()}
     taken = {a for f in linked for a in addr_of.get(f, ())}
+    # Certificates the build already attached another way (the geocoded / property
+    # fallback in data_pipeline) show their addresses on a building with energy.
+    taken |= {norm(x) for r in recs if r.get("energy") is not None
+              for a in re.split(r"\s*\|\s*", r.get("cert_addresses") or r.get("all_addresses") or r.get("address") or "")
+              for x in expand(a)}
     todo = certs[~certs.FormularId.isin(linked)].copy()
     todo["dup"] = todo.FormularId.map(lambda f: bool(addr_of[f] & taken))
     todo = todo[~todo.dup].sort_values("issued", ascending=False)
@@ -185,7 +211,9 @@ def main() -> int:
     def group_key(r) -> str | None:
         return (r.get("cert_addresses") or r.get("all_addresses") or r.get("address")) if r.get("energy") is not None else None
 
-    report, changed = [], 0
+    lo, la, LO, LA = city["bbox4326"]
+    area = gpd.GeoSeries([box(lo, la, LO, LA)], crs=4326).to_crs(3006).iloc[0]
+    report, changed, outside = [], 0, 0
     for c in keep:
         addrs = sorted(addr_of[c.FormularId])
         my_count, located = entrance_counts(addrs)
@@ -196,6 +224,10 @@ def main() -> int:
         if not located:
             report.append({**row, "result": "review", "detail": "no Lantmäteriet address point for these addresses"}); continue
         if not mine:
+            # A region municipality's certificate whose entrances all lie outside the
+            # built area (Gothenburg's box cuts through Mölndal and Partille) is not missing.
+            if not any(area.contains(p) for a in addrs for p, _l in pts.get(a, [])):
+                outside += 1; continue
             report.append({**row, "result": "review", "detail": f"no building within {MAX_DIST_M:.0f} m of the entrances"}); continue
         give, notes = set(), []
         free = {i for i in mine if recs[i].get("energy") is None}
@@ -311,7 +343,7 @@ def main() -> int:
     tally = defaultdict(int)
     for r in report:
         tally[r["result"]] += 1
-    print(f"[cert-by-address] {city_id}: {len(keep)} unattached certificates -> {dict(tally)}; "
+    print(f"[cert-by-address] {city_id}: {len(keep)} unattached certificates ({outside} outside the area) -> {dict(tally)}; "
           f"{changed} building pieces updated; report {out.relative_to(ROOT)}")
     return 0
 

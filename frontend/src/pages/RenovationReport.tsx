@@ -3,7 +3,8 @@ import { api, type PvgisEstimate } from "../api/client";
 import { useNavigate } from "react-router-dom";
 import { useWizardStore, FACADE_ORIENTATIONS, type FacadeOrientation } from "../store/wizard";
 import { filterToBaselineShortlist } from "../utils/baselineShortlist";
-import { buildingUseLabel } from "../utils/useLabels";
+import { buildingUseLabel, buildingUseShort } from "../utils/useLabels";
+import { makeBuildingKeys } from "../utils/retrofitPriority";
 import { excludesHouseholdElectricity } from "../utils/energyTotals";
 import { climateGoalFor, assessAgainstGoal, assessBuildingsAgainstGoal, assessRating, isScorable, goalStatement, requiredPct, goalTitle } from "../config/climateGoals";
 import ClimateGoalPanel, { ClimateGoalInfo, ClimateGoalRatingPanel } from "../components/ClimateGoalPanel";
@@ -589,6 +590,54 @@ export default function RenovationReport() {
         <td>${t("Each renovation package simulated against that baseline for energy, cost and carbon.")}</td></tr>
   </tbody></table>`;
 
+    /* ── The Step 2 data table, as the user saw it ──────────────────────────
+       Same buildings and keys as Step 2 (makeBuildingKeys over the carried-
+       forward rows, else the address lookups), so Owner / Past renovations
+       entered there line up. Those two columns only appear when at least one
+       building has an entry. */
+    const isCadastral = (a: string | null | undefined, cad?: string | null) =>
+      !!a && ((!!cad && a.trim() === cad.trim()) || /^.+\s+\d+:\d+\s*$/.test(a.trim()));
+    const dataRows = (project.bboxRows.length
+      ? project.bboxRows.map((r) => ({
+          address: r.address, cadastral_id: r.cadastral_id, lat: r.lat, lon: r.lon, address_source: r.address_source,
+          use: r.building_use, year: r.year_built, height: r.height_m, floors: r.floors, footprint: r.footprint_m2,
+          energy: r.energy_kwh_m2, energyEstimated: r.energy_source === "tabula_estimate", eclass: r.epc_class,
+          era: r.tabula_period, uWall: r.u_wall, uWin: r.u_window, uRoof: r.u_roof,
+        }))
+      : (project.lookedUpBuildings.length ? project.lookedUpBuildings : project.lookedUpBuilding ? [project.lookedUpBuilding] : []).map((b) => ({
+          address: b.address, cadastral_id: null as string | null, lat: b.lat, lon: b.lon, address_source: null as string | null,
+          use: b.use_cat, year: b.year, height: b.height, floors: b.floors, footprint: b.footprint_m2,
+          energy: b.energy, energyEstimated: false, eclass: b.eclass,
+          era: b.tabula_period, uWall: b.tabula_u_wall, uWin: b.tabula_u_win, uRoof: b.tabula_u_roof,
+        })));
+    const dataKeys = makeBuildingKeys(dataRows);
+    const historyAll = project.buildingHistory ?? {};
+    const historyOf = (i: number) => historyAll[dataKeys[i]!];
+    const showOwner = dataRows.some((_, i) => !!historyOf(i)?.owner?.trim());
+    const showRenov = dataRows.some((_, i) => (historyOf(i)?.renovations?.length ?? 0) > 0);
+    const dash = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : esc(String(v)));
+    const dataBlock = !dataRows.length ? "" : `
+  <h2>${t("Available data")}</h2>
+  <p class="sub">${t("The buildings selected in Step 2 and what the data sources hold for each, as shown in the Step 2 table. ≈ marks an estimate, not a measurement.")}</p>
+  <table class="data"><thead><tr>
+    <th>${t("Address")}</th><th>${t("Use")}</th><th>${t("Year")}</th><th>${t("Height · floors")}</th><th>${t("Footprint (m²)")}</th>
+    <th>${project.country === "Sweden" ? t("Certificate energy") : t("Energy")} (kWh/m²)</th><th>${t("Energy class")}</th><th>${t("Era")}</th><th>${t("U wall · window · roof")}</th>
+    ${showOwner ? `<th>${t("Owner")}</th>` : ""}${showRenov ? `<th>${t("Past renovations")}</th>` : ""}
+  </tr></thead><tbody>
+  ${dataRows.map((r, i) => {
+    const h = historyOf(i);
+    const addr = r.address && !isCadastral(r.address, r.cadastral_id) ? r.address : t("Building {n}", { n: i + 1 });
+    const us = [r.uWall, r.uWin, r.uRoof];
+    const renov = (h?.renovations ?? []).slice().sort((a, b) => a.year - b.year)
+      .map((x) => `${esc(t(x.component))} ${x.year}${x.uValue != null ? ` (U ${x.uValue})` : ""}`).join("; ");
+    return `<tr><td>${esc(addr)}</td><td>${r.use ? esc(t(buildingUseShort(r.use))) : "—"}</td><td>${dash(r.year)}</td>
+      <td>${dash(r.height)}${r.floors != null ? ` · ${r.floors}` : ""}</td><td>${dash(r.footprint)}</td>
+      <td>${r.energy == null ? "—" : `${r.energyEstimated ? "≈ " : ""}${esc(String(r.energy))}`}</td><td>${dash(r.eclass)}</td><td>${dash(r.era)}</td>
+      <td>${us.every((u) => u == null) ? "—" : us.map(dash).join(" · ")}</td>
+      ${showOwner ? `<td>${dash(h?.owner?.trim())}</td>` : ""}${showRenov ? `<td>${renov || "—"}</td>` : ""}</tr>`;
+  }).join("")}
+  </tbody></table>`;
+
     const baselineChart = baselines.length
       ? `<p class="sub">${t("Energy use by end use, kWh/m²·yr.")}</p>${baselineChartHtml(PRINT_THEME)}`
       : "";
@@ -649,7 +698,7 @@ export default function RenovationReport() {
           + "</div>";
       }).join(""),
     ].join("");
-    const team = "Sara Abouebeid · Holger Wallbaum · Liane Thuvander · Elena Malakhatka";
+    const team = "Sara Abouebeid · Holger Wallbaum · Liane Thuvander · Elena Malakhatka · Taz Lodder";
 
     const bestBlock = (label: string, r: typeof simResults[0] | null | undefined, why: string) => {
       if (!r) return "";
@@ -705,12 +754,14 @@ export default function RenovationReport() {
   .fac-cap b { color:#0f172a; }
   .fac-list { margin:0; padding:6px 8px 7px 20px; font-size:8pt; color:#475569; }
   .fac-clean { padding:6px 8px; font-size:8pt; color:#15803d; }
-  .cover { background:#0d1117; color:#fff; border-radius:10px; padding:26px 30px; margin-bottom:14px; }
+  table.data { font-size:8.5pt; }
+  table.data td, table.data th { padding:4px 5px; }
+  .cover { background:#4A2E6B; color:#fff; border-radius:10px; padding:26px 30px; margin-bottom:14px; }
   .cover-logos { display:flex; align-items:center; gap:26px; margin-bottom:20px; }
   .cover-logos img { height:30px; width:auto; }
-  .cover-kicker { font-size:9pt; letter-spacing:2px; text-transform:uppercase; color:#8B6EAD; font-weight:800; }
+  .cover-kicker { font-size:9pt; letter-spacing:2px; text-transform:uppercase; color:#D9CCE8; font-weight:700; }
   .cover-title { font-size:23pt; font-weight:800; margin:5px 0 9px; line-height:1.12; }
-  .cover-meta { font-size:9.5pt; color:#94a3b8; }
+  .cover-meta { font-size:9.5pt; color:rgba(255,255,255,.72); }
   .prepared { font-size:9pt; color:#475569; margin:0 0 18px; }
   .prepared b { color:#0f172a; }
   .prepared .lbl { text-transform:uppercase; letter-spacing:.08em; font-size:7.5pt; color:#94a3b8; margin-right:8px; }
@@ -733,6 +784,8 @@ export default function RenovationReport() {
   <div class="prepared"><span class="lbl">${t("Prepared by")}</span><b>Chalmers Next Labs</b> — ${esc(team)}</div>
 
   ${funnelBlock}
+
+  ${dataBlock}
 
   <h2>${t("Baseline (as-built)")}</h2>
   <table><thead><tr><th>${t("Building")}</th><th>${t("Energy class")}</th><th>${t("Energy use")}</th><th>${t("Heating")}</th>${isUK ? `<th>${t("Gas per home")}</th>` : ""}</tr></thead><tbody>
