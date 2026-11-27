@@ -6,10 +6,14 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 import math
 import os
 import sys
+import threading
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 # ── API keys — supplied via environment variables (see .env.example) ─────────
 # Optional: load a local .env file when running outside Docker.
@@ -4333,17 +4337,82 @@ def _use_rc(country: Optional[str]) -> bool:
     return SIM_ENGINE == "rc" and (country or "").lower() == "se"
 
 
-def _rc_result(building: dict, country: str, epw_path: Path, wwr_override: Optional[float],
-               wwr_by_orientation: Optional[dict], envelope: dict, ext_kwargs: dict) -> dict:
-    """One building on the RC model, as a stored simulation result."""
-    from backend import rc_engine
+def _rc_overrides(wwr_override: Optional[float], wwr_by_orientation: Optional[dict],
+                  envelope: dict, ext_kwargs: dict) -> dict[str, Any]:
+    """The overrides rc_engine.simulate takes for one building."""
     ov: dict[str, Any] = {k: v for k, v in envelope.items() if v is not None}
     if wwr_override:
         ov["wwr_override"] = wwr_override
     if wwr_by_orientation:
         ov["wwr_by_orientation"] = wwr_by_orientation
     ov.update({k: v for k, v in (ext_kwargs or {}).items() if v is not None})
-    r = rc_engine.simulate(building, country, str(epw_path), ov, hourly=True)
+    return ov
+
+
+# RC runs in worker processes (2026-11-27). The model is pure Python (~0.4 s a
+# building, all CPU), so threads take turns on one core: a 14-building package
+# took ~9 s and every extra package running alongside slowed all of them. A
+# process pool spreads the buildings over the cores. RC_WORKERS=1 turns it off.
+_RC_POOL: Any = None
+_RC_POOL_LOCK = threading.Lock()
+
+
+def _rc_pool():
+    global _RC_POOL
+    with _RC_POOL_LOCK:
+        if _RC_POOL is None:
+            from concurrent.futures import ProcessPoolExecutor
+            n = int(os.environ.get("RC_WORKERS", "0") or 0) or max(1, min(6, (os.cpu_count() or 2) - 2))
+            _RC_POOL = ProcessPoolExecutor(max_workers=n) if n > 1 else False
+        return _RC_POOL or None
+
+
+def _rc_simulate_many(jobs: list[tuple[dict, str, str, dict]]) -> list[Any]:
+    """rc_engine.simulate for each (building, country, epw, overrides), in parallel
+    where the pool works. Each item is the result dict or the exception it raised."""
+    from backend import rc_engine
+    global _RC_POOL
+
+    def local(job):
+        try:
+            return rc_engine.simulate(job[0], job[1], job[2], job[3], hourly=True)
+        except Exception as exc:  # noqa: BLE001 — reported per building
+            return exc
+
+    pool = _rc_pool() if len(jobs) > 1 else None
+    if pool is None:
+        return [local(j) for j in jobs]
+    try:
+        futures = [pool.submit(rc_engine.simulate, b, c, e, ov, True) for b, c, e, ov in jobs]
+    except Exception as exc:  # noqa: BLE001 — broken/shut-down pool: run here instead
+        logger.warning("RC process pool unavailable (%s) — running in-process", exc)
+        with _RC_POOL_LOCK:
+            _RC_POOL = False
+        return [local(j) for j in jobs]
+    out: list[Any] = []
+    for job, fut in zip(jobs, futures):
+        try:
+            out.append(fut.result())
+        except Exception as exc:  # noqa: BLE001
+            from concurrent.futures.process import BrokenProcessPool
+            if isinstance(exc, BrokenProcessPool):
+                with _RC_POOL_LOCK:
+                    _RC_POOL = False
+                out.append(local(job))
+            else:
+                out.append(exc)
+    return out
+
+
+def _rc_result(building: dict, country: str, epw_path: Path, wwr_override: Optional[float],
+               wwr_by_orientation: Optional[dict], envelope: dict, ext_kwargs: dict,
+               r: Optional[dict] = None) -> dict:
+    """One building on the RC model, as a stored simulation result (r = an
+    rc_engine.simulate result already computed, e.g. by the process pool)."""
+    from backend import rc_engine
+    if r is None:
+        ov = _rc_overrides(wwr_override, wwr_by_orientation, envelope, ext_kwargs)
+        r = rc_engine.simulate(building, country, str(epw_path), ov, hourly=True)
     # Cooling stays out of the headline totals, as with EnergyPlus results (EPSM
     # drops the district-cooling column): the one-zone model, with no openable
     # windows, overheats far more than the real building. It remains in the
@@ -4370,6 +4439,8 @@ def _rc_store(rows: list[dict], country: str, city_id: Optional[str], package_id
     now = datetime.datetime.utcnow().isoformat() + "Z"
     for rb in rows:
         simdb.evict_queued(rb["lat"], rb["lon"], package_id)
+    jobs: list[tuple[dict, str, str, dict]] = []
+    prep_errors: dict[int, Exception] = {}
     for i, rb in enumerate(rows):
         simdb.insert({
             "lat": rb["lat"], "lon": rb["lon"], "address": rb["address"], "country": country,
@@ -4379,8 +4450,21 @@ def _rc_store(rows: list[dict], country: str, city_id: Optional[str], package_id
             "status": "queued", "submitted_at": now, "completed_at": None, "results": None, "error": None,
         })
         try:
+            ov = _rc_overrides(wwr_override, rb.get("wwr_by_orientation"),
+                               _envelope_overrides(rb["building"], country, req), rb.get("ext_kwargs") or {})
+        except Exception as exc:  # noqa: BLE001
+            prep_errors[i] = exc
+            ov = {}
+        jobs.append((rb["building"], country, str(epw_path), ov))
+    todo = [i for i in range(len(rows)) if i not in prep_errors]
+    sims = dict(zip(todo, _rc_simulate_many([jobs[i] for i in todo])))
+    for i, rb in enumerate(rows):
+        try:
+            r = prep_errors.get(i) or sims[i]
+            if isinstance(r, Exception):
+                raise r
             res = _rc_result(rb["building"], country, epw_path, wwr_override, rb.get("wwr_by_orientation"),
-                             _envelope_overrides(rb["building"], country, req), rb.get("ext_kwargs") or {})
+                             {}, {}, r=r)
             simdb.update_by_epsm_id(sim_id, idf_idx=i, status="completed",
                                     completed_at=datetime.datetime.utcnow().isoformat() + "Z", results=res)
         except Exception as exc:  # noqa: BLE001 — one odd outline must not sink the batch

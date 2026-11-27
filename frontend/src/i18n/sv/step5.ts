@@ -367,6 +367,9 @@ export const SV_STEP5: Record<string, string> = {
   "no components": "inga komponenter",
   "Generated": "Skapad",
   "Prepared by": "Utarbetad av",
+  "Available data": "Tillgängliga data",
+  "The buildings selected in Step 2 and what the data sources hold for each, as shown in the Step 2 table. ≈ marks an estimate, not a measurement.":
+    "Byggnaderna som valdes i steg 2 och vad datakällorna innehåller för var och en, som i tabellen i steg 2. ≈ markerar en uppskattning, inte ett mätvärde.",
   "Renovation packages tested": "Testade renoveringspaket",
   "Every package below was simulated against the as-built baseline above, on the same buildings.":
     "Varje renoveringspaket nedan simulerades mot nuläget ovan, på samma byggnader.",

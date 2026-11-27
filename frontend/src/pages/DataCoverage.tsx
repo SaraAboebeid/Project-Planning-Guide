@@ -736,6 +736,10 @@ function statusFromCoverage(count: number, total: number): Status {
 /* ─────────────────────────────────────────────
    Bbox data summary banner (multi-building mode)
 ───────────────────────────────────────────── */
+/* UTF-8 byte-order mark at the start of every CSV we download: without it Excel
+   reads the file in the Windows code page and å/ä/ö come out as Ã¥/Ã¤/Ã¶. */
+const CSV_BOM = "﻿";
+
 const BBOX_CSV_COLS: { key: keyof BuildingRecord; label: string }[] = [
   { key: "address",                     label: "Address" },
   { key: "cadastral_id",                label: "Cadastral ID" },
@@ -1274,7 +1278,7 @@ function BboxDataBanner({
     ];
     const header = allCols.map(c => c.label).join(",");
     const body   = rows.map(r => allCols.map(c => escape(r[c.key])).join(",")).join("\n");
-    const blob   = new Blob([`${header}\n${body}`], { type: "text/csv;charset=utf-8;" });
+    const blob   = new Blob([CSV_BOM, `${header}\n${body}`], { type: "text/csv;charset=utf-8;" });
     const url    = URL.createObjectURL(blob);
     const a      = document.createElement("a");
     a.href = url; a.download = `buildings_${bboxStats.count}.csv`; a.click();
@@ -1303,7 +1307,7 @@ function BboxDataBanner({
     ];
     const header = cols.map(c => c.label).join(",");
     const body   = rankedRows.map(({ r }) => cols.map(c => escape(r[c.key])).join(",")).join("\n");
-    const blob   = new Blob([`${header}\n${body}`], { type: "text/csv;charset=utf-8;" });
+    const blob   = new Blob([CSV_BOM, `${header}\n${body}`], { type: "text/csv;charset=utf-8;" });
     const url    = URL.createObjectURL(blob);
     const a      = document.createElement("a");
     a.href = url; a.download = `selected_${selected.size}_buildings.csv`; a.click();
@@ -1366,7 +1370,7 @@ function BboxDataBanner({
   function downloadTemplateCsv() {
     const header = "Address,Year,Energy (kWh/m²),U-Wall,Floors";
     const sample = "Herkulesgatan 38,1968,126,0.42,6";
-    const blob = new Blob([`${header}\n${sample}\n`], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([CSV_BOM, `${header}\n${sample}\n`], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

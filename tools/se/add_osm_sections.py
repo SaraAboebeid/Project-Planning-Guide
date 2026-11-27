@@ -99,7 +99,8 @@ def tabula_period(year: int) -> str:
 def main() -> int:
     city = sys.argv[1]
     entries = json.loads(CONFIG.read_text(encoding="utf-8")).get(city) or []
-    files = [p for p in (ROOT / "assets" / f"buildings_{city}.json", ROOT / "frontend" / "public" / f"buildings_{city}.json") if p.exists()]
+    name = "buildings.json" if city == "gothenburg" else f"buildings_{city}.json"
+    files = [p for p in (ROOT / "assets" / name, ROOT / "frontend" / "public" / name) if p.exists()]
     if not entries or not files:
         print(f"[osm-sections] {city}: nothing to add")
         return 0
