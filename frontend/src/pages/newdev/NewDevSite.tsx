@@ -5,11 +5,12 @@
  * The outline is all the energy model needs: walls, roof and windows follow
  * from it, exactly as for an existing building's footprint.
  */
-import { useEffect, useMemo, useState } from "react";
-import { MapContainer, TileLayer, Polygon, Polyline, CircleMarker, Tooltip, useMapEvents } from "react-leaflet";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { MapContainer, TileLayer, Polygon, Polyline, CircleMarker, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import type { LatLngTuple } from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { PenTool, Square, Trash2, X, Check, Building2 } from "lucide-react";
+import { PenTool, Square, Trash2, X, Check, Building2, Upload, Loader2 } from "lucide-react";
+import { api, type DesignImport } from "../../api/client";
 import { useWizardStore } from "../../store/wizard";
 import { countryCodeFromName, mapCenterFor } from "../../config/countryNav";
 import { USES } from "../../config/newDevelopment";
@@ -18,22 +19,55 @@ import { setWizardCanNext, setWizardNextError } from "../../components/wizardNav
 import { useT } from "../../i18n";
 import { useNewDev, StepHeader, Card, SectionTitle, Notice, NumField, inputStyle, fmt, newId, th, td, tdNum } from "./shared";
 
-type Tool = "none" | "outline" | "block";
+type Tool = "none" | "outline" | "block" | "import";
 
-/** A width × depth rectangle centred on a point, rotated `deg` clockwise from north. */
-function blockRing(lat: number, lon: number, widthM: number, depthM: number, deg: number): [number, number][] {
+/** Local metres (x east, y north) placed at a point, rotated `deg` clockwise. */
+function placeLocal(lat: number, lon: number, pts: [number, number][], deg: number): [number, number][] {
   const mx = 111_320 * Math.cos((lat * Math.PI) / 180), my = 110_540;
   const a = (deg * Math.PI) / 180;
-  const corners: [number, number][] = [[-widthM / 2, -depthM / 2], [widthM / 2, -depthM / 2], [widthM / 2, depthM / 2], [-widthM / 2, depthM / 2]];
-  return corners.map(([x, y]) => {
+  return pts.map(([x, y]) => {
     const xr = x * Math.cos(a) + y * Math.sin(a), yr = -x * Math.sin(a) + y * Math.cos(a);
     return [lon + xr / mx, lat + yr / my];
   });
 }
 
+/** A width × depth rectangle centred on a point, rotated `deg` clockwise from north. */
+function blockRing(lat: number, lon: number, widthM: number, depthM: number, deg: number): [number, number][] {
+  return placeLocal(lat, lon, [[-widthM / 2, -depthM / 2], [widthM / 2, -depthM / 2], [widthM / 2, depthM / 2], [-widthM / 2, depthM / 2]], deg);
+}
+
 function MapClicks({ onClick }: { onClick: (lat: number, lon: number) => void }) {
   useMapEvents({ click: (e) => onClick(e.latlng.lat, e.latlng.lng) });
   return null;
+}
+
+/** Fly to an imported design once its position is known. */
+function FitTo({ rings, token }: { rings: [number, number][][]; token: string }) {
+  const map = useMap();
+  useEffect(() => {
+    const pts = rings.flat();
+    if (!pts.length) return;
+    map.fitBounds(pts.map(([lon, lat]) => [lat, lon] as LatLngTuple), { padding: [60, 60], maxZoom: 18 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+  return null;
+}
+
+/** SWEREF 99 local zones, offered when a drawing's coordinates were not recognised. */
+const SWEREF_LOCAL: [number, string][] = [
+  [3007, "SWEREF 99 12 00 (Göteborg)"], [3008, "SWEREF 99 13 30 (Malmö)"], [3009, "SWEREF 99 15 00"],
+  [3010, "SWEREF 99 16 30"], [3011, "SWEREF 99 18 00 (Stockholm)"], [3012, "SWEREF 99 14 15"],
+  [3013, "SWEREF 99 15 45"], [3014, "SWEREF 99 17 15"], [3015, "SWEREF 99 18 45"],
+  [3016, "SWEREF 99 20 15"], [3017, "SWEREF 99 21 45"], [3018, "SWEREF 99 23 15"],
+];
+
+interface ImportState {
+  res: DesignImport;
+  file: File;
+  selected: Set<string>;
+  crsChoice: string;               // "auto" | "local" | "EPSG:…"
+  origin: { lat: number; lon: number } | null;   // where a by-hand placement goes
+  rotation: number;                // extra clockwise rotation, degrees
 }
 
 export default function NewDevSite() {
@@ -49,6 +83,61 @@ export default function NewDevSite() {
   const [satellite, setSatellite] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const isSweden = project.country === "Sweden";
+
+  /* ── Import from a drawing or model ── */
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [imp, setImp] = useState<ImportState | null>(null);
+  const [impBusy, setImpBusy] = useState(false);
+  const [impError, setImpError] = useState<string | null>(null);
+  const loadImport = async (file: File, crsChoice: string, prev?: ImportState | null) => {
+    setImpBusy(true); setImpError(null);
+    try {
+      const res = await api.importDesign(file, file.name, crsChoice, center.lon);
+      if (!res.outlines.length) throw new Error(res.warnings[0] ?? t("No building outlines were found in the file."));
+      const ids = new Set(res.outlines.map((o) => o.id));
+      // A drawing holds many closed shapes (rooms, plots, symbols): start with the
+      // largest. A model or map file is the buildings themselves: take them all.
+      const start = res.format === "dxf" ? [res.outlines[0]!.id] : [...ids];
+      const kept = prev ? [...prev.selected].filter((id) => ids.has(id)) : [];
+      setImp({ res, file, crsChoice, selected: new Set(kept.length ? kept : start),
+               origin: prev?.origin ?? null, rotation: prev?.rotation ?? 0 });
+      setTool("import");
+      setDraft([]);
+    } catch (e) {
+      setImpError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setImpBusy(false);
+    }
+  };
+  const impMode: "geo" | "anchor" | "manual" | null = !imp ? null
+    : imp.res.outlines.some((o) => o.lonlat) ? "geo" : imp.res.anchor ? "anchor" : "manual";
+  const preview = useMemo(() => {
+    if (!imp) return [];
+    const sel = imp.res.outlines.filter((o) => imp.selected.has(o.id));
+    if (impMode === "geo") return sel.filter((o) => o.lonlat).map((o) => ({ o, ring: o.lonlat! }));
+    if (impMode === "anchor") {
+      const a = imp.res.anchor!;
+      const [ox, oy] = a.origin_offset_m;
+      return sel.map((o) => ({ o, ring: placeLocal(a.lat, a.lon, o.local.map(([x, y]) => [x - ox, y - oy] as [number, number]), a.rotation_deg + imp.rotation) }));
+    }
+    if (!imp.origin) return [];
+    return sel.map((o) => ({ o, ring: placeLocal(imp.origin!.lat, imp.origin!.lon, o.local, imp.rotation) }));
+  }, [imp, impMode]);
+  const confirmImport = () => {
+    if (!imp || !preview.length) return;
+    const added: NewDevBuilding[] = preview.map(({ o, ring }, i) => ({
+      id: newId("bld"),
+      name: imp.res.format === "dxf" ? t("Building {n}", { n: buildings.length + i + 1 }) : o.name,
+      ring,
+      floors: o.floors ?? defaults.floors,
+      floorHeightM: o.floor_height_m ?? defaults.floorHeightM,
+      use: defaults.use,
+    }));
+    setBuildings([...buildings, ...added]);
+    setSelected(added[0]!.id);
+    setImp(null);
+    setTool("none");
+  };
 
   const buildings = nd.buildings;
   const setBuildings = (bs: NewDevBuilding[]) => update({ buildings: bs, sim: nd.sim });   // results go stale via inputSig
@@ -71,7 +160,9 @@ export default function NewDevSite() {
   };
 
   const onMapClick = (lat: number, lon: number) => {
-    if (tool === "block") {
+    if (tool === "import") {
+      if (imp && impMode === "manual") setImp({ ...imp, origin: { lat, lon } });
+    } else if (tool === "block") {
       addBuilding(blockRing(lat, lon, block.width, block.depth, block.rotation));
     } else if (tool === "outline") {
       setDraft((d) => [...d, [lon, lat]]);
@@ -125,6 +216,15 @@ export default function NewDevSite() {
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 14px", flexWrap: "wrap", borderBottom: "1px solid rgba(255,255,255,0.07)" }}>
           {toolBtn("outline", PenTool, "Draw outline")}
           {toolBtn("block", Square, "Place block")}
+          <button onClick={() => fileRef.current?.click()} disabled={impBusy}
+            title={t("A CAD drawing (DXF), a BIM model (IFC) or a GeoJSON map file")}
+            style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, padding: "6px 12px", borderRadius: 8, cursor: impBusy ? "wait" : "pointer",
+              background: tool === "import" ? "#A78DC5" : "rgba(255,255,255,0.05)", color: tool === "import" ? "#0b1220" : "rgba(255,255,255,0.8)",
+              border: `1px solid ${tool === "import" ? "#A78DC5" : "rgba(255,255,255,0.14)"}` }}>
+            {impBusy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />} {t("Upload drawing or BIM")}
+          </button>
+          <input ref={fileRef} type="file" accept=".dxf,.ifc,.geojson,.json" style={{ display: "none" }}
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void loadImport(f, "auto"); }} />
           {tool === "outline" && (
             <>
               <span style={{ fontSize: 12, color: "rgba(255,255,255,0.5)" }}>
@@ -158,7 +258,77 @@ export default function NewDevSite() {
             <input type="checkbox" checked={satellite} onChange={(e) => setSatellite(e.target.checked)} /> {t("Aerial photo")}
           </label>
         </div>
-        <div style={{ height: 460, cursor: tool === "none" ? undefined : "crosshair" }}>
+        {impError && <div style={{ padding: "10px 14px" }}><Notice tone="error">{impError}</Notice></div>}
+        {tool === "import" && imp && (
+          <div style={{ padding: "12px 14px", borderBottom: "1px solid rgba(255,255,255,0.07)", display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
+              <div style={{ fontSize: 13, color: "#fff", fontWeight: 600 }}>
+                {imp.res.file_name}
+                <span style={{ fontWeight: 400, color: "rgba(255,255,255,0.5)" }}>
+                  {" · "}{imp.res.format === "dxf" ? t("CAD drawing") : imp.res.format === "ifc" ? t("BIM model ({s})", { s: imp.res.schema ?? "IFC" }) : t("Map file")}
+                </span>
+              </div>
+              <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 11, color: "rgba(255,255,255,0.5)", width: 230 }}>
+                {t("Position on the map")}
+                <select value={imp.crsChoice} disabled={impBusy}
+                  onChange={(e) => void loadImport(imp.file, e.target.value, imp)} style={{ ...inputStyle, padding: "5px 7px" }}>
+                  <option value="auto">{t("From the file (detect)")}</option>
+                  <option value="local">{t("Place by hand")}</option>
+                  <option value="EPSG:3006">SWEREF 99 TM</option>
+                  {SWEREF_LOCAL.map(([code, label]) => <option key={code} value={`EPSG:${code}`}>{label}</option>)}
+                </select>
+              </label>
+              {impMode !== "geo" && (
+                <NumField label={t("Rotation")} value={imp.rotation} step={1} suffix="°" width={86}
+                  onChange={(v) => setImp({ ...imp, rotation: v })} />
+              )}
+              <span style={{ fontSize: 12, color: impMode === "manual" && !imp.origin ? "#E8880C" : "rgba(255,255,255,0.55)", paddingBottom: 6, maxWidth: 420 }}>
+                {impMode === "geo" ? t("Placed with the file's own coordinates ({c}).", { c: imp.res.crs_label ?? imp.res.crs ?? "" })
+                  : impMode === "anchor" ? t("Placed at the model's site location; adjust the rotation if north is off.")
+                  : imp.origin ? t("Click the map again to move it.") : t("The file has no map position - click the map where it goes.")}
+              </span>
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {imp.res.outlines.map((o) => {
+                const on = imp.selected.has(o.id);
+                return (
+                  <label key={o.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, padding: "4px 9px", borderRadius: 8, cursor: "pointer",
+                    background: on ? "rgba(47,180,119,0.12)" : "rgba(255,255,255,0.03)", border: `1px solid ${on ? "rgba(47,180,119,0.5)" : "rgba(255,255,255,0.1)"}`,
+                    color: "rgba(255,255,255,0.8)" }}>
+                    <input type="checkbox" checked={on} onChange={() => {
+                      const s = new Set(imp.selected); if (on) s.delete(o.id); else s.add(o.id);
+                      setImp({ ...imp, selected: s });
+                    }} />
+                    {o.name}{o.layer && o.layer !== o.name ? ` (${o.layer})` : ""} · {fmt(o.area_m2)} m²{o.floors ? ` · ${o.floors} ${t("fl.")}` : ""}
+                  </label>
+                );
+              })}
+            </div>
+
+            {imp.res.format === "ifc" && (
+              <div style={{ fontSize: 12, color: "rgba(255,255,255,0.55)" }}>
+                {t("From the model: {f} storeys above ground, {h} m floor to floor{w}.", {
+                  f: imp.res.floors ?? "—", h: imp.res.floor_height_m != null ? fmt(imp.res.floor_height_m, 2) : "—",
+                  w: imp.res.wwr != null ? t(", glazing share {p} % (set it on the design options in Step 2)", { p: fmt(imp.res.wwr * 100) }) : "" })}
+              </div>
+            )}
+            {imp.res.warnings.map((w, i) => <div key={i} style={{ fontSize: 12, color: "#E8880C" }}>⚠ {w}</div>)}
+
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={confirmImport} disabled={!preview.length}
+                style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, padding: "6px 14px", borderRadius: 8, border: 0,
+                  background: "#2FB477", color: "#0b1220", cursor: preview.length ? "pointer" : "not-allowed", opacity: preview.length ? 1 : 0.5 }}>
+                <Check size={14} /> {preview.length === 1 ? t("Add 1 building") : t("Add {n} buildings", { n: preview.length })}
+              </button>
+              <button onClick={() => { setImp(null); setTool("none"); }}
+                style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, padding: "6px 10px", borderRadius: 8, background: "transparent", color: "rgba(255,255,255,0.55)", border: 0, cursor: "pointer" }}>
+                <X size={13} /> {t("Cancel")}
+              </button>
+            </div>
+          </div>
+        )}
+        <div style={{ height: 460, cursor: tool === "none" || (tool === "import" && impMode !== "manual") ? undefined : "crosshair" }}>
           <MapContainer center={[center.lat, center.lon] as LatLngTuple} zoom={17} style={{ height: "100%", width: "100%" }} scrollWheelZoom>
             {satellite ? (
               <TileLayer attribution="Esri, Maxar, Earthstar Geographics"
@@ -176,6 +346,15 @@ export default function NewDevSite() {
                 <Tooltip direction="top" opacity={0.9}>{b.name} · {b.floors} {t("fl.")}</Tooltip>
               </Polygon>
             ))}
+            {tool === "import" && preview.map(({ o, ring }) => (
+              <Polygon key={`imp-${o.id}`} positions={ring.map(([lon, lat]) => [lat, lon] as LatLngTuple)}
+                pathOptions={{ color: "#2FB477", weight: 2, dashArray: "6 4", fillColor: "#2FB477", fillOpacity: 0.25 }}>
+                <Tooltip direction="top" opacity={0.9}>{o.name} · {fmt(o.area_m2)} m²</Tooltip>
+              </Polygon>
+            ))}
+            {tool === "import" && imp && impMode !== "manual" && (
+              <FitTo rings={preview.map((p) => p.ring)} token={`${imp.res.file_name}|${imp.crsChoice}`} />
+            )}
             {draft.length > 0 && (
               <>
                 <Polyline positions={draft.map(([lon, lat]) => [lat, lon] as LatLngTuple)} pathOptions={{ color: "#2FB477", weight: 2, dashArray: "5 5" }} />

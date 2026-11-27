@@ -150,7 +150,8 @@ async function _shRun(lon, lat) {
     const r = await fetch("/api/analysis/sun-hours", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ lat, lon, radius_m: _shRadius, grid_m: 5, date: _shDate,
-                             base_tz: _shBaseTz(), country: _shCountry(), city_id: _shCityId() }),
+                             base_tz: _shBaseTz(), country: _shCountry(), city_id: _shCityId(),
+                             scenario: window.getScenarioPayload ? window.getScenarioPayload() : null }),
     });
     const d = await r.json();
     _shData = d;

@@ -826,6 +826,23 @@ function waitForPrimitive(primitive, budgetMs) {
   });
 }
 
+// Per-building handles for hiding one building without a rebuild (the design
+// scenario removes buildings one click at a time; a rebuild takes seconds).
+const _bldIdObj = [];
+const _bldChunkOf = [];
+window.setBuildingShown = function (idx, shown) {
+  const prim = buildingPrimitives[_bldChunkOf[idx]];
+  const id = _bldIdObj[idx];
+  if (!prim || !id || !prim.ready) return false;
+  try {
+    const a = prim.getGeometryInstanceAttributes(id);
+    if (!a) return false;
+    a.show = Cesium.ShowGeometryInstanceAttribute.toValue(shown);
+    viewer.scene.requestRender && viewer.scene.requestRender();
+    return true;
+  } catch (_) { return false; }
+};
+
 async function rebuildBuildings() {
   // A rebuild requested while one is already running (e.g. ground calibration
   // finishing mid-build) must not be silently dropped - that left buildings
@@ -866,6 +883,8 @@ async function rebuildBuildings() {
         const b = DATA[i];
         const ring = b.coordinates && b.coordinates[0];
         if (!ring || ring.length < 3) continue;
+        // Taken away in the design scenario (scenario.js): never drawn or picked.
+        if (window.isScenarioRemoved && window.isScenarioRemoved(i)) continue;
         const flat = [];
         for (const [lo, la] of ring) { flat.push(lo, la); }
         const h = Math.max(3, b.height || (b.floors ? b.floors * 3 : 6));
@@ -879,10 +898,13 @@ async function rebuildBuildings() {
             extrudedHeight: baseH + h,
             vertexFormat: VF,
           }),
-          attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(col) },
-          // Picked as h.id._dataIdx in ui.js — behaviour preserved.
-          id: { _dataIdx: i },
+          attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(col),
+                        show: new Cesium.ShowGeometryInstanceAttribute(true) },
+          // Picked as h.id._dataIdx in ui.js — behaviour preserved. The same
+          // object is kept so a single building can be hidden later.
+          id: (_bldIdObj[i] = { _dataIdx: i }),
         }));
+        _bldChunkOf[i] = chunk;
         // Yield periodically so building the instance list never freezes the UI.
         if ((n & 4095) === 0) {
           // Only while the overlay is still up: once the first chunk is on

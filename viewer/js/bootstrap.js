@@ -181,6 +181,7 @@
     'viewer/js/sunhours.js',     // direct sun-hours analysis (click a point → coloured disc)
     'viewer/js/incident.js',     // incident solar radiation (EPW sky matrix → kWh/m² disc)
     'viewer/js/comfort.js',      // outdoor thermal comfort (UTCI + solar MRT disc)
+    'viewer/js/scenario.js',     // design scenario: add / remove / replace buildings (analyses use it)
     ...(profile.country === 'se' ? ['viewer/js/scb_layers.js'] : []),
     'viewer/js/city_switcher.js',
   ];

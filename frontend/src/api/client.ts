@@ -70,6 +70,24 @@ export interface OptimizeResponse {
   params_used: { annuity_factor: number; q_fixed_kwh_yr: number; study_period_yr: number };
 }
 
+/** POST /api/newdev/import — see backend/design_import.py. */
+export interface DesignImportOutline {
+  id: string; name: string; layer?: string | null; area_m2: number;
+  /** Metres around the whole group's centre (x east, y north in the file). */
+  local: [number, number][];
+  /** Real position, when the file's coordinate system is known. */
+  lonlat: [number, number][] | null;
+  floors?: number | null; floor_height_m?: number | null; wwr?: number | null;
+}
+export interface DesignImport {
+  file_name: string; format: "dxf" | "ifc" | "geojson";
+  crs: string | null; crs_label: string | null;
+  outlines: DesignImportOutline[]; warnings: string[];
+  /** IFC with a site latitude/longitude but no map conversion. */
+  anchor?: { lon: number; lat: number; rotation_deg: number; note: string; origin_offset_m: [number, number] } | null;
+  floors?: number | null; floor_height_m?: number | null; wwr?: number | null; schema?: string;
+}
+
 export interface UkRetailRate {
   unit_gbp_per_kwh: number | null;
   standing_gbp_per_day: number | null;
@@ -86,6 +104,19 @@ export const api = {
                 infiltration_ach: number; ventilation_ach: number; heat_recovery: number }[];
   }) => post<{ engine: string; city_id: string; epw: string; seconds: number;
                results: import("../utils/newDevCalc").NewDevSimResult[] }>("/newdev/simulate", body),
+
+  /** New development: building outlines from an uploaded DXF / IFC / GeoJSON file.
+   *  `crs`: "auto" (detect), "local" (place by hand) or "EPSG:<code>". */
+  importDesign: async (file: Blob, filename: string, crs: string, cityLon: number | null): Promise<DesignImport> => {
+    const q = new URLSearchParams({ filename, crs, ...(cityLon != null ? { city_lon: String(cityLon) } : {}) });
+    const res = await fetch(`${BASE}/newdev/import?${q}`, { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
+    if (!res.ok) {
+      let msg = await res.text();
+      try { msg = (JSON.parse(msg) as { detail?: string }).detail ?? msg; } catch { /* plain text */ }
+      throw new Error(msg);
+    }
+    return res.json() as Promise<DesignImport>;
+  },
 
   /** Geocode an address → { lat, lon, display_name } */
   geocode: (address: string, country?: string | null) =>
