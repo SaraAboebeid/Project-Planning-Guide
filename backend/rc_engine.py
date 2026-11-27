@@ -229,13 +229,17 @@ def model_inputs(building: dict, country: str, overrides: Optional[dict] = None,
         gains = people_w + elec_w
         dhw_kwh_m2 = 0.0 if country == "gb" and not uk_home else (float(building.get("dhw_kwh_m2_epc") or D.SVEBY_DHW_KWH_M2_YR) if country == "se" else 0.0)
 
+    # A building that is still being designed (the new-development pipeline) states
+    # its own airtightness and ventilation instead of an archetype's.
+    def air(key: str, value: float) -> float:
+        return float(o[key]) if o.get(key) is not None else value
     return {
         "floor_area_m2": floor_area, "footprint_m2": footprint, "height_m": height, "floors": floors,
         "wall_area_m2": max(0.0, wall_gross - window_area), "window_by_orientation": win_by,
         "window_area_m2": window_area, "roof_area_m2": footprint, "u": u,
-        "ach_infiltration": arch["infiltration_ach"] if use_arch("air") else (D.UK_INFILTRATION_ACH if uk_home else D.INFILTRATION_ACH),
-        "ach_ventilation": arch["ventilation_ach"] if use_arch("air") else 0.0,
-        "heat_recovery": arch["heat_recovery"] if use_arch("air") else 0.0,
+        "ach_infiltration": air("ach_infiltration_override", arch["infiltration_ach"] if use_arch("air") else (D.UK_INFILTRATION_ACH if uk_home else D.INFILTRATION_ACH)),
+        "ach_ventilation": air("ach_ventilation_override", arch["ventilation_ach"] if use_arch("air") else 0.0),
+        "heat_recovery": air("heat_recovery_override", arch["heat_recovery"] if use_arch("air") else 0.0),
         "shgc": arch["shgc"] if use_arch("fabric") else D.DEFAULT_SHGC,
         "ground_c": ground_c,
         "gains_w": gains, "electricity_w": elec_w, "dhw_kwh_m2_yr": dhw_kwh_m2,

@@ -8,7 +8,7 @@ import { FolderOpen, Pencil, Trash2, Plus, Loader2, Save } from "lucide-react";
 import type { ProjectMeta } from "../api/accounts";
 import { useAuth } from "../store/auth";
 import { useWizardStore } from "../store/wizard";
-import { openProject, saveProject } from "../utils/projectSave";
+import { openProject, saveProject, wizardStepPath } from "../utils/projectSave";
 import { projectsBackend, useProjectsWhere } from "../utils/projectStore";
 import { useT, useLang } from "../i18n";
 import { C, tint } from "../config/colors";
@@ -118,7 +118,7 @@ export default function Projects() {
                 <button style={{ ...btn, borderColor: tint(C.selected, 0.45), color: C.selected }} disabled={busyId === p.id}
                   onClick={async () => {
                     setBusyId(p.id);
-                    try { const step = await openProject(p.id); navigate(`/step/${step}`); }
+                    try { const step = await openProject(p.id); navigate(wizardStepPath(step)); }
                     catch (e) { setError(e instanceof Error ? e.message : String(e)); setBusyId(null); }
                   }}>
                   {busyId === p.id ? <Loader2 size={13} className="animate-spin" /> : <FolderOpen size={13} />} {t("Open")}

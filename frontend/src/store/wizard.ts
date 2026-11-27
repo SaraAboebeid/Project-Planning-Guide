@@ -4,6 +4,7 @@ import type { RegretResult, RegretOptionInput, RegretConfig } from "../utils/reg
 import type { HvacOutcome } from "../utils/hvacAnalysis";
 import type { ProjectType, BuildingDevelopmentType } from "../config/projectConfig";
 import type { BuildingLookup, BboxStats, WWRRecord, BuildingRecord } from "../types";
+import type { NewDevBuilding, NewDevVariant, NewDevSimResult } from "../utils/newDevCalc";
 
 /* ── Pipeline definitions ── */
 
@@ -22,6 +23,26 @@ const STEPS: StepDef[] = [
   { number: 4, label: "Renovation Calculator", path: "/step/4" },
   { number: 5, label: "Report",               path: "/step/5" },
 ];
+
+/* The New Development pipeline (planned buildings): its own five steps, chosen
+   on the home page instead of Renovation Planning. */
+export const NEW_DEV_STEPS: StepDef[] = [
+  { number: 1, label: "Site & Buildings",   path: "/new/1" },
+  { number: 2, label: "Design Options",     path: "/new/2" },
+  { number: 3, label: "Energy Performance", path: "/new/3" },
+  { number: 4, label: "Carbon & Cost",      path: "/new/4" },
+  { number: 5, label: "Report",             path: "/new/5" },
+];
+
+export interface NewDevState {
+  buildings: NewDevBuilding[];
+  variants: NewDevVariant[];
+  /** BBR geographic adjustment factor for space heating (1.0 = none). */
+  fgeo: number;
+  sim: { at: string; inputSig: string; epw: string; seconds: number; results: NewDevSimResult[] } | null;
+}
+
+export const DEFAULT_NEW_DEV: NewDevState = { buildings: [], variants: [], fgeo: 1.0, sim: null };
 
 /* ── Renovation simulation result types ── */
 export interface RenovationBaselineResult {
@@ -310,6 +331,9 @@ interface ProjectState {
   /* Step 4.5 — the staged plan: the user's settings and the last result (a
      snapshot the Step 5 report prints). See pages/StagedPlan.tsx. */
   stagedPlan?: StagedPlanState | null;
+  /* New Development pipeline (buildingDevelopmentType "new"): drawn buildings,
+     design options and their simulation. Absent on renovation projects. */
+  newDev?: NewDevState;
 }
 
 export interface StagedMilestone { id: string; year: number; kind: "building-pct" | "building-level" | "portfolio-pct"; value: number | null; enabled: boolean }
@@ -505,6 +529,7 @@ export const LOCATION_SCOPED_RESET: Partial<ProjectState> = {
   prioritizedBuildingIndices: [], prioritizedBuildingCount: 0,
   regretAnalysis: null, regretInputs: null, renovationConfigs: {}, selectedPackageByBuilding: {}, heatingAnalysis: null,
   stagedPlan: null,
+  newDev: { ...DEFAULT_NEW_DEV },
 };
 
 /* sessionStorage wrapper that never throws — if storage is disabled or over

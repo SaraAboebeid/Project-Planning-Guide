@@ -27,6 +27,11 @@ import { useWizardStore } from "./store/wizard";
 import { useAuth } from "./store/auth";
 import { LoginPage, LoginVerifyPage } from "./pages/Login";
 import Projects from "./pages/Projects";
+import NewDevSite from "./pages/newdev/NewDevSite";
+import NewDevDesign from "./pages/newdev/NewDevDesign";
+import NewDevEnergy from "./pages/newdev/NewDevEnergy";
+import NewDevCarbon from "./pages/newdev/NewDevCarbon";
+import NewDevReport from "./pages/newdev/NewDevReport";
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -95,6 +100,12 @@ export default function App() {
         <Route path="/step/3" element={<Step3Router />} />
         <Route path="/step/4" element={<Step4Router />} />
         <Route path="/step/5" element={<Step5Router />} />
+        {/* New Development pipeline (planned buildings), chosen on the home page. */}
+        <Route path="/new/1" element={<NewDevSite />} />
+        <Route path="/new/2" element={<NewDevDesign />} />
+        <Route path="/new/3" element={<NewDevEnergy />} />
+        <Route path="/new/4" element={<NewDevCarbon />} />
+        <Route path="/new/5" element={<NewDevReport />} />
       </Route>
       </Routes>
     </>

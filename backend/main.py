@@ -4404,6 +4404,103 @@ def _rc_simulate_many(jobs: list[tuple[dict, str, str, dict]]) -> list[Any]:
     return out
 
 
+# ── New development: buildings that only exist as a drawn outline ────────────
+class NewDevBuilding(BaseModel):
+    id: str
+    ring: list[list[float]]                  # [[lon, lat], ...] outline, any winding
+    floors: int
+    floor_height_m: float = 3.0
+    use_cat: str = "bostad_flerfamilj"
+    atemp_m2: Optional[float] = None         # heated floor area; default footprint x floors
+
+
+class NewDevVariant(BaseModel):
+    id: str
+    u_wall: float
+    u_roof: float
+    u_floor: float
+    u_win: float
+    wwr: float
+    infiltration_ach: float
+    ventilation_ach: float
+    heat_recovery: float
+
+
+class NewDevRequest(BaseModel):
+    buildings: list[NewDevBuilding]
+    variants: list[NewDevVariant]
+    city_id: Optional[str] = None
+
+
+@app.post("/api/newdev/simulate")
+def newdev_simulate(req: NewDevRequest):
+    """Annual energy of planned buildings, one RC run per building x design option.
+
+    The design option sets the whole fabric and ventilation (no archetype, no
+    certificate - there is no building yet). Returns delivered-energy needs per
+    end use; the heating system, primary energy and carbon are applied in the
+    browser so the user can switch them without re-simulating."""
+    from tools.idf import geometry as G
+    if not req.buildings or not req.variants:
+        raise HTTPException(422, "Add at least one building and one design option")
+    if len(req.buildings) * len(req.variants) > 400:
+        raise HTTPException(422, "Too many runs at once (max 400 building x option combinations)")
+    cities = _se_cities()
+    city = req.city_id
+    if not city:
+        pts = req.buildings[0].ring
+        city = _se_city_at(sum(p[1] for p in pts) / len(pts), sum(p[0] for p in pts) / len(pts))
+    epw_name = CITY_TO_EPW.get(city or "") or (cities.get(city or "") or {}).get("epw") or CITY_TO_EPW["gothenburg"]
+    epw = str(EPW_DIR / epw_name)
+
+    jobs, keys, prepared = [], [], {}
+    for b in req.buildings:
+        ring = [list(p) for p in b.ring if len(p) >= 2]
+        if len(ring) < 3:
+            raise HTTPException(422, f"Building {b.id}: an outline needs at least 3 points")
+        if ring[0] != ring[-1]:
+            ring.append(ring[0])
+        pts2d = G.ensure_ccw(G.project_ring(ring))
+        area = abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts2d, pts2d[1:] + pts2d[:1]))) / 2
+        if area < 10:
+            raise HTTPException(422, f"Building {b.id}: the outline is smaller than 10 m²")
+        floors = max(1, min(40, int(b.floors)))
+        rec = {"coordinates": [ring], "height": floors * float(b.floor_height_m), "floors": floors,
+               "footprint_m2": area, "use_cat": b.use_cat,
+               "heated_area_m2": float(b.atemp_m2) if b.atemp_m2 else None}
+        prepared[b.id] = rec
+        for v in req.variants:
+            ov = {"u_wall_override": v.u_wall, "u_roof_override": v.u_roof, "u_floor_override": v.u_floor,
+                  "u_win_override": v.u_win, "wwr_override": max(0.02, min(0.9, v.wwr)),
+                  "ach_infiltration_override": v.infiltration_ach, "ach_ventilation_override": v.ventilation_ach,
+                  "heat_recovery_override": max(0.0, min(0.95, v.heat_recovery)), "epsm_parts": ()}
+            jobs.append((rec, "se", epw, ov))
+            keys.append((b.id, v.id))
+
+    t0 = _time.time()
+    results = _rc_simulate_many(jobs)
+    out = []
+    for (bid, vid), r in zip(keys, results):
+        if isinstance(r, Exception):
+            out.append({"building_id": bid, "variant_id": vid, "error": str(r)})
+            continue
+        monthly = None
+        hourly = r.get("hourly") or {}
+        if "heating" in hourly:
+            import numpy as _np
+            h = _np.asarray(hourly["heating"], dtype=float)
+            edges = _np.cumsum([0] + [d * 24 for d in (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)])
+            monthly = [round(float(h[a:b].sum())) for a, b in zip(edges[:-1], edges[1:])]
+        out.append({
+            "building_id": bid, "variant_id": vid,
+            "floor_area_m2": r["floor_area_m2"], "heating_kwh": r["heating_kwh"], "dhw_kwh": r["dhw_kwh"],
+            "lighting_kwh": r["lighting_kwh"], "equipment_kwh": r["equipment_kwh"], "cooling_kwh": r["cooling_kwh"],
+            "peak_heating_kw": r["peak_heating_kw"], "monthly_heating_kwh": monthly, "inputs": r["inputs"],
+        })
+    return {"engine": "epsm_rc 5R1C", "city_id": city, "epw": epw_name,
+            "seconds": round(_time.time() - t0, 2), "results": out}
+
+
 def _rc_result(building: dict, country: str, epw_path: Path, wwr_override: Optional[float],
                wwr_by_orientation: Optional[dict], envelope: dict, ext_kwargs: dict,
                r: Optional[dict] = None) -> dict:
