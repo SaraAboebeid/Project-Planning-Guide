@@ -37,6 +37,13 @@ export async function saveProject(name?: string): Promise<void> {
   setSavedProject({ id: res.id, name: res.name, savedAt: res.updated_at, where: backend.where });
 }
 
+/** Route of a wizard step in the loaded project's own pipeline
+ *  (/new/N for a new development, /step/N for renovation). */
+export function wizardStepPath(step: number): string {
+  const isNew = useWizardStore.getState().project.buildingDevelopmentType === "new";
+  return `${isNew ? "/new" : "/step"}/${step || 1}`;
+}
+
 export async function openProject(id: string): Promise<number> {
   const backend = projectsBackend();
   const p = await backend.get(id);

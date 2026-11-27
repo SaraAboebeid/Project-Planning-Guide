@@ -6,7 +6,7 @@ import {
   type CountryCode,
 } from "../config/countryNav";
 import {
-  Globe, MapPin, Users, User, Lock, Building2, ArrowRight,
+  Globe, MapPin, Users, User, Lock, Building2, Building, Wrench, Layers, ArrowRight,
   ChevronRight, Plus, Loader2, CheckCircle2, AlertTriangle, FolderOpen, Trash2,
 } from "lucide-react";
 import { useWizardStore } from "../store/wizard";
@@ -14,7 +14,7 @@ import { useNavigate } from "react-router-dom";
 import { useT, useLang, translate } from "../i18n";
 import type { ProjectMeta } from "../api/accounts";
 import { projectsBackend, useProjectsWhere } from "../utils/projectStore";
-import { openProject } from "../utils/projectSave";
+import { openProject, wizardStepPath } from "../utils/projectSave";
 import { useAuth } from "../store/auth";
 import { RETURN_KEY } from "../pages/Login";
 import { LOGIN_ENABLED } from "../config/features";
@@ -38,12 +38,19 @@ function isChalmersEmail(email: string): boolean {
   return domain === "chalmers.se" || domain.endsWith(".chalmers.se");
 }
 
+export type PlanningPipeline = "renovation" | "new";
+
 export function WorkspaceCard({ country, city, metrics, onCountry, onCity, onStart }: {
   country: CountryCode; city: string; metrics: DatasetMetric[];
   onCountry: (c: CountryCode) => void; onCity: (c: string) => void;
-  onStart: () => void;
+  onStart: (pipeline: PlanningPipeline) => void;
 }) {
   const navigate = useNavigate();
+  // Which pipeline "New project" opens. New development needs Swedish data
+  // (Boverket climate database, BBR, Swedish weather), so it is Sweden-only.
+  const [pipeline, setPipeline] = useState<PlanningPipeline>("renovation");
+  const newDevAvailable = country === "se";
+  useEffect(() => { if (!newDevAvailable) setPipeline("renovation"); }, [newDevAvailable]);
   // With sign-in switched off everyone is a guest, whatever session lingers.
   const email = useAuth((s) => (LOGIN_ENABLED ? s.email : null));
   const signOut = useAuth((s) => s.signOut);
@@ -98,9 +105,23 @@ export function WorkspaceCard({ country, city, metrics, onCountry, onCity, onSta
         </div>
       </div>
 
+      {/* What is being planned: picks the wizard pipeline */}
+      <div className="flex items-start gap-3 mt-4">
+        <span className="w-9 flex justify-center pt-2.5"><Layers size={18} className="text-white/45" /></span>
+        <div className="flex-1">
+          <div className="text-[13px] text-white/55 mb-2">{t("What are you planning?")}</div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <AccessCard active={pipeline === "renovation"} onClick={() => setPipeline("renovation")} icon={Wrench}
+              title={t("Renovation planning")} sub={t("Existing buildings")} />
+            <AccessCard active={pipeline === "new"} soon={!newDevAvailable} onClick={() => setPipeline("new")} icon={Building}
+              title={t("New development")} sub={newDevAvailable ? t("Planned buildings") : t("Sweden only for now")} />
+          </div>
+        </div>
+      </div>
+
       {/* Actions */}
       <div className="flex flex-col sm:flex-row gap-3 mt-5">
-        <button onClick={onStart}
+        <button onClick={() => onStart(pipeline)}
           className="ppg-start-cta flex-1 flex items-center justify-center gap-2 px-5 py-3 rounded-lg text-[14px] font-semibold transition"
           /* Light purple + dark text here: light mode inverts this panel, so it
              renders as the muted-plum button with white text. */
@@ -320,7 +341,7 @@ function RecentProjects() {
             <button disabled={!!opening}
               onClick={async () => {
                 setOpening(p.id); setErr(null);
-                try { const step = await openProject(p.id); navigate(`/step/${step}`); }
+                try { const step = await openProject(p.id); navigate(wizardStepPath(step)); }
                 catch (e) { setErr(e instanceof Error ? e.message : String(e)); setOpening(null); }
               }}
               className="flex flex-1 min-w-0 items-center gap-3 px-3 py-2 text-left">

@@ -78,6 +78,15 @@ export interface UkRetailRate {
 }
 
 export const api = {
+  /** New development: RC energy simulation of drawn buildings × design options. */
+  newDevSimulate: (body: {
+    city_id: string | null;
+    buildings: { id: string; ring: [number, number][]; floors: number; floor_height_m: number; use_cat: string; atemp_m2: number }[];
+    variants: { id: string; u_wall: number; u_roof: number; u_floor: number; u_win: number; wwr: number;
+                infiltration_ach: number; ventilation_ach: number; heat_recovery: number }[];
+  }) => post<{ engine: string; city_id: string; epw: string; seconds: number;
+               results: import("../utils/newDevCalc").NewDevSimResult[] }>("/newdev/simulate", body),
+
   /** Geocode an address → { lat, lon, display_name } */
   geocode: (address: string, country?: string | null) =>
     get<{ lat: number; lon: number; display_name: string }>("/geocode", {

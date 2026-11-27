@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState } from "react";
 import { Outlet, useNavigate, useLocation } from "react-router-dom";
-import { useWizardStore } from "../store/wizard";
+import { useWizardStore, NEW_DEV_STEPS } from "../store/wizard";
 import { wizardNav, useWizardCanNext, useWizardNextError } from "./wizardNav";
 import SettingsModal from "./SettingsModal";
 import { countryCodeFromName } from "../config/countryNav";
@@ -139,7 +139,10 @@ export default function WizardLayout() {
   const canNext = useWizardCanNext();
   const nextError = useWizardNextError();
   const location = useLocation();
-  const { steps, project, currentStep, setStep } = useWizardStore();
+  const { steps: renovationSteps, project, currentStep, setStep } = useWizardStore();
+  // The pipeline chosen on the home page decides which five steps the rail shows.
+  const isNewDev = project.buildingDevelopmentType === "new";
+  const steps = isNewDev ? NEW_DEV_STEPS : renovationSteps;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const t = useT();
 
@@ -194,7 +197,12 @@ export default function WizardLayout() {
   // step number — shown in the footer so the user knows what Continue leads to.
   // Kept in step with each page's own brief, so the promise made here matches
   // what the next screen actually says it does.
-  const NEXT_STEP_HINT: Record<number, string> = {
+  const NEXT_STEP_HINT: Record<number, string> = isNewDev ? {
+    1: "set up design options: energy level, structural frame and heating system.",
+    2: "simulate each design option's energy use and check it against the building regulations.",
+    3: "compare embodied carbon (A1–A5), operational carbon and energy cost over 50 years.",
+    4: "compile everything into a shareable report.",
+  } : {
     1: "review each building's data, fill any gaps, and choose which buildings carry forward.",
     2: "simulate the as-built performance of the selected buildings — the baseline to compare against.",
     3: "design renovation packages and simulate each against the baseline for energy, cost and carbon.",

@@ -4,7 +4,7 @@ import { useWizardStore } from "../store/wizard";
 import TopBar, { HOME_TABS_RIGHT_OFFSET } from "../components/TopBar";
 import { COUNTRIES, CITY_COORDS, countryCodeFromName, defaultCityFor, cityEnabled, seCityId, type CountryCode } from "../config/countryNav";
 import ChatWidget from "../components/ChatWidget";
-import { WorkspaceCard } from "../components/WorkspacePanel";
+import { WorkspaceCard, type PlanningPipeline } from "../components/WorkspacePanel";
 import { useT } from "../i18n";
 
 // ── Inline SVG icon set ────────────────────────────────────────────────────
@@ -237,13 +237,15 @@ export default function LandingPage() {
   // dedicated pages there's no reason to ask twice. Every entry point into
   // the wizard resets project state first, so country/city must be set
   // *after* reset(), not before.
-  const startAt = (path: string) => {
+  const startAt = (path: string, pipeline: PlanningPipeline = "renovation") => {
     reset();
-    // The toolbox now covers renovation planning only.
-    setProject({ country: country.name, city: selectedCity || null, projectType: "Renovation Planning" });
+    // Two pipelines: renovation of existing buildings (/step/*) and new
+    // development of planned ones (/new/*); buildingDevelopmentType picks the rail.
+    setProject({ country: country.name, city: selectedCity || null, projectType: "Renovation Planning",
+      buildingDevelopmentType: pipeline === "new" ? "new" : "existing" });
     navigate(path);
   };
-  const handleStart = () => startAt("/step/1");
+  const handleStart = (pipeline: PlanningPipeline) => startAt(pipeline === "new" ? "/new/1" : "/step/1", pipeline);
 
   // One selection drives the top bar, the workspace card and the 3D camera.
   const chooseCountry = (id: CountryCode) => {
