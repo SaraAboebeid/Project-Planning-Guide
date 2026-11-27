@@ -126,7 +126,8 @@ async function _tcRun(lon, lat) {          // hourly (Phase A)
     const r = await fetch("/api/analysis/thermal-comfort", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ lat, lon, radius_m: _tcRadius, grid_m: 5, date: _tcDate,
-                             mode: "hourly", country: _tcCountry(), city_id: _tcCityId() }),
+                             mode: "hourly", country: _tcCountry(), city_id: _tcCityId(),
+                             scenario: window.getScenarioPayload ? window.getScenarioPayload() : null }),
     });
     const d = await r.json();
     if (!d.points) throw new Error(d.detail || "no result");
@@ -154,7 +155,8 @@ async function _tcRunSeasonal(lon, lat) {  // seasonal aggregate (Phase B)
     const r = await fetch("/api/analysis/thermal-comfort", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ lat, lon, radius_m: _tcRadius, grid_m: 5,
-                             mode: "seasonal", country: _tcCountry(), city_id: _tcCityId() }),
+                             mode: "seasonal", country: _tcCountry(), city_id: _tcCityId(),
+                             scenario: window.getScenarioPayload ? window.getScenarioPayload() : null }),
     });
     const d = await r.json();
     if (!d.points) throw new Error(d.detail || "no result");

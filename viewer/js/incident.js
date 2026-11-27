@@ -120,7 +120,8 @@ async function _irRun(lon, lat) {
   try {
     const r = await fetch("/api/analysis/incident-radiation", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ lat, lon, radius_m: _irRadius, grid_m: 5, country: _irCountry(), city_id: _irCityId() }),
+      body: JSON.stringify({ lat, lon, radius_m: _irRadius, grid_m: 5, country: _irCountry(), city_id: _irCityId(),
+                             scenario: window.getScenarioPayload ? window.getScenarioPayload() : null }),
     });
     const d = await r.json();
     if (!d.points) throw new Error(d.detail || "no result");
@@ -144,7 +145,8 @@ async function _irRunSurfaces(lon, lat) {
     const r = await fetch("/api/analysis/incident-surfaces", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ lat, lon, radius_m: Math.min(_irRadius, 250), grid_m: 5,
-                             country: _irCountry(), city_id: _irCityId() }),
+                             country: _irCountry(), city_id: _irCityId(),
+                             scenario: window.getScenarioPayload ? window.getScenarioPayload() : null }),
     });
     const d = await r.json();
     if (!d.cells) throw new Error(d.detail || "no result");

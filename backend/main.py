@@ -4432,6 +4432,30 @@ class NewDevRequest(BaseModel):
     city_id: Optional[str] = None
 
 
+@app.post("/api/newdev/import")
+async def newdev_import(request: Request, filename: str = Query(...), crs: str = Query("auto"),
+                        city_lon: Optional[float] = Query(None)):
+    """Building outlines from an uploaded design (raw file body): DXF drawing,
+    IFC model or GeoJSON. See backend/design_import.py. `crs` = auto | local |
+    EPSG:<code> lets the user override the detected coordinate system."""
+    import asyncio
+    from backend.design_import import read_design
+    data = await request.body()
+    if not data:
+        raise HTTPException(422, "The file is empty")
+    if len(data) > 250 * 1024 * 1024:
+        raise HTTPException(413, "The file is larger than 250 MB")
+    try:
+        res = await asyncio.to_thread(read_design, filename, data, crs, city_lon)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except Exception as exc:  # noqa: BLE001 — a broken file must not look like a server fault
+        logger.exception("design import failed for %s", filename)
+        raise HTTPException(422, f"Could not read {filename}: {exc}")
+    res["file_name"] = filename
+    return res
+
+
 @app.post("/api/newdev/simulate")
 def newdev_simulate(req: NewDevRequest):
     """Annual energy of planned buildings, one RC run per building x design option.
@@ -6691,13 +6715,51 @@ async def energy_price(country: str = Query("se"), zone: str = Query("SE3"),
 
 
 # ── Environmental analysis: shared helpers ────────────────────────────────────
-def _analysis_buildings(country: str, city_id: str) -> list:
+class ScenarioBuilding(BaseModel):
+    ring: list[list[float]]          # [[lon, lat], ...]
+    height_m: float
+    floors: Optional[int] = None
+
+
+class Scenario(BaseModel):
+    """A design scenario drawn in the 3D viewer: existing buildings taken away
+    (their outlines) and new ones added (outline + height)."""
+    removed: list[list[list[float]]] = []
+    added: list[ScenarioBuilding] = []
+
+
+def _analysis_buildings(country: str, city_id: str, scenario: Optional["Scenario"] = None) -> list:
     """Building set to shade an analysis: UK city buildings for 'gb', else the
     Swedish city's own set (Gothenburg by default; Malmö etc. by city_id) -
-    a Malmö point used to be shaded by Gothenburg's buildings, i.e. by none."""
+    a Malmö point used to be shaded by Gothenburg's buildings, i.e. by none.
+    With a scenario, removed buildings are left out and new ones added, so every
+    analysis (sun, radiation, comfort) sees the edited city."""
     if _district_cc(country):
-        return _get_uk_buildings_list(city_id or "", _district_cc(country))
-    return _se_buildings(city_id or "gothenburg")
+        base = _get_uk_buildings_list(city_id or "", _district_cc(country))
+    else:
+        base = _se_buildings(city_id or "gothenburg")
+    if not scenario or (not scenario.removed and not scenario.added):
+        return base
+    from shapely.geometry import Point, Polygon as _Poly
+    gone = []
+    for ring in scenario.removed:
+        if len(ring) >= 3:
+            p = _Poly(ring)
+            gone.append((p.buffer(1e-6), p.bounds))
+    out = base
+    if gone:
+        def removed(b: dict) -> bool:
+            c = b.get("coordinates") or []
+            r = c[0] if c and isinstance(c[0][0], (list, tuple)) else c
+            if not r:
+                return False
+            lon = sum(q[0] for q in r) / len(r); lat = sum(q[1] for q in r) / len(r)
+            return any(bx[0] <= lon <= bx[2] and bx[1] <= lat <= bx[3] and poly.contains(Point(lon, lat)) for poly, bx in gone)
+        out = [b for b in base if not removed(b)]
+    if scenario.added:
+        out = out + [{"coordinates": [a.ring], "height": float(a.height_m), "floors": a.floors, "scenario": True}
+                     for a in scenario.added if len(a.ring) >= 3 and a.height_m > 0]
+    return out
 
 
 def _analysis_epw_path(city_id: str) -> "Path":
@@ -6719,6 +6781,7 @@ class SunHoursRequest(BaseModel):
     base_tz: float = 1.0   # standard UTC offset for clock labels (SE=1, UK=0); DST added server-side
     country: str = "se"    # "se" | "gb" — selects which city's buildings shade the disc
     city_id: str = "gothenburg"
+    scenario: Optional[Scenario] = None
 
 
 @app.post("/api/analysis/sun-hours")
@@ -6728,7 +6791,7 @@ def api_sun_hours(req: SunHoursRequest):
     grid plus per-timestep lit/shaded `frames` for the hour-of-day slider."""
     from backend.sun_hours import compute_sun_hours
     return compute_sun_hours(req.lat, req.lon, req.radius_m, req.grid_m,
-                             _analysis_buildings(req.country, req.city_id), req.date,
+                             _analysis_buildings(req.country, req.city_id, req.scenario), req.date,
                              base_tz=req.base_tz)
 
 
@@ -6740,6 +6803,7 @@ class IncidentRadiationRequest(BaseModel):
     grid_m: float = 5
     country: str = "se"           # "se" | "gb"
     city_id: str = "gothenburg"   # selects the EPW weather file via CITY_TO_EPW
+    scenario: Optional[Scenario] = None
 
 
 @app.post("/api/analysis/incident-radiation")
@@ -6750,7 +6814,7 @@ def api_incident_radiation(req: IncidentRadiationRequest):
     epw_path = _analysis_epw_path(req.city_id)
     from backend.incident_radiation import compute_incident
     return compute_incident(req.lat, req.lon, req.radius_m, req.grid_m,
-                            _analysis_buildings(req.country, req.city_id), str(epw_path))
+                            _analysis_buildings(req.country, req.city_id, req.scenario), str(epw_path))
 
 
 class IncidentSurfacesRequest(BaseModel):
@@ -6760,15 +6824,17 @@ class IncidentSurfacesRequest(BaseModel):
     grid_m: float = 5
     country: str = "se"
     city_id: str = "gothenburg"
+    scenario: Optional[Scenario] = None
 
 
 @app.post("/api/analysis/incident-surfaces")
 def api_incident_surfaces(req: IncidentSurfacesRequest):
     """Incident solar radiation (kWh/m²) on building ROOFS and FACADES within the
     radius, shaded by surrounding buildings (opaque) + tree crowns (semi-transparent,
-    SE only). Returns per-surface-cell quads with per-season values."""
+    SE only). Returns per-surface-cell quads with per-season values. Buildings
+    added in a scenario get their own roof and facade cells."""
     epw_path = _analysis_epw_path(req.city_id)
-    buildings = _analysis_buildings(req.country, req.city_id)
+    buildings = _analysis_buildings(req.country, req.city_id, req.scenario)
     veg = (PROJECT_ROOT / "frontend" / "public" / "dtcc_vegetation.json") if (req.country or "se") != "gb" else None
     from backend.incident_radiation import compute_incident_surfaces
     return compute_incident_surfaces(req.lat, req.lon, req.radius_m, req.grid_m, buildings,
@@ -7678,6 +7744,7 @@ class ThermalComfortRequest(BaseModel):
     mode: str = "hourly"          # "hourly" (a day's frames) | "seasonal" (comfort %)
     country: str = "se"           # "se" | "gb"
     city_id: str = "gothenburg"
+    scenario: Optional[Scenario] = None
 
 
 @app.post("/api/analysis/thermal-comfort")
@@ -7687,7 +7754,7 @@ def api_thermal_comfort(req: ThermalComfortRequest):
     of daytime hours in the comfortable band, for each season. EPW climate +
     SolarCal solar MRT, shaded by the surrounding buildings."""
     epw_path = _analysis_epw_path(req.city_id)
-    buildings = _analysis_buildings(req.country, req.city_id)
+    buildings = _analysis_buildings(req.country, req.city_id, req.scenario)
     if req.mode == "seasonal":
         from backend.thermal_comfort import compute_comfort_seasons
         return compute_comfort_seasons(req.lat, req.lon, req.radius_m, req.grid_m,

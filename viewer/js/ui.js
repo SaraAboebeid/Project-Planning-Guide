@@ -238,6 +238,8 @@ function buildingIndexAt(windowPosition) {
 }
 
 viewer.screenSpaceEventHandler.setInputAction(movement => {
+  // While the design scenario is being edited, clicks belong to scenario.js.
+  if (window._scenarioEditing) return;
   const idx = buildingIndexAt(movement.position);
   if (idx != null && DATA[idx]) {
     showInfoPanel(DATA[idx], idx);
