@@ -3199,7 +3199,7 @@ function Step2Sections({
         <div
           ref={overviewRef}
           style={{
-            borderRadius: 14,
+            borderRadius: 7,
             border: `1px solid ${openSec === "overview" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
@@ -3222,7 +3222,7 @@ function Step2Sections({
         <div
           ref={peersRef}
           style={{
-            borderRadius: 14,
+            borderRadius: 7,
             border: `1px solid ${openSec === "peers" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
@@ -3245,7 +3245,7 @@ function Step2Sections({
         <div
           ref={heatRef}
           style={{
-            borderRadius: 14,
+            borderRadius: 7,
             border: `1px solid ${openSec === "heat" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
@@ -3268,7 +3268,7 @@ function Step2Sections({
         <div
           ref={historyRef}
           style={{
-            borderRadius: 14,
+            borderRadius: 7,
             border: `1px solid ${openSec === "history" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
@@ -3291,7 +3291,7 @@ function Step2Sections({
         <div
           ref={facadeRef}
           style={{
-            borderRadius: 14,
+            borderRadius: 7,
             border: `1px solid ${openSec === "facade" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
@@ -3320,7 +3320,7 @@ function Step2Sections({
         <div
           ref={priorityRef}
           style={{
-            borderRadius: 14,
+            borderRadius: 7,
             border: `1px solid ${openSec === "priority" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",

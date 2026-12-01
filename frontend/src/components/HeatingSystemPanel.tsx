@@ -123,10 +123,10 @@ export default function HeatingSystemPanel({
   );
 
   return (
-    <div style={{ borderRadius: 14, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", overflow: "hidden" }}>
+    <div style={{ borderRadius: 7, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", overflow: "hidden" }}>
       <button onClick={() => setOpen((o) => !o)}
         style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "14px 18px", background: "transparent", border: 0, cursor: "pointer", textAlign: "left" }}>
-        <span style={{ padding: 6, borderRadius: 9, background: "rgba(232,136,12,0.16)", color: "#E8880C", display: "flex" }}><Flame size={16} /></span>
+        <span style={{ padding: 6, borderRadius: 5, background: "rgba(232,136,12,0.16)", color: "#E8880C", display: "flex" }}><Flame size={16} /></span>
         <span style={{ flex: 1 }}>
           <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: "#fff" }}>{t("Heating system (HVAC)")}</span>
           <span style={{ display: "block", fontSize: 12, color: white(0.4) }}>
@@ -145,7 +145,7 @@ export default function HeatingSystemPanel({
 
           {selected && (
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 12, padding: "9px 12px",
-              borderRadius: 10, background: "rgba(139,110,173,0.08)", border: "1px solid rgba(139,110,173,0.3)" }}>
+              borderRadius: 5, background: "rgba(139,110,173,0.08)", border: "1px solid rgba(139,110,173,0.3)" }}>
               <span style={{ fontSize: 12, color: white(0.6) }}>{t("Selected heating system:")}</span>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 700, color: "#fff" }}>
                 <span style={{ width: 9, height: 9, borderRadius: 2, background: selected.color }} /> {selected.shortName}

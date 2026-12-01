@@ -15,6 +15,7 @@ import { makeBuildingKeys } from "../utils/retrofitPriority";
 import { recordedUForSimulation } from "../utils/renovationRecommendations";
 import { excludesHouseholdElectricity, reportedTotalKwhM2 } from "../utils/energyTotals";
 import { useEngineT } from "../utils/engineName";
+import { useStreetViewWwr } from "../utils/streetViewWwr";
 
 /** Normalise a bbox BuildingRecord into the same shape as BuildingLookup */
 function recordToLookup(r: BuildingRecord, idx: number): BuildingLookup {
@@ -144,6 +145,11 @@ export default function BaselineSetup() {
   const isUKc = project.country === "United Kingdom", isBEc = project.country === "Belgium";
   const apiCountry = isUKc ? "gb" : isBEc ? "be" : "se";
   const apiCityId = isUKc || isBEc ? undefined : seCityId(project.city);
+  // Window share of every selected building's walls, read from Street View as
+  // soon as the buildings are known (utils/streetViewWwr.ts) - so the baseline
+  // runs on measured glazing, not the typical value for the use.
+  const wwrTargets = useMemo(() => runList.map((b, i) => ({ key: runKeys[i]!, lat: b.lat, lon: b.lon, address: b.address })), [runList, runKeys]);
+  const svWwr = useStreetViewWwr(wwrTargets, apiCountry, wwrTargets.length > 0);
 
   /** An edit from the Step 3 model-inputs panel: stored exactly like a Step 2
    *  table edit (project.buildingEdits under the row's key + the row's
@@ -501,13 +507,13 @@ export default function BaselineSetup() {
 
       {/* ── Buildings to simulate (compact list, no data-gap repetition) ── */}
       {buildings.length === 0 ? (
-        <div style={{ borderRadius: 12, padding: "20px 24px", background: "rgba(232,136,12,0.08)", border: "1px solid rgba(232,136,12,0.3)" }}>
+        <div style={{ borderRadius: 6, padding: "20px 24px", background: "rgba(232,136,12,0.08)", border: "1px solid rgba(232,136,12,0.3)" }}>
           <p style={{ fontSize: 13, color: "#E8880C", margin: 0 }}>
             {t("No buildings loaded yet — go back to Step 2 to select buildings.")}
           </p>
         </div>
       ) : (
-        <div style={{ borderRadius: 14, padding: "14px 18px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
+        <div style={{ borderRadius: 7, padding: "14px 18px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
             <Building2 size={14} color="#8B6EAD" />
             <span style={{ fontSize: 13, fontWeight: 600, color: "#fff" }}>
@@ -566,7 +572,7 @@ export default function BaselineSetup() {
               return (
                 <button key={bs.key} onClick={() => toggleBuilding(idx)} title={on ? t("Click to exclude") : t("Click to include")}
                   style={{
-                    fontSize: 12, padding: "4px 10px", borderRadius: 8, fontWeight: 600, cursor: "pointer",
+                    fontSize: 12, padding: "4px 10px", borderRadius: 5, fontWeight: 600, cursor: "pointer",
                     display: "inline-flex", alignItems: "center", gap: 5,
                     background: on ? "#8B6EAD" : "rgba(255,255,255,0.03)",
                     color: on ? "#0b1220" : "rgba(255,255,255,0.4)",
@@ -586,19 +592,49 @@ export default function BaselineSetup() {
               <p style={{ fontSize: 12, color: "rgba(255,255,255,0.45)", margin: "0 0 8px" }}>
                 {t("Open a building to see every value the energy model will use and where it comes from. Change any value you know better — the baseline and the renovation packages then use yours.")}
               </p>
+              {/* Street View window-share reading: progress, then a summary. */}
+              {(() => {
+                const measuredWalls = runKeys.reduce((n, k) => n + Object.keys(project.facadeWwr?.[k] ?? {}).length, 0);
+                const totalWalls = runKeys.length * 4;
+                return (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, margin: "0 0 8px", padding: "6px 10px", borderRadius: 5,
+                    background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.6)" }}>
+                    {svWwr.running ? <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> : <span style={{ color: "#2FB477" }}>✓</span>}
+                    <span style={{ flex: 1 }}>
+                      {svWwr.running
+                        ? t("Reading window share (Google Street View, then the 3D city model): {done} of {total} walls…", { done: svWwr.done, total: svWwr.total })
+                        : t("Window share measured for {n} of {total} walls (Street View first, the 3D city model where Street View has no clear view). The rest use the typical value for the building type.", { n: measuredWalls, total: totalWalls })}
+                    </span>
+                    {svWwr.running
+                      ? <button onClick={svWwr.stop} style={{ fontSize: 12, background: "none", border: 0, color: "rgba(255,255,255,0.55)", textDecoration: "underline", cursor: "pointer" }}>{t("Stop")}</button>
+                      : measuredWalls < totalWalls && <button onClick={svWwr.retry} style={{ fontSize: 12, background: "none", border: 0, color: "rgba(255,255,255,0.55)", textDecoration: "underline", cursor: "pointer" }}>{t("Try again")}</button>}
+                  </div>
+                );
+              })()}
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {runList.map((b, i) => {
                   const gi = runIdx[i]!;
                   const open = openInputs.has(gi);
                   const nEdits = Object.keys(runEdits[i] ?? {}).length;
                   return (
-                    <div key={`${gi}-${bKey(b, gi)}`} style={{ borderRadius: 8, border: `1px solid ${open ? "rgba(139,110,173,0.4)" : "rgba(255,255,255,0.07)"}`, background: "rgba(255,255,255,0.02)" }}>
+                    <div key={`${gi}-${bKey(b, gi)}`} style={{ borderRadius: 5, border: `1px solid ${open ? "rgba(139,110,173,0.4)" : "rgba(255,255,255,0.07)"}`, background: "rgba(255,255,255,0.02)" }}>
                       <button onClick={() => setOpenInputs((s) => { const n = new Set(s); n.has(gi) ? n.delete(gi) : n.add(gi); return n; })}
                         aria-expanded={open}
                         style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", background: "none", border: 0, cursor: "pointer", textAlign: "left" }}>
                         <span style={{ fontSize: 11, color: "#8B6EAD", transform: open ? "rotate(90deg)" : "none", transition: "transform .15s" }}>▶</span>
                         <span style={{ fontSize: 12.5, fontWeight: 600, color: "rgba(255,255,255,0.85)" }}>{bKey(b, gi)}</span>
                         {nEdits > 0 && <span style={{ fontSize: 11, color: "#c4b0dc" }}>· {nEdits !== 1 ? t("{n} values changed", { n: nEdits }) : t("1 value changed")}</span>}
+                        {(() => {
+                          const m = project.facadeWwr?.[runKeys[i]!] ?? {};
+                          const dirs = (["north", "east", "south", "west"] as const).filter((d) => m[d]);
+                          return (
+                            <span style={{ marginLeft: "auto", fontSize: 11, color: dirs.length ? "rgba(255,255,255,0.55)" : "rgba(255,255,255,0.35)" }}>
+                              {t("Windows")}: {dirs.length
+                                ? dirs.map((d) => `${t(d)} ${Math.round(m[d]!.wwr * 100)} %${m[d]!.source === "3d_model" ? ` (${t("3D model")})` : ""}`).join(" · ")
+                                : t("typical value")}
+                            </span>
+                          );
+                        })()}
                       </button>
                       {open && (
                         <ModelInputsPanel spec={specFor(b, i)} country={apiCountry} cityId={apiCityId}
@@ -619,7 +655,7 @@ export default function BaselineSetup() {
               onClick={() => runBaseline(baselineIsCurrent && runPlan.toRun.length === 0 ? { force: true } : undefined)}
               style={{
                 display: "flex", alignItems: "center", gap: 8,
-                padding: "11px 24px", borderRadius: 10, border: 0,
+                padding: "11px 24px", borderRadius: 5, border: 0,
                 background: canRunBaseline && !simRunning ? "linear-gradient(135deg,#5a9e1e,#2FB477)" : "rgba(255,255,255,0.06)",
                 color: canRunBaseline && !simRunning ? "#0a0d14" : "rgba(255,255,255,0.2)",
                 fontSize: 13, fontWeight: 700, cursor: canRunBaseline && !simRunning ? "pointer" : "not-allowed",
@@ -648,7 +684,7 @@ export default function BaselineSetup() {
 
       {/* ── Baseline simulation ── */}
       <div style={{
-        borderRadius: 14, padding: "20px 22px",
+        borderRadius: 7, padding: "20px 22px",
         background: canRunBaseline ? "rgba(47,180,119,0.05)" : "rgba(255,255,255,0.02)",
         border: `1px solid ${canRunBaseline ? "rgba(47,180,119,0.25)" : "rgba(255,255,255,0.07)"}`,
       }}>
@@ -662,7 +698,7 @@ export default function BaselineSetup() {
           {baselineIsCurrent && !simRunning && (
             <span style={{
               marginLeft: "auto", fontSize: 12, fontWeight: 600, color: "#2FB477",
-              background: "rgba(47,180,119,0.15)", padding: "2px 10px", borderRadius: 20,
+              background: "rgba(47,180,119,0.15)", padding: "2px 10px", borderRadius: 9,
             }}>
               ✓ {t("Baseline complete")}
             </span>
@@ -696,7 +732,7 @@ export default function BaselineSetup() {
         )}
 
         {simError && !simRunning && (
-          <div style={{ borderRadius: 8, padding: "10px 14px", background: "rgba(226,72,59,0.1)", border: "1px solid rgba(226,72,59,0.25)", marginBottom: 14 }}>
+          <div style={{ borderRadius: 5, padding: "10px 14px", background: "rgba(226,72,59,0.1)", border: "1px solid rgba(226,72,59,0.25)", marginBottom: 14 }}>
             <span style={{ fontSize: 12, color: "#fca5a5" }}>⚠ {t("Baseline simulation failed: {error}", { error: simError })}</span>
           </div>
         )}
@@ -712,7 +748,7 @@ export default function BaselineSetup() {
                 onClick={downloadResults}
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
-                  padding: "6px 14px", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer",
+                  padding: "6px 14px", borderRadius: 5, fontSize: 12, fontWeight: 600, cursor: "pointer",
                   border: "1px solid rgba(139,110,173,0.35)", background: "rgba(139,110,173,0.08)", color: "#8B6EAD",
                 }}
               >
@@ -722,7 +758,7 @@ export default function BaselineSetup() {
                 onClick={downloadResultsCsv}
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
-                  padding: "6px 14px", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer",
+                  padding: "6px 14px", borderRadius: 5, fontSize: 12, fontWeight: 600, cursor: "pointer",
                   border: "1px solid rgba(139,110,173,0.35)", background: "rgba(139,110,173,0.08)", color: "#8B6EAD",
                 }}
               >
@@ -768,7 +804,7 @@ export default function BaselineSetup() {
               const th: React.CSSProperties = { padding: "7px 10px", fontSize: 11.5, fontWeight: 600, color: "rgba(255,255,255,0.5)", textAlign: "right", whiteSpace: "nowrap", borderBottom: "1px solid rgba(255,255,255,0.10)" };
               const td: React.CSSProperties = { padding: "6px 10px", fontSize: 13, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", borderBottom: "1px solid rgba(255,255,255,0.05)" };
               return (
-                <div style={{ borderRadius: 10, border: "1px solid rgba(255,255,255,0.08)", background: "rgba(255,255,255,0.02)", overflowX: "auto" }}>
+                <div style={{ borderRadius: 5, border: "1px solid rgba(255,255,255,0.08)", background: "rgba(255,255,255,0.02)", overflowX: "auto" }}>
                   <table style={{ width: "100%", borderCollapse: "collapse" }}>
                     <thead>
                       <tr>

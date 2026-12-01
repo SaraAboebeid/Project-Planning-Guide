@@ -145,7 +145,7 @@ export default function NewDevDesign() {
 
         {variants.length < MAX_OPTIONS && (
           <button onClick={() => duplicate(variants[variants.length - 1] ?? defaultVariants()[0]!)}
-            style={{ minHeight: 160, borderRadius: 14, border: "1px dashed rgba(255,255,255,0.18)", background: "transparent",
+            style={{ minHeight: 160, borderRadius: 7, border: "1px dashed rgba(255,255,255,0.18)", background: "transparent",
               color: "rgba(255,255,255,0.55)", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
             <Plus size={16} /> {t("Add an option")}
           </button>

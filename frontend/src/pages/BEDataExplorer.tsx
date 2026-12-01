@@ -29,7 +29,7 @@ export default function BEDataExplorer() {
         </p>
       </div>
 
-      <div style={{ borderRadius: 14, background: "rgba(255,255,255,0.03)", border: `1px solid ${white(0.08)}`, padding: "14px 18px" }}>
+      <div style={{ borderRadius: 7, background: "rgba(255,255,255,0.03)", border: `1px solid ${white(0.08)}`, padding: "14px 18px" }}>
         <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.4, color: white(0.35), textTransform: "uppercase", marginBottom: 8 }}>Datasets</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {SOURCES.map((s) => (

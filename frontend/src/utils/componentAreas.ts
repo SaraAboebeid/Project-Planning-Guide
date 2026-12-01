@@ -37,6 +37,31 @@ export function effectiveWwr(geometry: ResolvedBuildingGeometry, wwr: WWRRecord 
   return DEFAULT_WWR_BY_USE[geometry.useCat ?? ""] ?? DEFAULT_WWR_FALLBACK;
 }
 
+/** The glazing record cost quantities use when Step 2 façade photos (Street View
+ *  or uploads) measured some of this building's walls. The simulation gives each
+ *  photographed wall its measured share and every other wall the use default, so
+ *  the window area to price is the mean over the four directions on the same
+ *  rule (walls taken as equal length - the cost side has no per-wall lengths).
+ *  Photos win over the 3D viewer's saved estimate because they are what the
+ *  energy model ran on; balcony counts from the viewer record are kept. */
+export function wwrRecordWithPhotos(
+  geometry: ResolvedBuildingGeometry, viewer: WWRRecord | null,
+  measured: Partial<Record<"north" | "east" | "south" | "west", { wwr: number }>> | undefined,
+): WWRRecord | null {
+  const dirs = ["north", "east", "south", "west"] as const;
+  if (!measured || !dirs.some((d) => measured[d]?.wwr != null)) return viewer;
+  const def = DEFAULT_WWR_BY_USE[geometry.useCat ?? ""] ?? DEFAULT_WWR_FALLBACK;
+  const per = dirs.map((d) => measured[d]?.wwr ?? def);
+  const avg = per.reduce((s, x) => s + x, 0) / per.length;
+  return {
+    ...(viewer ?? { lat: 0, lon: 0, address: null, building_info: {}, saved_at: "" }),
+    average_wwr: avg * 100,
+    per_facade: per.map((x) => x * 100),
+    directions: [...dirs],
+    source: "facade photos (Step 2)",
+  };
+}
+
 export interface ResolvedBuildingGeometry {
   lat: number;
   lon: number;

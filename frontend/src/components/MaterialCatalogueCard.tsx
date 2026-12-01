@@ -37,9 +37,9 @@ export default function MaterialCatalogueCard({ country }: { country: "UK" | "BE
         </p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search material…"
-            style={{ flex: 1, minWidth: 180, padding: "6px 10px", borderRadius: 8, border: `1px solid ${white(0.15)}`, background: white(0.05), color: "#fff", fontSize: 12 }} />
+            style={{ flex: 1, minWidth: 180, padding: "6px 10px", borderRadius: 5, border: `1px solid ${white(0.15)}`, background: white(0.05), color: "#fff", fontSize: 12 }} />
           <select value={cat} onChange={(e) => setCat(e.target.value)}
-            style={{ padding: "6px 10px", borderRadius: 8, border: `1px solid ${white(0.15)}`, background: white(0.05), color: "#fff", fontSize: 12 }}>
+            style={{ padding: "6px 10px", borderRadius: 5, border: `1px solid ${white(0.15)}`, background: white(0.05), color: "#fff", fontSize: 12 }}>
             {cats.map((c) => <option key={c} value={c}>{c === "all" ? "All categories" : c}</option>)}
           </select>
         </div>

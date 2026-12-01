@@ -22,19 +22,19 @@ const BASE = "#A08BB7";
 const PKG = "#644686";
 const SHAVED = "#E8880C";
 
-interface PeakStats {
+export interface PeakStats {
   peak_kw: number; peak_hour?: number; peak_w_m2?: number | null; peak_daily_avg_kw?: number; peak_day?: number;
   annual_kwh?: number; full_load_hours?: number | null; hours_above_80pct?: number;
   duration_curve?: { hours: number; kw: number }[];
 }
 interface PeakBuilding { idf_idx: number; address: string | null; lat: number; lon: number; floor_area_m2: number | null; heat: PeakStats; electricity: PeakStats }
-interface PeakResponse { batch_id: string; buildings: PeakBuilding[]; total: { buildings: number; floor_area_m2: number | null; heat: PeakStats; electricity: PeakStats; heat_hourly?: number[] } | null; without_hourly_data: number }
+export interface PeakResponse { batch_id: string; buildings: PeakBuilding[]; total: { buildings: number; floor_area_m2: number | null; heat: PeakStats; electricity: PeakStats; heat_hourly?: number[] } | null; without_hourly_data: number }
 
 export interface PeakScenario { label: string; batchId: string }
 
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function whenLabel(hour?: number): string {
+export function whenLabel(hour?: number): string {
   if (hour == null) return "—";
   let day = Math.floor(hour / 24);
   for (let m = 0; m < 12; m++) {
@@ -44,7 +44,7 @@ function whenLabel(hour?: number): string {
   return "—";
 }
 
-async function fetchPeaks(batchId: string, points?: { lat: number; lon: number }[], series = false): Promise<PeakResponse> {
+export async function fetchPeaks(batchId: string, points?: { lat: number; lon: number }[], series = false): Promise<PeakResponse> {
   const qs = [points?.length ? `points=${encodeURIComponent(points.map((p) => `${p.lat},${p.lon}`).join(";"))}` : "", series ? "series=true" : ""].filter(Boolean);
   const q = qs.length ? `?${qs.join("&")}` : "";
   const res = await fetch(`/api/simulation-peaks/${encodeURIComponent(batchId)}${q}`);
@@ -101,7 +101,7 @@ export default function PeakDemandPanel({ scenarios, points, preferredBatchId }:
   const changeColor = (now: number, ref: number) => (now < ref ? C.good : now > ref ? C.bad : "rgba(255,255,255,0.5)");
 
   return (
-    <div style={{ borderRadius: 14, padding: "16px 18px", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", gap: 14 }}>
+    <div style={{ borderRadius: 7, padding: "16px 18px", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
         <Activity size={18} color={BASE} style={{ marginTop: 2 }} />
         <div>
@@ -154,7 +154,7 @@ export default function PeakDemandPanel({ scenarios, points, preferredBatchId }:
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <span style={{ fontSize: 12, color: "rgba(255,255,255,0.5)" }}>{t("Package")}</span>
               <select value={sel.id} onChange={(e) => setPick(e.target.value)}
-                style={{ padding: "5px 9px", borderRadius: 8, fontSize: 12, fontWeight: 600, maxWidth: 520,
+                style={{ padding: "5px 9px", borderRadius: 5, fontSize: 12, fontWeight: 600, maxWidth: 520,
                   background: "#11161d", color: "#fff", border: "1px solid rgba(255,255,255,0.15)" }}>
                 {[...pkgs].sort((a, b) => a.peak - b.peak).map((x) => (
                   <option key={x.id} value={x.id} style={{ backgroundColor: "#11161d", color: "#fff" }}>
@@ -165,7 +165,7 @@ export default function PeakDemandPanel({ scenarios, points, preferredBatchId }:
               <span style={{ marginLeft: "auto", display: "inline-flex", gap: 4 }}>
                 {([["peak", "Coldest two weeks"], ["year", "Whole year"]] as const).map(([k, l]) => (
                   <button key={k} type="button" onClick={() => setRange(k)}
-                    style={{ padding: "4px 10px", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer",
+                    style={{ padding: "4px 10px", borderRadius: 5, fontSize: 12, fontWeight: 600, cursor: "pointer",
                       border: `1px solid ${range === k ? "#8B6EAD" : "rgba(255,255,255,0.12)"}`,
                       background: range === k ? "#8B6EAD" : "transparent", color: range === k ? "#0b1220" : "rgba(255,255,255,0.6)" }}>
                     {t(l)}
@@ -192,7 +192,7 @@ export default function PeakDemandPanel({ scenarios, points, preferredBatchId }:
                     if (!active || !payload?.length) return null;
                     const d = payload[0]!.payload as (typeof rows)[number];
                     return (
-                      <div style={{ background: "#0d1117", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 8, padding: "8px 11px", fontSize: 12 }}>
+                      <div style={{ background: "#0d1117", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 5, padding: "8px 11px", fontSize: 12 }}>
                         <div style={{ color: "#fff", fontWeight: 700, marginBottom: 3 }}>{d.label}</div>
                         <div style={{ color: "rgba(255,255,255,0.75)" }}>{t("Today")}: <b>{n(d.base, 1)} kW</b></div>
                         <div style={{ color: "rgba(255,255,255,0.75)" }}>{t("With the package")}: <b>{n(d.pkg, 1)} kW</b></div>

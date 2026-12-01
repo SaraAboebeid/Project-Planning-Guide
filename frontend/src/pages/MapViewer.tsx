@@ -18,7 +18,7 @@ export default function MapViewer() {
           width: "100%",
           height: "100%",
           border: "1px solid rgba(255,255,255,0.12)",
-          borderRadius: 12,
+          borderRadius: 6,
           background: "#0a0d14",
         }}
       />

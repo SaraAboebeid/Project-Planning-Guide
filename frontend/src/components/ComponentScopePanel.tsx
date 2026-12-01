@@ -24,7 +24,7 @@ export default function ComponentScopePanel({ components, onChange, goalAssessme
 
   return (
     <div style={{
-      borderRadius: 14, padding: "14px 18px",
+      borderRadius: 7, padding: "14px 18px",
       background: "rgba(255,255,255,0.03)",
       border: "1px solid rgba(255,255,255,0.08)",
     }}>

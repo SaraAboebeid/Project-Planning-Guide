@@ -101,7 +101,7 @@ export default function AssemblyBuilder({
       </div>
 
       {/* Result */}
-      <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "10px 14px", borderRadius: 10,
+      <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "10px 14px", borderRadius: 5,
         background: uGood ? "rgba(139,110,173,0.08)" : "rgba(255,255,255,0.04)",
         border: `1px solid ${uGood ? "rgba(139,110,173,0.3)" : white(0.1)}` }}>
         <div>
@@ -131,7 +131,7 @@ export default function AssemblyBuilder({
           style={{ width: 64, background: "#11161d", color: "#fff", border: `1px solid ${white(0.15)}`, borderRadius: 6, padding: "3px 6px", fontSize: 12 }} />
         <span style={{ color: white(0.45) }}>W/m²·K</span>
         <button onClick={sizeInsulation} disabled={!(targetU > 0)}
-          style={{ fontSize: 12, fontWeight: 600, padding: "4px 10px", borderRadius: 8, cursor: "pointer",
+          style={{ fontSize: 12, fontWeight: 600, padding: "4px 10px", borderRadius: 5, cursor: "pointer",
             background: "rgba(139,110,173,0.12)", border: "1px solid rgba(139,110,173,0.4)", color: "#8B6EAD" }}>
           {t("Size the insulation")}
         </button>
@@ -162,7 +162,7 @@ export default function AssemblyBuilder({
           if (!m) return null;
           return (
             <div key={i} style={{ display: "grid", gridTemplateColumns: "10px 1fr 92px 78px 54px", gap: 8, alignItems: "center",
-              padding: "6px 8px", borderRadius: 8, background: "rgba(255,255,255,0.03)", border: `1px solid ${white(0.07)}` }}>
+              padding: "6px 8px", borderRadius: 5, background: "rgba(255,255,255,0.03)", border: `1px solid ${white(0.07)}` }}>
               <span style={{ width: 6, height: 26, borderRadius: 3, background: CAT_COLOR[m.category] }} title={t(CAT_LABEL[m.category])} />
               <select value={l.materialId} onChange={(e) => setLayer(i, { materialId: e.target.value, thicknessMm: MATERIAL_BY_ID[e.target.value]?.defaultMm ?? l.thicknessMm })}
                 style={{ background: "#11161d", color: "#fff", border: `1px solid ${white(0.12)}`, borderRadius: 6, padding: "4px 6px", fontSize: 12 }}>
@@ -205,12 +205,12 @@ export default function AssemblyBuilder({
       <div style={{ position: "relative" }}>
         <button onClick={() => setAddOpen((o) => !o)}
           style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 600, padding: "5px 11px",
-            borderRadius: 8, cursor: "pointer", background: "rgba(var(--brand-rgb),0.18)", border: "1px solid rgba(var(--brand-rgb),0.45)", color: "#DACFE6" }}>
+            borderRadius: 5, cursor: "pointer", background: "rgba(var(--brand-rgb),0.18)", border: "1px solid rgba(var(--brand-rgb),0.45)", color: "#DACFE6" }}>
           <Plus size={12} /> {t("Add layer")}
         </button>
         {addOpen && (
           <div style={{ position: "absolute", zIndex: 40, marginTop: 4, width: 260, maxHeight: 260, overflowY: "auto",
-            background: "#11161d", border: `1px solid ${white(0.14)}`, borderRadius: 10, boxShadow: "0 12px 32px rgba(0,0,0,0.5)" }}>
+            background: "#11161d", border: `1px solid ${white(0.14)}`, borderRadius: 5, boxShadow: "0 12px 32px rgba(0,0,0,0.5)" }}>
             {(["insulation", "structure", "board", "cladding", "cavity"] as LayerCategory[]).map((cat) => (
               <div key={cat}>
                 <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase",

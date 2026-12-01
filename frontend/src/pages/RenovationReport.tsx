@@ -14,7 +14,7 @@ import type { BuildingLookup, BuildingRecord } from "../types";
 import { fmtGBP, UK_COST_CARBON_SOURCE_NOTE } from "../config/ukCostCarbon";
 import {
   Building2, Leaf, DollarSign, Zap, CheckCircle2, Download, ScanSearch,
-  Award, TrendingDown, Package, FileText, AlertTriangle, Target, Flame, Sun, CalendarClock,
+  Award, TrendingDown, Package, FileText, AlertTriangle, Target, Flame, Sun, CalendarClock, Loader2,
 } from "lucide-react";
 
 /* Money in the staged plan's own currency (k / M for large sums). */
@@ -27,6 +27,10 @@ import {
 } from "recharts";
 import { useLang, translate } from "../i18n";
 import { useEngineT } from "../utils/engineName";
+import PeakDemandPanel, { fetchPeaks, whenLabel, type PeakResponse } from "../components/PeakDemandPanel";
+import { sizePvWithDefaults } from "../components/PvOptimizerPanel";
+import { seCityId } from "../config/countryNav";
+import { ASSUMPTIONS } from "../config/optimizationAssumptions";
 
 /* Facade labels for the report. Kept here rather than imported from the Step 2
    panel so the report has no dependency on that component's UI internals. */
@@ -127,6 +131,123 @@ function svgCompareBars(
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${escHtml(translate("Total energy per package, {unit}", { unit }))}">${body}</svg>`;
 }
 
+/** Many packages (2026-12-01: 30+ full-width bars read as a wall of green):
+ *  a three-column grid, lowest energy first. One compact line per package - a
+ *  short bar on a track that ends at the baseline, the value and the saving -
+ *  with the baseline itself stated once above the grid. Red = uses more than
+ *  the baseline; the best package is marked. HTML, so it prints and wraps. */
+function htmlPackageGrid(
+  rows: { label: string; value: number }[],
+  base: number | null,
+  unit: string,
+  theme: ChartTheme = PRINT_THEME,
+  orderNote = "{n} packages, lowest energy first",
+): string {
+  if (!rows.length) return "";
+  const print = theme === PRINT_THEME;
+  const track = print ? "#eef2f7" : "rgba(255,255,255,0.06)";
+  const muted = theme.label;
+  const sorted = [...rows].sort((a, b) => a.value - b.value);
+  const scale = Math.max(1, base ?? 0, ...rows.map((r) => r.value));
+  const cell = (r: { label: string; value: number }, i: number) => {
+    const worse = base != null && r.value > base;
+    const pct = base ? ((r.value - base) / base) * 100 : null;
+    const fill = worse ? "#E2483B" : "#2FB477";
+    const w = Math.max(2, (r.value / scale) * 100);
+    const baseMark = base ? `<span style="position:absolute;left:${((base / scale) * 100).toFixed(1)}%;top:-2px;bottom:-2px;width:1px;background:${muted}"></span>` : "";
+    return `<div style="display:grid;grid-template-columns:22px 1fr;align-items:center;gap:6px;padding:4px 6px;border-radius:4px;break-inside:avoid;${i === 0 ? `background:${print ? "#ecfdf5" : "rgba(47,180,119,0.10)"};` : ""}">`
+      + `<span style="font-size:8pt;color:${muted};text-align:right;font-variant-numeric:tabular-nums">${i + 1}</span>`
+      + `<div style="min-width:0">`
+      + `<div style="display:flex;justify-content:space-between;gap:6px;font-size:8.5pt;line-height:1.25">`
+      + `<span style="color:${theme.value};font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(r.label)}${i === 0 ? ` <span style="color:#2FB477;font-weight:700">★</span>` : ""}</span>`
+      + `<span style="color:${theme.value};white-space:nowrap;font-variant-numeric:tabular-nums">${r.value.toFixed(1)}`
+      + (pct != null ? ` <span style="color:${worse ? "#E2483B" : "#2FB477"};font-weight:600">${pct > 0 ? "+" : "−"}${Math.abs(pct).toFixed(0)} %</span>` : "")
+      + `</span></div>`
+      + `<div style="position:relative;height:5px;margin-top:3px;border-radius:3px;background:${track}">`
+      + `<span style="position:absolute;left:0;top:0;bottom:0;width:${w.toFixed(1)}%;border-radius:3px;background:${fill}"></span>${baseMark}</div>`
+      + `</div></div>`;
+  };
+  const header = base
+    ? `<div style="display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:8.5pt;color:${muted}">`
+      + `<span style="display:inline-block;width:1px;height:11px;background:${muted}"></span>`
+      + `${escHtml(translate("Baseline (as-built)"))}: <b style="color:${theme.value}">${base.toFixed(1)} ${escHtml(unit)}</b>`
+      + ` · ${escHtml(translate(orderNote, { n: rows.length }))}</div>`
+    : "";
+  return header
+    // Ranked list reads down each column (1-10, 11-20, 21-30), not across.
+    + `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(${Math.ceil(sorted.length / 3)},auto);grid-auto-flow:column;column-gap:14px;row-gap:2px">`
+    + sorted.map(cell).join("") + "</div>";
+}
+
+/** Monthly electricity use against solar output at the recommended size
+ *  (Step 4 solar sizing), grouped bars - the same picture as Step 4's chart. */
+function svgMonthlyPv(demand: number[], solar: number[], labels: { use: string; solar: string }, theme: ChartTheme = PRINT_THEME): string {
+  if (demand.length !== 12) return "";
+  const W = 680, H = 170, L = 46, R = 8, T = 18, B = 18;
+  const max = Math.max(1, ...demand, ...solar) * 1.08;
+  const slot = (W - L - R) / 12, bw = slot * 0.36;
+  const y = (v: number) => T + (1 - v / max) * (H - T - B);
+  const grid = theme === PRINT_THEME ? "#e2e8f0" : "rgba(255,255,255,0.08)";
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const raw = max / 4, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
+  const ticks = Array.from({ length: Math.floor(max / step) + 1 }, (_, i) => i * step);
+  const fmt = (v: number) => (v >= 10000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${escHtml(labels.solar)}">`
+    + ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${grid}"/><text x="${L - 5}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="${theme.label}">${fmt(v)}</text>`).join("")
+    + `<text x="${L}" y="9" font-size="8" fill="${theme.label}">kWh</text>`
+    + `<rect x="${W - 190}" y="2" width="8" height="8" fill="#A08BB7"/><text x="${W - 178}" y="9" font-size="8" fill="${theme.label}">${escHtml(labels.use)}</text>`
+    + `<rect x="${W - 100}" y="2" width="8" height="8" fill="#644686"/><text x="${W - 88}" y="9" font-size="8" fill="${theme.label}">${escHtml(labels.solar)}</text>`
+    + months.map((m, i) => {
+        const x0 = L + i * slot + slot * 0.12;
+        return `<rect x="${x0.toFixed(1)}" y="${y(demand[i]!).toFixed(1)}" width="${bw.toFixed(1)}" height="${(y(0) - y(demand[i]!)).toFixed(1)}" fill="#A08BB7"/>`
+          + `<rect x="${(x0 + bw + 1).toFixed(1)}" y="${y(solar[i] ?? 0).toFixed(1)}" width="${bw.toFixed(1)}" height="${(y(0) - y(solar[i] ?? 0)).toFixed(1)}" fill="#644686"/>`
+          + `<text x="${(L + i * slot + slot / 2).toFixed(1)}" y="${H - 5}" font-size="8" fill="${theme.label}" text-anchor="middle">${escHtml(translate(m))}</text>`;
+      }).join("")
+    + "</svg>";
+}
+
+/** Peak shaving for print, the same picture as Step 4's chart: today's hourly
+ *  heat demand over the coldest two weeks (line), the package's (purple) and
+ *  the demand it removes (orange), with both peaks as dashed lines. */
+function svgPeakShave(
+  baseH: number[], pkgH: number[], peakHour: number | undefined, basePeak: number, pkgPeak: number,
+  labels: { today: string; pkg: string; unit: string }, theme: ChartTheme = PRINT_THEME,
+): string {
+  if (!baseH.length || !pkgH.length) return "";
+  const W = 680, H = 210, L = 44, R = 10, T = 12, B = 22;
+  const at = peakHour ?? baseH.indexOf(Math.max(...baseH));
+  const n = Math.min(14 * 24, baseH.length);
+  const from = Math.max(0, Math.min(baseH.length - n, at - 7 * 24));
+  const yMax = Math.max(1, basePeak) * 1.1;
+  const x = (k: number) => L + (k / (n - 1)) * (W - L - R);
+  const y = (v: number) => T + (1 - v / yMax) * (H - T - B);
+  const b = Array.from({ length: n }, (_, k) => baseH[from + k] ?? 0);
+  const q = Array.from({ length: n }, (_, k) => Math.min(pkgH[from + k] ?? 0, b[k]!));
+  const line = (vs: number[]) => vs.map((v, k) => `${k ? "L" : "M"}${x(k).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const pkgArea = `${line(q)}L${x(n - 1).toFixed(1)},${y(0)}L${x(0).toFixed(1)},${y(0)}Z`;
+  const shaved = `${line(b)}${q.map((v, k) => `L${x(n - 1 - k).toFixed(1)},${y(q[n - 1 - k]!).toFixed(1)}`).join("")}Z`;
+  const grid = theme === PRINT_THEME ? "#e2e8f0" : "rgba(255,255,255,0.08)";
+  // Round tick steps (1, 2, 2.5, 5 × 10ⁿ) rather than quarters of the peak.
+  const raw = yMax / 4, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
+  const ticksY = Array.from({ length: Math.floor(yMax / step) + 1 }, (_, i) => i * step);
+  const ticksX = Array.from({ length: 7 }, (_, d) => d * 48).filter((k) => k < n);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${escHtml(labels.pkg)}">`
+    + ticksY.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${grid}"/>`
+      + `<text x="${L - 5}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="${theme.label}">${v}</text>`).join("")
+    + `<text x="10" y="${T + (H - T - B) / 2}" font-size="8" fill="${theme.label}" transform="rotate(-90 10 ${T + (H - T - B) / 2})" text-anchor="middle">${escHtml(labels.unit)}</text>`
+    + ticksX.map((k) => `<text x="${x(k).toFixed(1)}" y="${H - 7}" font-size="8" fill="${theme.label}" text-anchor="middle">${escHtml(whenLabel(from + k).replace(/ \d\d:00$/, ""))}</text>`).join("")
+    + `<path d="${pkgArea}" fill="#644686" fill-opacity="0.45"/>`
+    + `<path d="${shaved}" fill="#E8880C" fill-opacity="0.55"/>`
+    + `<path d="${line(b)}" fill="none" stroke="#7d6596" stroke-width="1.2"/>`
+    + `<line x1="${L}" x2="${W - R}" y1="${y(basePeak).toFixed(1)}" y2="${y(basePeak).toFixed(1)}" stroke="#7d6596" stroke-dasharray="5 4"/>`
+    + `<text x="${W - R - 4}" y="${(y(basePeak) - 4).toFixed(1)}" text-anchor="end" font-size="8.5" fill="${theme.value}">${escHtml(labels.today)}</text>`
+    + `<line x1="${L}" x2="${W - R}" y1="${y(pkgPeak).toFixed(1)}" y2="${y(pkgPeak).toFixed(1)}" stroke="#644686" stroke-dasharray="5 4"/>`
+    + `<text x="${L + 4}" y="${(y(pkgPeak) + 11).toFixed(1)}" font-size="8.5" fill="${theme.value}">${escHtml(labels.pkg)}</text>`
+    + "</svg>";
+}
+
 /** "3× Crack, 1× Corrosion" - or a dash when nothing was flagged. */
 function breakdownText(byClass: Record<string, number>): string {
   const parts = Object.entries(byClass ?? {})
@@ -203,7 +324,7 @@ function Badge({ color, children }: { color: string; children: React.ReactNode }
 function Card({ children, accent }: { children: React.ReactNode; accent?: string }) {
   return (
     <div style={{
-      borderRadius: 14, padding: "18px 20px",
+      borderRadius: 7, padding: "18px 20px",
       background: "rgba(255,255,255,0.03)",
       border: `1px solid ${accent ? `${accent}33` : "rgba(255,255,255,0.08)"}`,
     }}>{children}</div>
@@ -238,6 +359,73 @@ export default function RenovationReport() {
   const co2Saved = (n: number) => (isBE ? "—" : `−${kg(n)}`);
 
   const simResults   = project.renovationSimResults ?? [];
+  /* The Step 4 package behind a result (by name, else by its number), whose
+     buildings carry the material cost and carbon (Wikells catalogue + Boverket). */
+  const calcPkgs = (project.renovationCalcPackages ?? []).filter((p) => !p.isBaseline);
+  const calcPkgFor = (r: { name?: string; packageIndex: number }) =>
+    (r.name ? calcPkgs.find((p) => p.name === r.name) : undefined) ?? calcPkgs[r.packageIndex - 1];
+  /** Carbon in the package's materials, kg CO₂e. Results saved before
+   *  embodiedKgCO2e existed read it from the package itself. */
+  const embodiedOf = (r: { name?: string; packageIndex: number; embodiedKgCO2e?: number | null }): number | null => {
+    if (r.embodiedKgCO2e != null) return r.embodiedKgCO2e;
+    const bs = calcPkgFor(r)?.buildings ?? [];
+    return bs.some((b) => b.carbonKgCO2e != null) ? bs.reduce((a, b) => a + (b.carbonKgCO2e ?? 0), 0) : null;
+  };
+
+  /* Peak heat demand, today vs each package (2026-12-01: the report had none of
+     the Step 4 peak-shaving results). Packages are grouped by the buildings they
+     cover - Step 4 designs one building at a time - and each group is compared
+     with today's demand of exactly those buildings, as Step 4 does. Climate-
+     scenario copies (`__<scenario>`) run on other weather and are left out. */
+  const peakBaseBatch = (project.renovationCalcPackages ?? []).find((p) => p.isBaseline && p.batchId)?.batchId ?? project.baselineBatchId ?? null;
+  const peakGroups = useMemo(() => {
+    const groups = new Map<string, { points: { lat: number; lon: number }[]; label: string; pkgs: { label: string; batchId: string }[] }>();
+    for (const r of simResults) {
+      const p = calcPkgFor(r);
+      if (!p?.batchId || p.id.includes("__")) continue;
+      const done = p.buildings.filter((b) => b.status === "completed");
+      if (!done.length) continue;
+      const key = done.map((b) => `${b.lat.toFixed(6)},${b.lon.toFixed(6)}`).sort().join(";");
+      const g = groups.get(key) ?? { points: done.map((b) => ({ lat: b.lat, lon: b.lon })),
+        label: done.length === 1 ? done[0]!.address : t("{n} buildings together", { n: done.length }), pkgs: [] };
+      g.pkgs.push({ label: t("Package {n}", { n: r.packageIndex }), batchId: p.batchId });
+      groups.set(key, g);
+    }
+    return [...groups.values()];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simResults, project.renovationCalcPackages, lang]);
+  type PeakGroupData = { label: string; base: PeakResponse; pkgs: { label: string; res: PeakResponse }[]; bestHourly?: number[] };
+  const [peakData, setPeakData] = useState<PeakGroupData[] | null>(null);
+  const [peakLoading, setPeakLoading] = useState(false);
+  const peakKey = `${peakBaseBatch}|` + peakGroups.map((g) => g.pkgs.map((p) => p.batchId).join(",")).join("|");
+  useEffect(() => {
+    if (!peakBaseBatch || !peakGroups.length) { setPeakData(null); setPeakLoading(false); return; }
+    let alive = true;
+    setPeakLoading(true);
+    (async () => {
+      const out: PeakGroupData[] = [];
+      for (const g of peakGroups) {
+        try {
+          // Peaks for every package; the hourly curve only for today and for the
+          // package that cuts the peak most (the drawn example).
+          const [base, ...pkgs] = await Promise.all([
+            fetchPeaks(peakBaseBatch, g.points, true),
+            ...g.pkgs.map((p) => fetchPeaks(p.batchId, g.points).then((res) => ({ label: p.label, res })).catch(() => null)),
+          ]);
+          const ok = (pkgs as ({ label: string; res: PeakResponse } | null)[]).filter((x): x is { label: string; res: PeakResponse } => !!x?.res.total);
+          if (!base.total || !ok.length) continue;
+          const best = [...ok].sort((a, b) => a.res.total!.heat.peak_kw - b.res.total!.heat.peak_kw)[0]!;
+          const bestBatch = g.pkgs.find((p) => p.label === best.label)?.batchId;
+          const bestSeries = bestBatch ? await fetchPeaks(bestBatch, g.points, true).catch(() => null) : null;
+          out.push({ label: g.label, base, pkgs: ok, bestHourly: bestSeries?.total?.heat_hourly });
+        } catch { /* this group's hourly results are unavailable - leave it out */ }
+      }
+      if (alive) { setPeakData(out); setPeakLoading(false); }
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [peakKey]);
+
   const baselines    = project.renovationBaselineResults ?? [];
   const materials    = project.simulationMaterials ?? {};
   const components   = project.renovationEnvelopeComponents ?? [];
@@ -260,12 +448,25 @@ export default function RenovationReport() {
   const [pv, setPv] = useState<{ results: PvgisEstimate[]; assumptions: Record<string, string | number> } | null>(null);
   const [pvLoading, setPvLoading] = useState(false);
   const pvKey = baselines.map((b) => `${b.address}@${b.lat},${b.lon}`).join("|");
+  /** A baseline building's footprint: by address, else the building within 30 m
+   *  (addresses are spelled differently in the table and the baseline -
+   *  "Griffelvägen 17–23" - which left Nacka with no PV section, 2026-12-01). */
+  const footprintFor = (address: string | null | undefined, lat?: number | null, lon?: number | null) => {
+    const byAddr = buildings.find((x) => x.address === address)?.footprint_m2;
+    if (byAddr) return byAddr;
+    if (lat == null || lon == null) return null;
+    const near = buildings
+      .filter((x) => x.lat != null && x.lon != null && x.footprint_m2)
+      .map((x) => ({ x, d: Math.hypot((x.lat! - lat) * 110540, (x.lon! - lon) * 111320 * Math.cos(lat * Math.PI / 180)) }))
+      .sort((a, b) => a.d - b.d)[0];
+    return near && near.d <= 30 ? near.x.footprint_m2 ?? null : null;
+  };
   useEffect(() => {
     const items = baselines
       .filter((b) => b.lat != null && b.lon != null)
       .map((b) => ({
         lat: b.lat!, lon: b.lon!, address: b.address,
-        footprint_m2: buildings.find((x) => x.address === b.address)?.footprint_m2 ?? null,
+        footprint_m2: footprintFor(b.address, b.lat, b.lon),
       }));
     if (!items.length) { setPv(null); return; }
     let alive = true;
@@ -287,7 +488,8 @@ export default function RenovationReport() {
     const key = `${r.address ?? "b"}#${i}`;
     const cov = pvCov[key] ?? PV_DEFAULT_COV;
     if (r.annual_kwh == null || !r.kWp) return { ...r, key, cov };
-    const footprint = buildings.find((x) => x.address === r.address)?.footprint_m2 ?? (r.roof_area_m2 ?? 0) / 0.8;
+    const bl = baselines.find((b) => b.address === r.address);
+    const footprint = footprintFor(r.address, bl?.lat, bl?.lon) ?? (r.roof_area_m2 ?? 0) / 0.8;
     const yieldPerKwp = r.specific_kwh_kwp ?? r.annual_kwh / r.kWp;
     const roof = footprint * cov / 100;
     const kWp = Math.round(roof * 0.2 * 10) / 10;
@@ -296,6 +498,39 @@ export default function RenovationReport() {
   const pvOk = pvRows.filter((r) => r.annual_kwh != null);
   const pvTotalKwh = pvOk.reduce((s, r) => s + (r.annual_kwh ?? 0), 0);
   const pvTotalKwp = pvOk.reduce((s, r) => s + (r.kWp ?? 0), 0);
+
+  /* Rooftop-solar sizing for every analysed Swedish building that was not sized
+     in Step 4 (2026-12-01: the report only had a size when someone had opened
+     the Step 4 solar panel). Same model and default prices as that panel. */
+  const [pvSizingBusy, setPvSizingBusy] = useState(false);
+  const pvSizeKey = baselines.map((b) => `${b.lat},${b.lon}`).join("|");
+  useEffect(() => {
+    if (isUK || isBE) return;
+    const saved = Object.values(useWizardStore.getState().project.pvSizing ?? {});
+    const near = (a: { lat: number; lon: number }, la: number, lo: number) =>
+      Math.hypot((a.lat - la) * 110540, (a.lon - lo) * 111320 * Math.cos(la * Math.PI / 180)) <= 30;
+    const todo = baselines.filter((b) => b.lat != null && b.lon != null && !saved.some((s) => near(s, b.lat!, b.lon!)));
+    if (!todo.length) return;
+    let alive = true;
+    setPvSizingBusy(true);
+    const rate = ASSUMPTIONS.SE.find((a) => a.key === "discount_rate")?.value ?? 0.03;
+    (async () => {
+      for (const b of todo) {
+        if (!alive) break;
+        // Footprint from the building list, else from the PVGIS result (which the
+        // backend measured from the outline: usable roof = 80 % of the footprint).
+        const pvRoof = pv?.results.find((r) => r.address === b.address)?.roof_area_m2;
+        const footprint = footprintFor(b.address, b.lat, b.lon) ?? (pvRoof ? pvRoof / 0.8 : null);
+        if (!footprint) continue;
+        try {
+          await sizePvWithDefaults({ address: b.address, lat: b.lat!, lon: b.lon!, footprintM2: footprint }, seCityId(project.city), rate);
+        } catch { /* no hourly use or solar data for this building - leave it out */ }
+      }
+      if (alive) setPvSizingBusy(false);
+    })();
+    return () => { alive = false; setPvSizingBusy(false); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pvSizeKey, pv]);
 
   const baseline = baselines[0] ?? null;
   const baselineEU = baseline?.energyUse ?? 0;
@@ -501,13 +736,129 @@ export default function RenovationReport() {
     return chartLegend(present) + svgStackedBars(rows, "kWh/m²·yr", theme);
   };
 
+  /** More than this many packages and the one-bar-per-row chart is replaced by
+   *  the three-column grid (htmlPackageGrid). */
+  const PACKAGE_GRID_FROM = 9;
   const packageChartHtml = (theme: ChartTheme) => {
     if (!simResults.length) return "";
+    if (simResults.length >= PACKAGE_GRID_FROM) {
+      return htmlPackageGrid(
+        simResults.map((r) => ({ label: t("Package {n}", { n: r.packageIndex }), value: r.energyUse })),
+        climateBaselineEU || null, "kWh/m²·yr", theme);
+    }
     const rows = [
       ...(climateBaselineEU ? [{ label: t("Baseline (as-built)"), value: climateBaselineEU, highlight: true }] : []),
       ...simResults.map((r) => ({ label: t("Package {n}", { n: r.packageIndex }), value: r.energyUse })),
     ];
     return svgCompareBars(rows, "kWh/m²·yr", theme);
+  };
+
+  /* Step 4 solar sizing for the report's buildings (saved per building by
+     PvOptimizerPanel; a building is matched within 30 m). */
+  const pvSized = Object.values(project.pvSizing ?? {}).filter((s) =>
+    baselines.some((b) => b.lat != null && b.lon != null
+      && Math.hypot((b.lat - s.lat) * 110540, (b.lon - s.lon) * 111320 * Math.cos(s.lat * Math.PI / 180)) <= 30));
+  /** The recommended-size table + one monthly chart per sized building. */
+  const pvSizedHtml = (theme: ChartTheme): string => {
+    if (!pvSized.length) return "";
+    const n0 = (v: number | null | undefined) => (v == null ? "—" : Math.round(v).toLocaleString(numLocale));
+    const pc = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v * 100)} %`);
+    return `<table><thead><tr><th>${t("Building")}</th><th class="r">${t("Best size")}<br><span class="u">kWp</span></th>`
+      + `<th class="r">${t("Production")}<br><span class="u">kWh/yr</span></th><th class="r">${t("Used on site")}</th>`
+      + `<th class="r">${t("Covers the building's use")}</th><th class="r">${t("Investment")}<br><span class="u">SEK</span></th><th class="r">${t("Payback")}<br><span class="u">${t("years")}</span></th></tr></thead><tbody>`
+      + pvSized.map((s) => s.kwp == null
+          ? `<tr><td>${escHtml(s.address ?? t("Building"))}</td><td colspan="6" class="muted">${t("No size up to {max} kWp pays back at the Step 4 prices.", { max: s.max_kwp })}</td></tr>`
+          : `<tr><td>${escHtml(s.address ?? t("Building"))}</td><td class="r"><b>${n0(s.kwp)}</b></td><td class="r">${n0(s.production_kwh)}</td><td class="r">${pc(s.self_use_share)}</td><td class="r">${pc(s.demand_coverage)}</td><td class="r nw">${n0(s.capex_sek)}</td><td class="r">${s.payback_yr ?? "—"}</td></tr>`).join("")
+      + "</tbody></table>"
+      + pvSized.filter((s) => s.kwp != null).map((s) =>
+          `<p class="sub" style="margin-top:8px">${pvSized.length > 1 ? `<b>${escHtml(s.address ?? "")}</b> — ` : ""}${t("Electricity use and solar output per month, at {k} kWp", { k: s.kwp! })}</p>`
+          + svgMonthlyPv(s.monthly.demand_kwh, s.monthly.production_kwh, { use: t("Electricity use"), solar: t("Solar output") }, theme)).join("");
+  };
+
+  /* Top-view site map (backend /api/report/site-map.png): the analysed
+     buildings' own outlines highlighted and, for several, numbered in this order. */
+  const [siteStyle, setSiteStyle] = useState<"satellite" | "map">("satellite");
+  const sitePts = baselines.filter((b) => b.lat != null && b.lon != null);
+  const siteMapUrl = sitePts.length
+    ? `/api/report/site-map.png?style=${siteStyle}&country=${isUK ? "gb" : isBE ? "be" : "se"}&points=${encodeURIComponent(sitePts.map((b) => `${b.lat!.toFixed(6)},${b.lon!.toFixed(6)}`).join(";"))}`
+    : null;
+  const siteCaption = sitePts.length > 1
+    ? `${t("The analysed buildings, outlined in purple:")} ${sitePts.map((b, i) => `${i + 1} ${b.address}`).join(" · ")}`
+    : t("The analysed building, outlined in purple.");
+
+  /** Short money: 1.23 M / 456 k / 7 890 (+ currency where the caller wants it). */
+  const shortMoney = (v: number) => { const a = Math.abs(v); return a >= 1e6 ? `${(v / 1e6).toFixed(2)} M` : a >= 1e4 ? `${Math.round(v / 1e3)} k` : Math.round(v).toLocaleString(numLocale); };
+
+  /** Printed heating-system comparison (Step 4), same content as the Step 5 card. */
+  const heatingHtml = (): string => {
+    const ha = project.heatingAnalysis;
+    if (!ha?.results.length) return "";
+    const sel = ha.results.find((r) => r.id === ha.selectedId) ?? ha.results.find((r) => r.isBaseline) ?? ha.results[0]!;
+    const cur = ha.currency ?? "SEK";
+    return `<p class="sub">${t("On a heat demand of {d} kWh/m²·yr, the chosen system is <b>{s}</b>: {del} kWh/m²·yr delivered, {cost} {cur}/yr to run, {co2} kg CO₂e/yr.", {
+        d: Math.round(ha.heatingDemandKwhM2Yr), s: escHtml(sel.name), del: sel.deliveredKwhM2Yr, cost: shortMoney(sel.operatingCostYrSek), cur, co2: shortMoney(sel.carbonYrKg) })}</p>`
+      + `<table><thead><tr><th>${t("System")}</th><th class="r">${t("Efficiency")}<br><span class="u">${t("heat out ÷ energy in")}</span></th><th class="r">${t("Energy bought")}<br><span class="u">kWh/m²·yr</span></th>`
+      + `<th class="r">${t("Running cost")}<br><span class="u">${cur}/yr</span></th><th class="r">${t("Carbon")}<br><span class="u">kg CO₂e/yr</span></th><th class="r">${t("Installation")}<br><span class="u">${cur}</span></th><th class="r">${t("Whole-life cost")}<br><span class="u">${cur}</span></th></tr></thead><tbody>`
+      + ha.results.map((s) => `<tr${s.id === ha.selectedId ? ' style="background:#f3eef8"' : ""}><td>${escHtml(s.shortName)}${s.id === ha.selectedId ? ` <b style="color:#8B6EAD">✓ ${t("chosen")}</b>` : ""}${s.isBaseline ? ` <span class="u">(${t("today")})</span>` : ""}</td>`
+          + `<td class="r">${s.spf.toFixed(s.spf >= 1.5 ? 1 : 2)}</td><td class="r">${s.deliveredKwhM2Yr}</td><td class="r nw">${shortMoney(s.operatingCostYrSek)}</td><td class="r nw">${shortMoney(s.carbonYrKg)}</td><td class="r nw">${shortMoney(s.capexSek)}</td>`
+          + `<td class="r nw"${s.id === ha.picks.lowestLcc ? ' style="color:#15803d;font-weight:700"' : ""}>${shortMoney(s.lccSek)}</td></tr>`).join("")
+      + `</tbody></table><p class="sub">${t("Energy bought = heat demand ÷ efficiency. Whole-life cost = installation plus discounted running costs over the study period; the lowest is in green.")}</p>`;
+  };
+
+  /** Price-scenario analysis (Step 4 regret analysis) in plain words: what each
+   *  option is worth under low / medium / high energy prices, and the most you
+   *  could lose by choosing it if prices go the other way. */
+  const regretHtml = (): string => {
+    const ra = project.regretAnalysis;
+    if (!ra?.options.length) return "";
+    const cur = ra.currency ?? "SEK";
+    const safest = ra.options.find((o) => o.id === ra.picks.minimaxRegret);
+    const steadiest = ra.options.find((o) => o.id === ra.picks.mostRobust);
+    return `<p class="sub">${t("Net value over {n} years (energy saved × price, minus the investment) for each energy-price future. Safest choice when prices are uncertain: <b>{safe}</b>. Least sensitive to the price: <b>{steady}</b>.", {
+        n: ra.studyPeriodYr, safe: escHtml(safest?.label ?? "—"), steady: escHtml(steadiest?.label ?? "—") })}${ra.priceBasis ? ` ${escHtml(ra.priceBasis)}` : ""}</p>`
+      + `<table><thead><tr><th>${t("Option")}</th>${ra.scenarios.map((s) => `<th class="r">${escHtml(t(s.label))}<br><span class="u">${s.priceSek.toFixed(2)} ${cur}/kWh</span></th>`).join("")}`
+      + `<th class="r">${t("Most you could lose")}<br><span class="u">${t("vs the best choice")}</span></th><th class="r">${t("Spread")}<br><span class="u">${t("best − worst")}</span></th></tr></thead><tbody>`
+      + ra.options.map((o) => `<tr${o.id === ra.picks.minimaxRegret ? ' style="background:#ecfdf5"' : ""}><td>${escHtml(o.label)}${o.id === ra.picks.minimaxRegret ? ` <b style="color:#15803d">★ ${t("safest")}</b>` : ""}</td>`
+          + o.benefits.map((v) => `<td class="r nw" style="color:${v < 0 ? "#b91c1c" : "#0f172a"}">${shortMoney(v)}</td>`).join("")
+          + `<td class="r nw">${shortMoney(o.maxRegret)}</td><td class="r nw">${shortMoney(o.range)}</td></tr>`).join("")
+      + `</tbody></table><p class="sub">${t("Values in {cur}. \"Most you could lose\": how far this option can fall behind the best option of whichever price future comes true — the safest choice keeps that smallest.", { cur })}</p>`;
+  };
+
+  /** Printed peak-demand section: per building group, the drawn example (the
+   *  package that cuts the peak most) and every package's peak. */
+  const peakBlockHtml = (): string => {
+    if (!peakData?.length) return "";
+    const kw = (v: number | null | undefined) => (v == null ? "—" : v.toLocaleString(numLocale, { maximumFractionDigits: 0 }));
+    const pctOf = (v: number, ref: number) => (ref ? Math.round(((v - ref) / ref) * 100) : 0);
+    const signed = (p: number) => (p === 0 ? "±0 %" : `${p < 0 ? "−" : "+"}${Math.abs(p)} %`);
+    return peakData.map((g) => {
+      const ref = g.base.total!.heat;
+      const sorted = [...g.pkgs].sort((a, b) => a.res.total!.heat.peak_kw - b.res.total!.heat.peak_kw);
+      const best = sorted[0]!;
+      const bp = best.res.total!.heat.peak_kw;
+      const head = (peakData.length > 1 ? `<h3 style="font-size:10pt;margin:10px 0 2px">${escHtml(g.label)}</h3>` : "")
+        + `<p class="sub">${t("Highest hour of heat demand today: <b>{a} kW</b> ({when}). {pkg} cuts it most, to <b>{b} kW</b> ({pct}).", {
+            a: kw(ref.peak_kw), when: whenLabel(ref.peak_hour), pkg: escHtml(best.label), b: kw(bp), pct: signed(pctOf(bp, ref.peak_kw)) })}</p>`;
+      const chart = g.bestHourly && g.base.total!.heat_hourly
+        ? svgPeakShave(g.base.total!.heat_hourly, g.bestHourly, ref.peak_hour, ref.peak_kw, bp,
+            { today: t("today's peak {v} kW", { v: kw(ref.peak_kw) }), pkg: t("{pkg}: {v} kW", { pkg: best.label, v: kw(bp) }), unit: t("Heat demand, kW") })
+          + `<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:8pt;color:#475569;margin:2px 0 6px">`
+          + `<span><span style="display:inline-block;width:14px;height:2px;background:#7d6596;vertical-align:middle;margin-right:4px"></span>${t("Today (no renovation)")}</span>`
+          + `<span><span style="display:inline-block;width:9px;height:9px;background:#644686;opacity:.6;margin-right:4px"></span>${t("With the package")}</span>`
+          + `<span><span style="display:inline-block;width:9px;height:9px;background:#E8880C;opacity:.7;margin-right:4px"></span>${t("Shaved off by the package")}</span>`
+          + `<span>${t("Coldest two weeks of the year, hour by hour.")}</span></div>`
+        : "";
+      const list = g.pkgs.length >= PACKAGE_GRID_FROM
+        ? htmlPackageGrid(g.pkgs.map((p) => ({ label: p.label, value: p.res.total!.heat.peak_kw })), ref.peak_kw, "kW", PRINT_THEME, "{n} packages, lowest peak first")
+        : `<table><thead><tr><th>${t("Package")}</th><th class="r">${t("Peak heat")}<br><span class="u">kW</span></th><th class="r">${t("Change")}</th><th class="r">${t("Highest daily average")}<br><span class="u">kW</span></th></tr></thead><tbody>`
+          + `<tr><td class="muted">${t("Today (no renovation)")}</td><td class="r">${kw(ref.peak_kw)}</td><td class="r">—</td><td class="r">${kw(ref.peak_daily_avg_kw)}</td></tr>`
+          + sorted.map((p) => {
+              const h = p.res.total!.heat, d = pctOf(h.peak_kw, ref.peak_kw);
+              return `<tr><td>${escHtml(p.label)}</td><td class="r">${kw(h.peak_kw)}</td><td class="r" style="color:${d < 0 ? "#15803d" : d > 0 ? "#b91c1c" : "#64748b"}">${signed(d)}</td><td class="r">${kw(h.peak_daily_avg_kw)}</td></tr>`;
+            }).join("") + "</tbody></table>";
+      return head + chart + list;
+    }).join("")
+      + `<p class="sub">${t("Heat = space heating + hot water, as hourly averages in a typical weather year, so a real winter's peak is somewhat higher. Power charges and the size of the heating connection follow the peak, not the yearly total.")}</p>`;
   };
 
   const hasResults = simResults.length > 0;
@@ -643,7 +994,9 @@ export default function RenovationReport() {
       ? `<p class="sub">${t("Energy use by end use, kWh/m²·yr.")}</p>${baselineChartHtml(PRINT_THEME)}`
       : "";
     const packageChart = simResults.length
-      ? `<p class="sub">${t("Total energy after renovation, kWh/m²·yr — baseline in grey.")}</p>${packageChartHtml(PRINT_THEME)}`
+      ? `<p class="sub">${simResults.length >= PACKAGE_GRID_FROM
+          ? t("Total energy after renovation, kWh/m²·yr, and the change from the baseline (the thin line on each bar).")
+          : t("Total energy after renovation, kWh/m²·yr — baseline in grey.")}</p>${packageChartHtml(PRINT_THEME)}`
       : "";
 
     const facadeEntries = Object.entries(project.facadeDefects ?? {})
@@ -720,7 +1073,8 @@ export default function RenovationReport() {
           <span><b>${r.energyUse.toFixed(1)}</b> kWh/m²·yr</span>
           <span>${t("saves <b>{n}</b> kWh/m²·yr", { n: r.saving.toFixed(1) })}</span>
           <span><b>${money(r.cost)}</b></span>
-          ${isBE ? "" : `<span><b>${Math.round(r.carbonSaving).toLocaleString(numLocale)}</b> ${t("kg CO₂e saved")}</span>`}
+          ${isBE ? "" : `<span>${t("saves <b>{n}</b> kg CO₂e/m²·yr from heating", { n: r.carbonSaving.toFixed(1) })}</span>`}
+          ${isBE || embodiedOf(r) == null ? "" : `<span>${t("<b>{n}</b> kg CO₂e in its materials", { n: Math.round(embodiedOf(r)!).toLocaleString(numLocale) })}</span>`}
         </div>
       </div>`;
     };
@@ -728,27 +1082,38 @@ export default function RenovationReport() {
     const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
 <title>${esc(project.projectName || t("Renovation Report"))}</title>
 <style>
-  @page { size: A4; margin: 16mm; }
+  /* Compact (2026-12-01): smaller type, tight tables and spacing, so a section
+     and its table share a page instead of half-empty pages. */
+  @page { size: A4; margin: 12mm; }
   * { box-sizing: border-box; }
-  body { font-family: Inter, system-ui, sans-serif; color:#0f172a; margin:0; font-size:11pt; line-height:1.5; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-  h1 { font-size:20pt; margin:0 0 4px; }
-  h2 { font-size:12pt; margin:22px 0 8px; padding-bottom:4px; border-bottom:2px solid #8B6EAD; }
-  .sub { color:#64748b; font-size:10pt; margin-bottom:4px; }
-  table { width:100%; border-collapse:collapse; font-size:9.5pt; margin-top:6px; }
-  th { text-align:left; background:#f1f5f9; padding:5px 7px; font-size:8.5pt; text-transform:uppercase; letter-spacing:.04em; color:#475569; }
-  td { padding:5px 7px; border-bottom:1px solid #e2e8f0; vertical-align:top; }
-  .muted { color:#94a3b8; font-style:italic; }
-  .best { border:1px solid #cbd5e1; border-left:4px solid #8B6EAD; border-radius:6px; padding:10px 13px; margin-bottom:10px; page-break-inside:avoid; }
-  .best-h { font-weight:800; font-size:11pt; }
-  .why { font-weight:500; color:#64748b; font-size:9pt; }
-  .best-n { color:#64748b; font-size:9pt; margin-bottom:4px; }
-  .buildup { color:#475569; font-size:8pt; }
+  body { font-family: Inter, system-ui, sans-serif; color:#0f172a; margin:0; font-size:9.5pt; line-height:1.38; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  h1 { font-size:18pt; margin:0 0 4px; }
+  h2 { font-size:11pt; margin:14px 0 5px; padding-bottom:3px; border-bottom:1.5px solid #8B6EAD; break-after:avoid; }
+  .sub { color:#64748b; font-size:8.5pt; margin:2px 0 4px; }
+  table { width:100%; border-collapse:collapse; font-size:8.5pt; margin-top:4px; }
+  th { text-align:left; background:#f1f5f9; padding:3px 6px; font-size:7.5pt; text-transform:uppercase; letter-spacing:.03em; color:#475569; vertical-align:bottom; }
+  td { padding:3px 6px; border-bottom:1px solid #e2e8f0; vertical-align:top; }
+  tr { break-inside:avoid; }
+  .r { text-align:right; }
+  .nw { white-space:nowrap; }
+  .u { color:#64748b; font-size:8pt; font-weight:400; text-transform:none; letter-spacing:0; }
+  .pk td.mats { font-size:8pt; color:#334155; }
+  .pk td.mats b { color:#0f172a; font-weight:600; }
+  .muted { color:#64748b; font-style:italic; }
+  .best-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .best { border:1px solid #cbd5e1; border-left:3px solid #8B6EAD; border-radius:5px; padding:7px 10px; break-inside:avoid; }
+  .best-h { font-weight:800; font-size:9.5pt; }
+  .why { font-weight:500; color:#64748b; font-size:8pt; }
+  .best-n { color:#64748b; font-size:8pt; margin-bottom:3px; }
+  .buildup { color:#475569; font-size:7.5pt; }
   .mat th { background:#f8fafc; }
-  .kv { margin-top:7px; display:flex; gap:16px; flex-wrap:wrap; font-size:9.5pt; color:#334155; }
-  .foot { margin-top:26px; padding-top:8px; border-top:1px solid #e2e8f0; color:#94a3b8; font-size:8.5pt; }
+  .kv { margin-top:5px; display:flex; gap:4px 12px; flex-wrap:wrap; font-size:8.5pt; color:#334155; }
+  /* Paper needs darker greys than a screen: #94a3b8 at 7.5pt was unreadable
+     once printed (2026-12-01). Nothing below 8pt or lighter than #64748b. */
+  .foot { margin-top:16px; padding-top:6px; border-top:1px solid #cbd5e1; color:#475569; font-size:8pt; }
   .no-print { margin-bottom:14px; }
   @media print { .no-print { display:none; } }
-  .fac-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:12px; margin:8px 0 4px; }
+  .fac-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:6px 0 4px; }
   .fac-card { border:1px solid #e2e8f0; border-radius:8px; overflow:hidden; break-inside:avoid; }
   .fac-card img { display:block; width:100%; height:auto; }
   .fac-cap { padding:5px 8px; font-size:8.5pt; color:#334155; background:#f8fafc; border-bottom:1px solid #e2e8f0; }
@@ -757,15 +1122,20 @@ export default function RenovationReport() {
   .fac-clean { padding:6px 8px; font-size:8pt; color:#15803d; }
   table.data { font-size:8.5pt; }
   table.data td, table.data th { padding:4px 5px; }
-  .cover { background:#4A2E6B; color:#fff; border-radius:10px; padding:26px 30px; margin-bottom:14px; }
-  .cover-logos { display:flex; align-items:center; gap:26px; margin-bottom:20px; }
-  .cover-logos img { height:30px; width:auto; }
-  .cover-kicker { font-size:9pt; letter-spacing:2px; text-transform:uppercase; color:#D9CCE8; font-weight:700; }
-  .cover-title { font-size:23pt; font-weight:800; margin:5px 0 9px; line-height:1.12; }
-  .cover-meta { font-size:9.5pt; color:rgba(255,255,255,.72); }
-  .prepared { font-size:9pt; color:#475569; margin:0 0 18px; }
+  /* Banner: solid colours only. Semi-transparent white text (rgba) came out of
+     the browser's PDF engine as illegible squiggles at this size (2026-12-01). */
+  .cover { background:#4A2E6B; color:#ffffff; border-radius:8px; padding:14px 20px; margin-bottom:8px; }
+  .cover-logos { display:flex; align-items:center; gap:22px; margin-bottom:10px; }
+  .cover-logos img { height:26px; width:auto; }
+  .cover-kicker { font-size:8pt; letter-spacing:1.5px; text-transform:uppercase; color:#E4DAF0; font-weight:700; }
+  .cover-title { font-size:20pt; font-weight:800; margin:2px 0 5px; line-height:1.12; color:#ffffff; }
+  .cover-meta { font-size:9pt; line-height:1.45; color:#F1ECF7; font-weight:500; }
+  .cover-meta b { color:#ffffff; font-weight:700; }
+  .prepared { font-size:8pt; color:#475569; margin:0 0 6px; }
+  .site { break-inside:avoid; margin:0 0 4px; }
+  .site img { display:block; width:100%; height:auto; border-radius:6px; border:1px solid #e2e8f0; }
   .prepared b { color:#0f172a; }
-  .prepared .lbl { text-transform:uppercase; letter-spacing:.08em; font-size:7.5pt; color:#94a3b8; margin-right:8px; }
+  .prepared .lbl { text-transform:uppercase; letter-spacing:.08em; font-size:8pt; color:#64748b; margin-right:8px; }
 </style></head><body>
   <div class="no-print">
     <button onclick="window.print()" style="padding:9px 18px;font-size:13px;font-weight:700;border-radius:8px;border:1px solid #8B6EAD;background:#f2eef6;cursor:pointer">
@@ -780,9 +1150,11 @@ export default function RenovationReport() {
     </div>
     <div class="cover-kicker">${t("Building Renovation Analysis")}</div>
     <div class="cover-title">${esc(project.projectName || t("Renovation Report"))}</div>
-    <div class="cover-meta">${esc(locationText)} · ${buildings.length} ${buildings.length !== 1 ? t("buildings") : t("building")} · ${esc(components.map((c) => t(c)).join(", ") || t("no components"))} · ${t("Generated")} ${new Date().toLocaleString(numLocale)}</div>
+    <div class="cover-meta">${esc(locationText)}<br><b>${buildings.length} ${buildings.length !== 1 ? t("buildings") : t("building")}</b> · ${esc(components.map((c) => t(c)).join(", ") || t("no components"))} · ${t("Generated")} ${new Date().toLocaleString(numLocale, { dateStyle: "medium", timeStyle: "short" })}</div>
   </div>
   <div class="prepared"><span class="lbl">${t("Prepared by")}</span><b>Chalmers Next Labs</b> — ${esc(team)}</div>
+
+  ${siteMapUrl ? `<div class="site"><img src="${origin}${siteMapUrl}" alt="${esc(t("Top view of the analysed buildings"))}" /><div class="sub">${esc(siteCaption)}</div></div>` : ""}
 
   ${funnelBlock}
 
@@ -809,11 +1181,22 @@ export default function RenovationReport() {
   <p class="sub"><b>${t("Assumptions")}</b></p>
   <ul class="muted">${PV_ASSUMPTIONS.map((a) => `<li>${esc(t(a))}</li>`).join("")}</ul>` : ""}
 
+  ${pvSized.length ? `
+  <h2>${t("Rooftop solar — recommended size")}</h2>
+  <p class="sub">${t("From Step 4: the system size worth most over the panels' life, matching hourly solar output with the building's own hourly electricity use (exported power earns only about the spot price).")}</p>
+  ${pvSizedHtml(PRINT_THEME)}` : ""}
+
   ${facadeReport}
 
   <h2>${t("Renovation packages tested")}</h2>
   <p class="sub">${t("Every package below was simulated against the as-built baseline above, on the same buildings.")}</p>
   ${packageChart}
+
+  ${peakData?.length ? `<h2>${t("Peak heat demand — before and after")}</h2>${peakBlockHtml()}` : ""}
+
+  ${project.regretAnalysis?.options.length ? `<h2>${t("Uncertain energy prices — which package is the safest bet")}</h2>${regretHtml()}` : ""}
+
+  ${project.heatingAnalysis?.results.length ? `<h2>${t("Heating System (HVAC)")}</h2>${heatingHtml()}` : ""}
 
   ${perBuildingPicks.length ? `
   <h2>${t("Chosen package per building")}</h2>
@@ -834,21 +1217,34 @@ export default function RenovationReport() {
   <p class="sub" style="margin-top:4px">${t("Energy in kWh/m²·yr; the whole-project figure is weighted by each building's floor area. Cost is the renovation itself, one-off.")}</p>` : ""}
 
   <h2>${t("Recommended packages — and what they are made of")}</h2>
+  <div class="best-grid">
   ${bestBlock(t("Best energy saving"), bestEnergy, t("largest reduction in energy use"))}
   ${bestBlock(t("Lowest cost"), bestCost, t("cheapest to build"))}
   ${bestBlock(t("Lowest carbon"), bestCarbon, t("largest CO₂e saving"))}
   ${bestBlock(t("Best balanced"), bestBalanced, t("weighted 40% energy / 30% carbon / 30% cost"))}
+  </div>
 
   <h2>${t("All simulated packages")}</h2>
-  <table><thead><tr><th>#</th><th>${t("Building")}</th><th>${t("Materials")}</th><th>${t("Energy")}</th><th>${t("Saving")}</th><th>${t("Cost")}</th><th>${t("CO₂e saved")}</th></tr></thead><tbody>
-  ${simResults.length ? simResults.map((r) => `<tr>
-      <td>${r.packageIndex}</td>
-      <td>${esc(r.buildingLabel ?? t("all buildings"))}</td>
-      <td>${esc(materialsOf(r).map((m) => `${t(m.component)}: ${m.buildup || m.desc}`).join("; ") || "—")}</td>
-      <td>${r.energyUse.toFixed(1)}</td><td>${r.saving.toFixed(1)}</td>
-      <td>${money(r.cost)}</td><td>${isBE ? "—" : Math.round(r.carbonSaving).toLocaleString(numLocale)}</td></tr>`).join("")
+  <table class="pk"><thead><tr><th>${t("Package")}</th><th>${t("What it changes")}</th>
+    <th class="r">${t("Energy after")}<br><span class="u">kWh/m²·yr</span></th>
+    <th class="r">${t("Saving")}<br><span class="u">${t("vs today")}</span></th>
+    <th class="r">${t("Cost")}<br><span class="u">${isUK ? "GBP" : "SEK"}</span></th>
+    ${isBE ? "" : `<th class="r">${t("Carbon in materials")}<br><span class="u">kg CO₂e</span></th>
+    <th class="r">${t("Carbon saved")}<br><span class="u">kg CO₂e/m²·yr</span></th>`}</tr></thead><tbody>
+  ${simResults.length ? simResults.map((r) => {
+    const pct = r.energyUse + r.saving > 0 ? (r.saving / (r.energyUse + r.saving)) * 100 : null;
+    return `<tr>
+      <td class="nw"><b>${r.packageIndex}</b>${r.buildingLabel ? `<div class="u">${esc(r.buildingLabel)}</div>` : ""}</td>
+      <td class="mats">${materialsOf(r).map((m) => `<b>${esc(t(m.component))}</b> ${esc(m.buildup || m.desc)}${m.u != null ? ` <span class="u">U ${m.u.toFixed(2)}</span>` : ""}`).join("<br>") || "—"}</td>
+      <td class="r">${r.energyUse.toFixed(1)}</td>
+      <td class="r nw">−${r.saving.toFixed(1)}${pct != null ? `<div class="u">−${pct.toFixed(0)} %</div>` : ""}</td>
+      <td class="r nw">${isUK ? fmtGBP(r.cost) : Math.round(r.cost).toLocaleString("sv-SE")}</td>
+      ${isBE ? "" : `<td class="r nw">${embodiedOf(r) == null ? "—" : Math.round(embodiedOf(r)!).toLocaleString(numLocale)}</td>
+      <td class="r">${r.carbonSaving.toFixed(1)}</td>`}</tr>`;
+  }).join("")
     : `<tr><td colspan="7" class="muted">${t("No packages simulated.")}</td></tr>`}
   </tbody></table>
+  <p class="sub">${t("Energy after: the building's total energy use per m² of heated floor once the package is in place. Saving: how much less than today, per m² and as a share. Cost: building the package, one-off.")}${isBE ? "" : ` ${t("Carbon in materials: CO₂e from producing, transporting and installing the new materials (one-off). Carbon saved: less CO₂e from heating every year, per m², at the heating carbon factor used in Step 4.")}`}</p>
 
   ${goalAssessment ? `
   <h2>${esc(goalTitle(goalAssessment.goal))}</h2>
@@ -869,22 +1265,44 @@ export default function RenovationReport() {
   </tbody></table>
   ${buildingGoal ? `
   <h3 style="font-size:10.5pt;margin:14px 0 4px">${t("Per-building goal")} — ${buildingGoal.goal.kind === "absolute" ? t("every building to ≤ {kwh} kWh/m²·yr", { kwh: buildingGoal.goal.targetKwhM2 ?? "" }) : t("each building's own −{pct}% target", { pct: buildingGoal.goal.reductionPct })}</h3>
-  <table><thead><tr><th>${t("Building")}</th><th>${t("Baseline")}</th><th>${buildingGoal.goal.kind === "absolute" ? t("Goal ≤ {kwh}", { kwh: buildingGoal.goal.targetKwhM2 ?? "" }) : t("Goal −{pct}%", { pct: buildingGoal.goal.reductionPct })}</th>${buildingGoal.columns.map((c) => `<th>${esc(c.label)}<br><span style="font-weight:400;color:#64748b">${t("{met}/{total} meet", { met: c.met, total: c.total })}</span></th>`).join("")}</tr></thead><tbody>
-  ${buildingGoal.rows.map((r) => `<tr>
-      <td>${esc(r.address)}</td>
-      <td>${r.baselineEnergy.toFixed(0)}</td>
-      <td>≤ ${r.targetEnergy.toFixed(0)}</td>
-      ${r.cells.map((cell) => {
-        const met = cell.tier === "meets" || cell.tier === "exceeds";
-        const col = met ? "#15803d" : cell.tier === "below" ? "#b45309" : cell.tier === "worse" ? "#b91c1c" : "#64748b";
-        const pct = cell.reductionPct == null ? "—"
-          : cell.tier === "worse" ? `+${Math.abs(Math.round(cell.reductionPct))}%`
-          : cell.tier === "below" ? `−${Math.round(cell.reductionPct)}% (${t("{pp}pp short", { pp: requiredPct(buildingGoal.goal, r.baselineEnergy) - Math.round(cell.reductionPct) })})`
-          : `−${Math.round(cell.reductionPct)}%`;
-        return `<td style="color:${col}">${cell.energy == null ? "—" : cell.energy.toFixed(0)}${met ? " ✓" : ""}<br><span style="font-size:8pt">${pct}</span></td>`;
-      }).join("")}</tr>`).join("")}
-  </tbody></table>
-  <p class="sub" style="margin-top:4px">${t("Values in kWh/m²·yr · pp = percentage points short of the building's target.")}</p>` : ""}` : ""}
+  ${(() => {
+    /* 2026-12-01: one column per package ran off the page with 49 packages,
+       headed by each package's full material list. Packages are named by their
+       number here, ordered by how close they get, and capped - with a note. */
+    const bg = buildingGoal;
+    const pkgName = (label: string) => {
+      const r = simResults.find((x) => x.name === label);
+      return r ? t("Package {n}", { n: r.packageIndex }) : label;
+    };
+    const cellHtml = (cell: (typeof bg.rows)[number]["cells"][number], baselineEnergy: number) => {
+      const met = cell.tier === "meets" || cell.tier === "exceeds";
+      const col = met ? "#15803d" : cell.tier === "below" ? "#b45309" : cell.tier === "worse" ? "#b91c1c" : "#64748b";
+      const pct = cell.reductionPct == null ? "—"
+        : cell.tier === "worse" ? `+${Math.abs(Math.round(cell.reductionPct))}%`
+        : cell.tier === "below" ? `−${Math.round(cell.reductionPct)}% (${t("{pp}pp short", { pp: requiredPct(bg.goal, baselineEnergy) - Math.round(cell.reductionPct) })})`
+        : `−${Math.round(cell.reductionPct)}%`;
+      return `<td class="nw" style="color:${col}">${cell.energy == null ? "—" : cell.energy.toFixed(0)}${met ? " ✓" : ""} <span style="font-size:8pt">${pct}</span></td>`;
+    };
+    // Packages closest to the goal first: average energy over the buildings.
+    const meanE = (i: number) => {
+      const es = bg.rows.map((r) => r.cells[i]?.energy).filter((e): e is number => e != null);
+      return es.length ? es.reduce((a, e) => a + e, 0) / es.length : Infinity;
+    };
+    const order = bg.columns.map((_, i) => i).sort((a, b) => meanE(a) - meanE(b));
+    const transpose = bg.rows.length <= 6;
+    const shown = order.slice(0, transpose ? 12 : 6);
+    const note = shown.length < bg.columns.length
+      ? `${t("Showing the {n} packages that come closest, of {total}.", { n: shown.length, total: bg.columns.length })} ` : "";
+    const goalHead = bg.goal.kind === "absolute" ? t("Goal ≤ {kwh}", { kwh: bg.goal.targetKwhM2 ?? "" }) : t("Goal −{pct}%", { pct: bg.goal.reductionPct });
+    const table = transpose
+      ? `<table><thead><tr><th>${t("Package")}</th>${bg.rows.map((r) => `<th class="nw">${esc(r.address)}<br><span class="u">${t("today")} ${r.baselineEnergy.toFixed(0)} · ${t("goal")} ≤ ${r.targetEnergy.toFixed(0)}</span></th>`).join("")}<th class="r">${t("Buildings meeting it")}</th></tr></thead><tbody>`
+        + shown.map((i) => `<tr><td class="nw"><b>${esc(pkgName(bg.columns[i]!.label))}</b></td>${bg.rows.map((r) => cellHtml(r.cells[i]!, r.baselineEnergy)).join("")}<td class="r">${bg.columns[i]!.met}/${bg.columns[i]!.total}</td></tr>`).join("")
+        + "</tbody></table>"
+      : `<table><thead><tr><th>${t("Building")}</th><th>${t("Baseline")}</th><th>${goalHead}</th>${shown.map((i) => `<th class="nw">${esc(pkgName(bg.columns[i]!.label))}<br><span class="u">${t("{met}/{total} meet", { met: bg.columns[i]!.met, total: bg.columns[i]!.total })}</span></th>`).join("")}</tr></thead><tbody>`
+        + bg.rows.map((r) => `<tr><td>${esc(r.address)}</td><td>${r.baselineEnergy.toFixed(0)}</td><td>≤ ${r.targetEnergy.toFixed(0)}</td>${shown.map((i) => cellHtml(r.cells[i]!, r.baselineEnergy)).join("")}</tr>`).join("")
+        + "</tbody></table>";
+    return `${table}<p class="sub" style="margin-top:4px">${note}${t("Values in kWh/m²·yr · pp = percentage points short of the building's target.")}</p>`;
+  })()}` : ""}` : ""}
   ${climateGoal && !isScorable(climateGoal) ? `
   <h2>${esc(goalTitle(climateGoal))}</h2>
   <p class="sub">${esc(goalStatement(climateGoal))} ${climateGoal.headline ? `${t("Headline goal:")} ${esc(t(climateGoal.headline))}. ` : ""}${t("Official target:")} ${esc(t(climateGoal.basis))} ${t("Source:")} ${esc(climateGoal.source)}${climateGoal.sourceUrl ? ` (${esc(climateGoal.sourceUrl)})` : ""}.</p>
@@ -987,7 +1405,7 @@ export default function RenovationReport() {
   }) {
     return (
       <div style={{
-        borderRadius: 14, padding: "16px 18px", flex: 1, minWidth: 220,
+        borderRadius: 7, padding: "16px 18px", flex: 1, minWidth: 220,
         background: `${accent}08`, border: `1px solid ${accent}33`,
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10 }}>
@@ -1052,21 +1470,28 @@ export default function RenovationReport() {
         <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
           <button
             onClick={downloadPdf}
+            // The peak-demand and solar sections load after the page opens; a PDF
+            // made before they arrive silently left them out (2026-12-01).
+            disabled={peakLoading || pvSizingBusy || pvLoading}
+            title={peakLoading || pvSizingBusy || pvLoading ? t("Still reading the peak-demand and solar results…") : undefined}
             style={{
+              opacity: peakLoading || pvSizingBusy || pvLoading ? 0.6 : 1,
               display: "flex", alignItems: "center", gap: 8,
-              padding: "10px 20px", borderRadius: 10, border: "1px solid rgba(139,110,173,0.55)",
+              padding: "10px 20px", borderRadius: 5, border: "1px solid rgba(139,110,173,0.55)",
               background: "rgba(139,110,173,0.16)", color: "#8B6EAD",
               fontSize: 13, fontWeight: 700, cursor: "pointer",
             }}
           >
-            <Download size={14} /> {t("Download PDF")}
+            {peakLoading || pvSizingBusy || pvLoading
+              ? <><Loader2 size={14} className="animate-spin" /> {t("Preparing the report…")}</>
+              : <><Download size={14} /> {t("Download PDF")}</>}
           </button>
           <button
             onClick={downloadReport}
             title={t("Raw data for further analysis")}
             style={{
               display: "flex", alignItems: "center", gap: 8,
-              padding: "10px 16px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.15)",
+              padding: "10px 16px", borderRadius: 5, border: "1px solid rgba(255,255,255,0.15)",
               background: "rgba(255,255,255,0.04)", color: "rgba(255,255,255,0.6)",
               fontSize: 13, fontWeight: 600, cursor: "pointer",
             }}
@@ -1078,7 +1503,7 @@ export default function RenovationReport() {
 
       {/* ── No data warning ── */}
       {!hasResults && (
-        <div style={{ borderRadius: 12, padding: "16px 20px", background: "rgba(232,136,12,0.08)", border: "1px solid rgba(232,136,12,0.3)", display: "flex", gap: 10, alignItems: "flex-start" }}>
+        <div style={{ borderRadius: 6, padding: "16px 20px", background: "rgba(232,136,12,0.08)", border: "1px solid rgba(232,136,12,0.3)", display: "flex", gap: 10, alignItems: "flex-start" }}>
           <AlertTriangle size={16} color="#E8880C" style={{ flexShrink: 0, marginTop: 1 }} />
           <p style={{ fontSize: 12, color: "#E8880C", margin: 0 }}>
             {t("No simulation results yet. Go back to Step 4 and press \"Simulate\" on a package to generate its results.")}
@@ -1101,7 +1526,7 @@ export default function RenovationReport() {
           ].map((f, i) => (
             <div key={f.label} style={{ display: "flex", alignItems: "center", gap: 8 }}>
               {i > 0 && <span style={{ color: "rgba(255,255,255,0.2)", fontSize: 14 }}>→</span>}
-              <div style={{ borderRadius: 10, padding: "8px 14px", background: "rgba(139,110,173,0.07)", border: "1px solid rgba(139,110,173,0.22)" }}>
+              <div style={{ borderRadius: 5, padding: "8px 14px", background: "rgba(139,110,173,0.07)", border: "1px solid rgba(139,110,173,0.22)" }}>
                 <div style={{ fontSize: 18, fontWeight: 900, color: "#8B6EAD", lineHeight: 1.1 }}>{f.n}</div>
                 <div style={{ fontSize: 11, color: "rgba(255,255,255,0.55)" }}>{f.label}</div>
                 <div style={{ fontSize: 11, color: "rgba(255,255,255,0.25)" }}>{f.step}</div>
@@ -1118,13 +1543,35 @@ export default function RenovationReport() {
             { label: t("Systems in scope"), value: project.systemsInScope.length > 0 ? project.systemsInScope.map((s) => t(s)).join(", ") : "—" },
             { label: t("KPIs"),           value: project.selectedKpis.length > 0 ? project.selectedKpis.map((k) => t(k)).join(", ") : "—" },
           ].map(r => (
-            <div key={r.label} style={{ borderRadius: 8, padding: "10px 12px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}>
+            <div key={r.label} style={{ borderRadius: 5, padding: "10px 12px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}>
               <div style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 4 }}>{r.label}</div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "rgba(255,255,255,0.8)", lineHeight: 1.4 }}>{r.value}</div>
             </div>
           ))}
         </div>
       </Card>
+
+      {/* ── 1b. Site map: the analysed buildings from above ── */}
+      {siteMapUrl && (
+        <Card>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+            <SectionTitle icon={<Building2 size={15} color="#8B6EAD" />} title={t("Site")} />
+            <span style={{ marginLeft: "auto", display: "inline-flex", gap: 4 }}>
+              {([["satellite", "Aerial photo"], ["map", "Map"]] as const).map(([k, l]) => (
+                <button key={k} type="button" onClick={() => setSiteStyle(k)}
+                  style={{ padding: "3px 10px", borderRadius: 5, fontSize: 12, fontWeight: 600, cursor: "pointer",
+                    border: `1px solid ${siteStyle === k ? "#8B6EAD" : "rgba(255,255,255,0.12)"}`,
+                    background: siteStyle === k ? "#8B6EAD" : "transparent", color: siteStyle === k ? "#0b1220" : "rgba(255,255,255,0.6)" }}>
+                  {t(l)}
+                </button>
+              ))}
+            </span>
+          </div>
+          <img src={siteMapUrl} alt={t("Top view of the analysed buildings")}
+            style={{ display: "block", width: "100%", height: "auto", borderRadius: 6, border: "1px solid rgba(255,255,255,0.08)" }} />
+          <p style={{ fontSize: 12, color: "rgba(255,255,255,0.45)", margin: "8px 0 0" }}>{siteCaption}</p>
+        </Card>
+      )}
 
       {/* ── 2. Buildings ── */}
       {buildings.length > 0 && (
@@ -1134,7 +1581,7 @@ export default function RenovationReport() {
             {buildings.map((b, i) => {
               const bl = baselines[i];
               return (
-                <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr repeat(4, auto)", gap: 12, alignItems: "center", padding: "10px 14px", borderRadius: 10, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
+                <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr repeat(4, auto)", gap: 12, alignItems: "center", padding: "10px 14px", borderRadius: 5, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                   <div>
                     <div style={{ fontSize: 12, fontWeight: 600, color: "#fff" }}>{b.address ?? t("Building {n}", { n: i + 1 })}</div>
                     <div style={{ fontSize: 11, color: "rgba(255,255,255,0.35)" }}>{project.country !== "Sweden" ? buildingUseLabel(b.use_cat) : (b.use_cat ?? "—")} · {b.year ?? "—"}</div>
@@ -1174,7 +1621,7 @@ export default function RenovationReport() {
           </p>
           <div dangerouslySetInnerHTML={{ __html: baselineChartHtml(SCREEN_THEME) }} />
           {heightFixes.length > 0 && (
-            <div style={{ marginTop: 10, padding: "10px 13px", borderRadius: 10, fontSize: 12, lineHeight: 1.55,
+            <div style={{ marginTop: 10, padding: "10px 13px", borderRadius: 5, fontSize: 12, lineHeight: 1.55,
               background: "rgba(232,136,12,0.08)", border: "1px solid rgba(232,136,12,0.3)", color: "#E8880C" }}>
               <b>{t("Height corrected:")}</b>{" "}
               {t("the building outline was too low for the number of floors in the energy declaration, so these buildings were simulated at floors × 3.2 m instead")}
@@ -1208,7 +1655,7 @@ export default function RenovationReport() {
               {(sum.photos ?? []).length > 0 && (
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10 }}>
                   {(sum.photos ?? []).map((ph) => (
-                    <div key={ph.id} style={{ borderRadius: 10, overflow: "hidden", border: "1px solid rgba(255,255,255,0.1)", background: "rgba(255,255,255,0.02)" }}>
+                    <div key={ph.id} style={{ borderRadius: 5, overflow: "hidden", border: "1px solid rgba(255,255,255,0.1)", background: "rgba(255,255,255,0.02)" }}>
                       <img src={ph.url} alt={t("{side} facade of {building}", { side: t(FACADE_LABELS[ph.orientation]), building: sum.label || key })}
                            style={{ display: "block", width: "100%", height: "auto" }} />
                       <div style={{ padding: "6px 9px" }}>
@@ -1236,7 +1683,7 @@ export default function RenovationReport() {
           <SectionTitle icon={<Package size={15} color="#E8880C" />} title={t("Materials Selected for Testing")} />
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {Object.entries(materials).filter(([, codes]) => codes.length > 0).map(([comp, codes]) => (
-              <div key={comp} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", borderRadius: 8, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}>
+              <div key={comp} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", borderRadius: 5, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}>
                 <div style={{ width: 8, height: 8, borderRadius: "50%", background: COMP_COLORS[comp] ?? "var(--brand)", flexShrink: 0 }} />
                 <span style={{ fontSize: 12, fontWeight: 600, color: "rgba(255,255,255,0.7)", minWidth: 140 }}>{t(comp)}</span>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 5, flex: 1 }}>
@@ -1271,7 +1718,7 @@ export default function RenovationReport() {
               <YAxis tick={{ fill: "rgba(255,255,255,0.3)", fontSize: 11 }} axisLine={false} tickLine={false} unit=" kWh" />
               <Tooltip
                 cursor={{ fill: "rgba(148,163,184,0.15)" }}
-                contentStyle={{ background: "#0d1117", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 8, fontSize: 12 }}
+                contentStyle={{ background: "#0d1117", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 5, fontSize: 12 }}
                 labelStyle={{ color: "#fff", fontWeight: 600 }}
                 itemStyle={{ color: "#fff" }}
                 formatter={(v: number) => [`${v} kWh/m²·yr`]}
@@ -1298,7 +1745,7 @@ export default function RenovationReport() {
               const pct = r.after != null && r.baseline ? Math.round(((r.after - r.baseline) / r.baseline) * 100) : null;
               return (
                 <div key={`${r.address}-${i}`} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
-                  padding: "8px 12px", borderRadius: 9, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
+                  padding: "8px 12px", borderRadius: 5, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                   <span style={{ fontSize: 12, fontWeight: 600, color: "#fff", minWidth: 160 }}>{r.address}</span>
                   <span style={{ fontSize: 12, color: r.pkg ? "#8B6EAD" : "rgba(255,255,255,0.35)", flex: 1, fontStyle: r.pkg ? "normal" : "italic" }}>{r.pkg ?? t("No renovation chosen")}</span>
                   <span style={{ fontSize: 12, color: "rgba(255,255,255,0.5)" }}>
@@ -1313,7 +1760,7 @@ export default function RenovationReport() {
             })}
             {picksTotal && (
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
-                padding: "9px 12px", borderRadius: 9, background: "rgba(139,110,173,0.08)", border: "1px solid rgba(139,110,173,0.3)" }}>
+                padding: "9px 12px", borderRadius: 5, background: "rgba(139,110,173,0.08)", border: "1px solid rgba(139,110,173,0.3)" }}>
                 <span style={{ fontSize: 12.5, fontWeight: 700, color: "#fff", minWidth: 160 }}>{t("Whole project")}</span>
                 <span style={{ fontSize: 12, color: "rgba(255,255,255,0.6)", flex: 1 }}>{t("{c} of {n} buildings renovated", { c: picksTotal.chosen, n: picksTotal.n })}</span>
                 {picksTotal.before != null && picksTotal.after != null && (<>
@@ -1328,6 +1775,63 @@ export default function RenovationReport() {
             <p style={{ fontSize: 11, color: "rgba(255,255,255,0.35)", margin: "2px 0 0" }}>
               {t("Energy in kWh/m²·yr; the whole-project figure is weighted by each building's floor area. Cost is the renovation itself, one-off.")}
             </p>
+          </div>
+        </Card>
+      )}
+
+      {pvSizingBusy && pvSized.length === 0 && (
+        <Card>
+          <SectionTitle icon={<Zap size={15} color="#E8880C" />} title={t("Rooftop solar — recommended size")} />
+          <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: "rgba(255,255,255,0.5)" }}>
+            <Loader2 size={13} className="animate-spin" /> {t("Matching hourly solar data with the building's electricity use…")}
+          </div>
+        </Card>
+      )}
+
+      {/* ── 4a. Step 4 solar sizing ── */}
+      {pvSized.length > 0 && (
+        <Card>
+          <SectionTitle icon={<Zap size={15} color="#E8880C" />} title={t("Rooftop solar — recommended size")} />
+          <p style={{ fontSize: 12, color: "rgba(255,255,255,0.45)", margin: "0 0 10px" }}>
+            {t("From Step 4: the system size worth most over the panels' life, matching hourly solar output with the building's own hourly electricity use (exported power earns only about the spot price).")}
+          </p>
+          <div className="report-dark-table" style={{ fontSize: 12, color: "rgba(255,255,255,0.8)" }}
+            dangerouslySetInnerHTML={{ __html: pvSizedHtml(SCREEN_THEME) }} />
+        </Card>
+      )}
+
+      {/* ── 4c. Price-scenario analysis (Step 4) ── */}
+      {project.regretAnalysis && project.regretAnalysis.options.length > 0 && (
+        <Card>
+          <SectionTitle icon={<TrendingDown size={15} color="#8B6EAD" />} title={t("Uncertain energy prices — which package is the safest bet")} />
+          <div className="report-dark-table" style={{ fontSize: 12, color: "rgba(255,255,255,0.8)" }}
+            dangerouslySetInnerHTML={{ __html: regretHtml().replace(/background:#ecfdf5/g, "background:rgba(47,180,119,0.10)").replace(/color:#0f172a/g, "color:rgba(255,255,255,0.8)") }} />
+        </Card>
+      )}
+
+      {/* Why there is no peak section, said out loud rather than leaving a gap. */}
+      {hasResults && (!peakBaseBatch || peakGroups.length === 0) && (
+        <Card>
+          <SectionTitle icon={<Zap size={15} color="#E8880C" />} title={t("Peak heat demand — before and after")} />
+          <p style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", margin: 0 }}>
+            {!peakBaseBatch
+              ? t("No baseline simulation run is stored with this project, so peaks can't be compared. Run the baseline in Step 3 again.")
+              : t("The packages' simulation runs aren't stored with this project. Open Step 4 and press Continue to store them, then come back.")}
+          </p>
+        </Card>
+      )}
+
+      {/* ── 4b. Peak demand (Step 4's peak-shaving view, per building group) ── */}
+      {hasResults && peakBaseBatch && peakGroups.length > 0 && (
+        <Card>
+          <SectionTitle icon={<Zap size={15} color="#E8880C" />} title={t("Peak heat demand — before and after")} />
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {peakGroups.map((g) => (
+              <div key={g.points.map((p) => `${p.lat},${p.lon}`).join(";")}>
+                {peakGroups.length > 1 && <div style={{ fontSize: 12.5, fontWeight: 600, color: "rgba(255,255,255,0.8)", margin: "0 0 6px" }}>{g.label}</div>}
+                <PeakDemandPanel scenarios={[{ label: t("Today (no renovation)"), batchId: peakBaseBatch }, ...g.pkgs]} points={g.points} />
+              </div>
+            ))}
           </div>
         </Card>
       )}
@@ -1355,7 +1859,7 @@ export default function RenovationReport() {
                 <span key={i} style={{ fontSize: 11, fontWeight: 600, color: "rgba(255,255,255,0.3)", textTransform: "uppercase", letterSpacing: 0.8, textAlign: i > 1 ? "right" : "left" }}>{t(h)}</span>
               ))}
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "78px 1fr 130px 120px 120px 130px", gap: 10, padding: "8px 12px", borderRadius: 8, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)", alignItems: "center" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "78px 1fr 130px 120px 120px 130px", gap: 10, padding: "8px 12px", borderRadius: 5, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)", alignItems: "center" }}>
               <span style={{ fontSize: 11, color: "rgba(255,255,255,0.2)" }}>—</span>
               <span style={{ fontSize: 12, color: "rgba(255,255,255,0.35)" }}>{t("Baseline")}</span>
               <span style={{ fontSize: 12, fontWeight: 600, color: "rgba(255,255,255,0.4)", textAlign: "right" }}>{kwh(baselineEU)}</span>
@@ -1366,7 +1870,7 @@ export default function RenovationReport() {
             {simResults.map((r, i) => (
               <div key={i} style={{
                 display: "grid", gridTemplateColumns: "78px 1fr 130px 120px 120px 130px", gap: 10,
-                padding: "9px 12px", borderRadius: 10, alignItems: "center",
+                padding: "9px 12px", borderRadius: 5, alignItems: "center",
                 background: i === 0 ? "rgba(47,180,119,0.05)" : "rgba(255,255,255,0.02)",
                 border: `1px solid ${i === 0 ? "rgba(47,180,119,0.2)" : "rgba(255,255,255,0.05)"}`,
               }}>
@@ -1420,13 +1924,13 @@ export default function RenovationReport() {
               components: <strong style={{ color: "#fff" }}>{components.map((c) => t(c)).join(", ")}</strong>,
             })}
           </p>
-          <div style={{ borderRadius: 10, padding: "14px 16px", background: "rgba(47,180,119,0.07)", border: "1px solid rgba(47,180,119,0.2)", marginBottom: 12 }}>
+          <div style={{ borderRadius: 5, padding: "14px 16px", background: "rgba(47,180,119,0.07)", border: "1px solid rgba(47,180,119,0.2)", marginBottom: 12 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: "#2FB477", marginBottom: 8, textTransform: "uppercase", letterSpacing: 1 }}>
               ★ {t("Recommended Package #{n} — Best Balance of Cost, Energy & Carbon", { n: bestBalanced.packageIndex })}
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
               {Object.entries(bestBalanced.components).map(([comp, item]) => (
-                <span key={comp} style={{ fontSize: 12, padding: "3px 10px", borderRadius: 7, background: `${compColor(comp)}22`, color: compColor(comp), border: `1px solid ${compColor(comp)}44`, fontWeight: 600 }}>
+                <span key={comp} style={{ fontSize: 12, padding: "3px 10px", borderRadius: 4, background: `${compColor(comp)}22`, color: compColor(comp), border: `1px solid ${compColor(comp)}44`, fontWeight: 600 }}>
                   {compLabel(comp)}: {item.description}{layerText(item) ? ` (${layerText(item)})` : ""}
                 </span>
               ))}
@@ -1607,7 +2111,7 @@ export default function RenovationReport() {
                 </table>
               </div>
               {/* Assumptions behind every row (same as the 3D viewer's Rooftop PV button). */}
-              <div style={{ marginTop: 12, padding: "10px 12px", borderRadius: 8, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
+              <div style={{ marginTop: 12, padding: "10px 12px", borderRadius: 5, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: "rgba(255,255,255,0.7)", textTransform: "uppercase", letterSpacing: 0.6, marginBottom: 6 }}>{t("Assumptions")}</div>
                 <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "rgba(255,255,255,0.6)", lineHeight: 1.7 }}>
                   {PV_ASSUMPTIONS.map((a) => <li key={a}>{t(a)}</li>)}

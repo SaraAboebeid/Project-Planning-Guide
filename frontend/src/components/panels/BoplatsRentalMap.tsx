@@ -142,7 +142,7 @@ export default function BoplatsRentalMap() {
         <span style={{ fontSize: 12, color: "rgba(255,255,255,0.45)" }}>Colour by</span>
         {([["class", "Energy class"], ["rent", "Rent (SEK/m²)"]] as [Mode, string][]).map(([m, label]) => (
           <button key={m} onClick={() => setMode(m)} style={{
-            padding: "4px 11px", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer",
+            padding: "4px 11px", borderRadius: 4, fontSize: 12, fontWeight: 600, cursor: "pointer",
             background: mode === m ? "rgba(139,110,173,0.18)" : "rgba(255,255,255,0.06)",
             border: `1px solid ${mode === m ? "#4ECDC460" : "rgba(255,255,255,0.12)"}`,
             color: mode === m ? "#8B6EAD" : "rgba(255,255,255,0.70)",
@@ -174,7 +174,7 @@ export default function BoplatsRentalMap() {
         })}
       </div>
 
-      <div style={{ borderRadius: 10, overflow: "hidden", border: "1px solid rgba(255,255,255,0.10)" }}>
+      <div style={{ borderRadius: 5, overflow: "hidden", border: "1px solid rgba(255,255,255,0.10)" }}>
         <MapContainer
           center={[57.7089, 11.9746]}
           zoom={11}

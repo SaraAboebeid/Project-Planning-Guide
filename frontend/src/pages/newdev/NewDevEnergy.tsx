@@ -90,7 +90,7 @@ export default function NewDevEnergy() {
       <Card>
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <button onClick={run} disabled={running || !buildings.length} className="theme-preserve no-hover-shadow"
-            style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, fontWeight: 600, padding: "8px 16px", borderRadius: 10,
+            style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, fontWeight: 600, padding: "8px 16px", borderRadius: 5,
               background: "var(--brand-deep)", color: "#fff", border: 0, cursor: running ? "wait" : "pointer" }}>
             {running ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}
             {running ? t("Simulating…") : fresh ? t("Simulate again") : t("Run simulation")}

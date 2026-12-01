@@ -66,7 +66,7 @@ export function WorkspaceCard({ country, city, metrics, onCountry, onCity, onSta
   const def = COUNTRIES.find((c) => c.id === country)!;
   const enabledCountries = COUNTRIES.filter((c) => c.cities.some((n) => cityEnabled(c.id, n)));
   return (
-    <div className="rounded-2xl p-5" style={{ background: "rgba(12,16,24,0.82)", border: "1px solid rgba(255,255,255,0.08)", backdropFilter: "blur(7px)" }}>
+    <div className="rounded-2xl p-4" style={{ background: "rgba(12,16,24,0.82)", border: "1px solid rgba(255,255,255,0.08)", backdropFilter: "blur(7px)" }}>
       <SelectRow icon={Globe} label={t("Country")}>
         <Select value={country} onChange={(v) => onCountry(v as CountryCode)}
           options={enabledCountries.map((c) => ({ value: c.id, label: `${FLAG[c.id]}  ${t(c.name)}` }))} />
@@ -84,17 +84,17 @@ export function WorkspaceCard({ country, city, metrics, onCountry, onCity, onSta
       {country === "se" && <SeMunicipalityBuilder onBuilt={onCity} />}
 
       {/* Access mode */}
-      <div className="flex items-start gap-3 mt-4">
-        <span className="w-9 flex justify-center pt-2.5"><Users size={18} className="text-white/45" /></span>
+      <div className="flex items-start gap-3 mt-3">
+        <span className="w-9 flex justify-center pt-0.5"><Users size={18} className="text-white/45" /></span>
         <div className="flex-1">
-          <div className="text-[13px] text-white/55 mb-2">{t("Access mode")}</div>
-          <div className="grid grid-cols-3 gap-2.5">
-            <AccessCard active={accessMode === "guest"} onClick={email ? () => signOut() : undefined}
-              icon={User} title={t("Guest Demo")} sub={email ? t("Sign out and explore as guest") : t("Explore as guest")} />
-            <AccessCard active={accessMode === "chalmers"} soon={!LOGIN_ENABLED} onClick={accessMode === "chalmers" ? undefined : goSignIn} icon={Lock}
-              title={t("Chalmers Login")} sub={accessMode === "chalmers" ? email! : t("Sign in with Chalmers")} />
-            <AccessCard active={accessMode === "partner"} soon={!LOGIN_ENABLED} onClick={accessMode === "partner" ? undefined : goSignIn} icon={Building2}
-              title={t("Partner Login")} sub={accessMode === "partner" ? email! : t("Sign in with partner")} />
+          <div className="text-[13px] text-white/55 mb-1.5">{t("Access mode")}</div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <AccessCard noSub active={accessMode === "guest"} onClick={email ? () => signOut() : undefined}
+              icon={User} title={t("Guest")} sub={email ? t("Sign out and explore as guest") : t("Explore as guest")} />
+            <AccessCard noSub active={accessMode === "chalmers"} soon={!LOGIN_ENABLED} onClick={accessMode === "chalmers" ? undefined : goSignIn} icon={Lock}
+              title={t("Chalmers")} sub={accessMode === "chalmers" ? email! : t("Sign in with Chalmers")} />
+            <AccessCard noSub active={accessMode === "partner"} soon={!LOGIN_ENABLED} onClick={accessMode === "partner" ? undefined : goSignIn} icon={Building2}
+              title={t("Partner")} sub={accessMode === "partner" ? email! : t("Sign in with partner")} />
           </div>
           {email && LOGIN_ENABLED && (
             <div className="text-[12px] text-white/45 mt-2">
@@ -106,11 +106,11 @@ export function WorkspaceCard({ country, city, metrics, onCountry, onCity, onSta
       </div>
 
       {/* What is being planned: picks the wizard pipeline */}
-      <div className="flex items-start gap-3 mt-4">
-        <span className="w-9 flex justify-center pt-2.5"><Layers size={18} className="text-white/45" /></span>
+      <div className="flex items-start gap-3 mt-3">
+        <span className="w-9 flex justify-center pt-0.5"><Layers size={18} className="text-white/45" /></span>
         <div className="flex-1">
-          <div className="text-[13px] text-white/55 mb-2">{t("What are you planning?")}</div>
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="text-[13px] text-white/55 mb-1.5">{t("What are you planning?")}</div>
+          <div className="grid grid-cols-2 gap-1.5">
             <AccessCard active={pipeline === "renovation"} onClick={() => setPipeline("renovation")} icon={Wrench}
               title={t("Renovation planning")} sub={t("Existing buildings")} />
             <AccessCard active={pipeline === "new"} soon={!newDevAvailable} onClick={() => setPipeline("new")} icon={Building}
@@ -120,9 +120,9 @@ export function WorkspaceCard({ country, city, metrics, onCountry, onCity, onSta
       </div>
 
       {/* Actions */}
-      <div className="flex flex-col sm:flex-row gap-3 mt-5">
+      <div className="flex flex-col sm:flex-row gap-3 mt-4">
         <button onClick={() => onStart(pipeline)}
-          className="ppg-start-cta flex-1 flex items-center justify-center gap-2 px-5 py-3 rounded-lg text-[14px] font-semibold transition"
+          className="ppg-start-cta flex-1 flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-[14px] font-semibold transition"
           /* Light purple + dark text here: light mode inverts this panel, so it
              renders as the muted-plum button with white text. */
           style={{ background: "#C6B6D8", color: "#0b1220" }}>
@@ -134,14 +134,14 @@ export function WorkspaceCard({ country, city, metrics, onCountry, onCity, onSta
 
       {/* The selected city's dataset, in numbers */}
       {metrics.length > 0 && (
-        <div className="mt-5 pt-4" style={{ borderTop: "1px solid rgba(255,255,255,0.07)" }}>
-          <div className="text-[12px] font-semibold uppercase tracking-wider text-white/35 mb-2.5">{t("{city} dataset", { city: t(city) })}</div>
-          <div className="grid grid-cols-3 gap-2">
+        <div className="mt-4 pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.07)" }}>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-white/35 mb-1.5">{t("{city} dataset", { city: t(city) })}</div>
+          <div className="grid grid-cols-3 gap-1.5">
             {metrics.map((m) => (
-              <div key={m.label} className="flex flex-col gap-0.5 px-3 py-2 rounded-lg"
+              <div key={m.label} className="flex flex-col px-2.5 py-1 rounded-md min-w-0"
                 style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
-                <span className="text-[16px] font-semibold text-white/90 tabular-nums">{m.value}</span>
-                <span className="text-[12px] text-white/50 leading-snug">{t(m.label)}</span>
+                <span className="text-[13px] font-semibold text-white/90 tabular-nums leading-tight">{m.value}</span>
+                <span className="text-[10.5px] text-white/50 leading-tight truncate" title={t(m.label)}>{t(m.label)}</span>
               </div>
             ))}
           </div>
@@ -217,14 +217,14 @@ export function SeMunicipalityBuilder({ onBuilt }: { onBuilt: (name: string) => 
   const pct = st?.state === "done" ? 100 : Math.round((((st?.stage_index ?? 0) + 0.5) / nStages) * 100);
 
   return (
-    <div className="flex items-start gap-3 mb-3.5">
-      <span className="w-9 flex justify-center pt-2.5"><Plus size={18} className="text-white/45" /></span>
-      <span className="w-28 text-[13px] text-white/55 flex-shrink-0 pt-2.5">{t("Add municipality")}</span>
+    <div className="flex items-start gap-3 mb-1">
+      <span className="w-9 flex justify-center pt-1.5"><Plus size={18} className="text-white/45" /></span>
+      <span className="w-28 text-[13px] text-white/55 flex-shrink-0 pt-1.5">{t("Add municipality")}</span>
       <div className="flex-1">
         <div className="flex gap-2">
           <input list="se-kommuner" value={query} onChange={(e) => setQuery(e.target.value)} disabled={!!running}
             placeholder={t("Any Swedish municipality, e.g. Ystad")}
-            className="flex-1 rounded-lg px-4 py-2.5 text-[14px] text-white focus:outline-none"
+            className="flex-1 rounded-lg px-3 py-1.5 text-[13.5px] text-white focus:outline-none"
             style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.12)" }} />
           <datalist id="se-kommuner">
             {kommuner.map((k) => <option key={k.code} value={k.name}>{k.built ? t("built") : t("{n} EPCs", { n: k.epc_with_energy.toLocaleString("en-US") })}</option>)}
@@ -248,7 +248,7 @@ export function SeMunicipalityBuilder({ onBuilt }: { onBuilt: (name: string) => 
             </button>
           )}
         </div>
-        <div className="text-[12px] text-white/40 mt-1.5">
+        <div className="text-[11.5px] text-white/40 mt-1 leading-snug">
           {picked
             ? picked.built
               ? t("{name} is already built.", { name: picked.name })
@@ -284,7 +284,7 @@ export function SeMunicipalityBuilder({ onBuilt }: { onBuilt: (name: string) => 
 
 function SelectRow({ icon: Icon, label, children }: { icon: typeof Globe; label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 mb-3.5">
+    <div className="flex items-center gap-3 mb-2">
       <span className="w-9 flex justify-center"><Icon size={18} className="text-white/45" /></span>
       <span className="w-28 text-[13px] text-white/55 flex-shrink-0">{label}</span>
       <div className="flex-1">{children}</div>
@@ -298,7 +298,7 @@ function Select({ value, onChange, options }: {
   return (
     <div className="relative">
       <select value={value} onChange={(e) => onChange(e.target.value)}
-        className="w-full appearance-none rounded-lg px-4 py-2.5 text-[14px] text-white cursor-pointer focus:outline-none"
+        className="w-full appearance-none rounded-lg px-3 py-1.5 text-[13.5px] text-white cursor-pointer focus:outline-none"
         style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.12)" }}>
         {options.map((o) => (
           <option key={o.value} value={o.value} style={{ background: "#11161d", color: "#fff" }}>{o.label}</option>
@@ -327,14 +327,14 @@ function RecentProjects() {
   if (!items || items.length === 0) return null;
   const fmt = (iso: string) => new Date(iso).toLocaleDateString(lang === "sv" ? "sv-SE" : "en-GB", { day: "numeric", month: "short" });
   return (
-    <div className="mt-4">
-      <div className="flex items-center mb-1.5">
+    <div className="mt-3">
+      <div className="flex items-center mb-1">
         <span className="text-[12px] font-medium text-white/50">{t("Continue a project")}</span>
         <button onClick={() => navigate("/projects")} className="ml-auto text-[12px] text-white/50 hover:text-white/85 underline underline-offset-2">
           {t("All projects ({n})", { n: items.length })}
         </button>
       </div>
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1">
         {items.slice(0, 3).map((p) => (
           <div key={p.id} className="flex items-stretch rounded-lg overflow-hidden"
             style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
@@ -344,7 +344,7 @@ function RecentProjects() {
                 try { const step = await openProject(p.id); navigate(wizardStepPath(step)); }
                 catch (e) { setErr(e instanceof Error ? e.message : String(e)); setOpening(null); }
               }}
-              className="flex flex-1 min-w-0 items-center gap-3 px-3 py-2 text-left">
+              className="flex flex-1 min-w-0 items-center gap-2.5 px-3 py-1.5 text-left">
               {opening === p.id ? <Loader2 size={14} className="animate-spin text-white/60" /> : <FolderOpen size={14} className="text-white/50" />}
               <span className="min-w-0 flex-1">
                 <span className="block text-[13px] font-medium text-white/90 truncate">{p.name}</span>
@@ -379,23 +379,29 @@ function RecentProjects() {
   );
 }
 
-function AccessCard({ active, soon, icon: Icon, title, sub, onClick }: {
+function AccessCard({ active, soon, icon: Icon, title, sub, onClick, noSub }: {
   active: boolean; soon?: boolean; icon: typeof User; title: string; sub: string; onClick?: () => void;
+  /** Three-across row: too narrow for a subtitle, which stays as the tooltip. */
+  noSub?: boolean;
 }) {
+  // Compact chip (2026-12-01): icon left, title over subtitle, tick or "Soon"
+  // at the right, so the home panel leaves room for saved projects.
   return (
-    <button onClick={soon ? undefined : onClick} disabled={soon}
-      className="relative flex flex-col items-center text-center gap-1 px-2 py-3 rounded-xl transition"
+    <button onClick={soon ? undefined : onClick} disabled={soon} title={sub}
+      className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left min-w-0 transition"
       style={{
         background: active ? "rgba(167,141,197,0.14)" : "rgba(255,255,255,0.02)",
         border: `1px solid ${active ? "rgba(167,141,197,0.6)" : "rgba(255,255,255,0.09)"}`,
         // Not available yet: fully greyed out (no colour at all), not just faded.
         opacity: soon ? 0.45 : 1, filter: soon ? "grayscale(1)" : undefined, cursor: soon ? "not-allowed" : "pointer",
       }}>
-      {active && <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full flex items-center justify-center text-[11px] font-black text-white" style={{ background: ACCENT }}>✓</span>}
-      {soon && <span className="absolute top-1.5 right-1.5 text-[8px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full" style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.5)" }}>{translate("Soon")}</span>}
-      <Icon size={17} className={active ? "" : "text-white/50"} color={active ? ACCENT : undefined} />
-      <span className="text-[12px] font-semibold text-white/85">{title}</span>
-      <span className="text-[11px] text-white/40 leading-tight max-w-full truncate" title={sub}>{sub}</span>
+      <Icon size={15} className={`flex-shrink-0 ${active ? "" : "text-white/50"}`} color={active ? ACCENT : undefined} />
+      <span className="min-w-0 flex-1">
+        <span className="block text-[12px] font-semibold text-white/85 truncate">{title}</span>
+        {!noSub && <span className="block text-[10.5px] text-white/40 leading-tight truncate">{sub}</span>}
+      </span>
+      {active && <span className="flex-shrink-0 w-3.5 h-3.5 rounded-full flex items-center justify-center text-[9px] font-black text-white" style={{ background: ACCENT }}>✓</span>}
+      {soon && <span className="flex-shrink-0 text-[7.5px] font-semibold uppercase px-1 py-0.5 rounded-full" style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.5)" }}>{translate("Soon")}</span>}
     </button>
   );
 }

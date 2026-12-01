@@ -35,7 +35,7 @@ function GuideBox({ title, children }: { title: string; children: React.ReactNod
   const [open, setOpen] = useState(false);
   return (
     <div style={{
-      borderRadius: 10, border: "1px solid rgba(47,180,119,0.2)",
+      borderRadius: 5, border: "1px solid rgba(47,180,119,0.2)",
       background: "rgba(47,180,119,0.04)", marginBottom: 4,
     }}>
       <button
@@ -65,7 +65,7 @@ function GuideBox({ title, children }: { title: string; children: React.ReactNod
 function Card({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
   return (
     <div style={{
-      borderRadius: 16, background: "rgba(255,255,255,0.04)",
+      borderRadius: 8, background: "rgba(255,255,255,0.04)",
       border: "1px solid rgba(255,255,255,0.08)", overflow: "hidden",
     }}>
       <div style={{
@@ -73,7 +73,7 @@ function Card({ title, icon, children }: { title: string; icon: React.ReactNode;
         padding: "16px 20px", borderBottom: "1px solid rgba(255,255,255,0.07)",
       }}>
         <div style={{
-          width: 34, height: 34, borderRadius: 10, background: "rgba(255,255,255,0.07)",
+          width: 34, height: 34, borderRadius: 5, background: "rgba(255,255,255,0.07)",
           display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
         }}>{icon}</div>
         <span style={{ fontWeight: 600, fontSize: 14, color: "rgba(255,255,255,0.85)" }}>{title}</span>
@@ -198,7 +198,7 @@ export default function Budget() {
           { v: `${fmtNum(serviceCost)} ${currency}`, l: "Consultant Service Cost", c: "var(--brand-deep)", bg: "rgba(var(--brand-rgb),0.10)", border: "rgba(var(--brand-rgb),0.25)" },
           { v: `${fmtNum(opexTotal)} ${currency}`,   l: "Annual OPEX",             c: "#2FB477", bg: "rgba(47,180,119,0.10)", border: "rgba(47,180,119,0.25)" },
         ].map(s => (
-          <div key={s.l} style={{ borderRadius: 14, background: s.bg, border: `1px solid ${s.border}`, padding: "14px 16px", textAlign: "center" }}>
+          <div key={s.l} style={{ borderRadius: 7, background: s.bg, border: `1px solid ${s.border}`, padding: "14px 16px", textAlign: "center" }}>
             <div style={{ fontSize: 18, fontWeight: 700, color: s.c }}>{s.v}</div>
             <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".8px", color: "rgba(255,255,255,0.4)", marginTop: 4 }}>{s.l}</div>
           </div>
@@ -227,7 +227,7 @@ export default function Budget() {
             <select
               value={currency}
               onChange={e => { setCurrency(e.target.value); setRate(CONSULTANT_RATES[e.target.value] ?? 150); }}
-              style={{ width: "100%", borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.06)", color: "#fff", padding: "8px 12px", fontSize: 13 }}
+              style={{ width: "100%", borderRadius: 5, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.06)", color: "#fff", padding: "8px 12px", fontSize: 13 }}
             >
               {Object.keys(CONSULTANT_RATES).map(c => <option key={c} style={{ background: "#1e1e2e" }}>{c}</option>)}
             </select>
@@ -237,13 +237,13 @@ export default function Budget() {
             <input
               type="number" min={0} value={rate}
               onChange={e => setRate(Number(e.target.value))}
-              style={{ width: "100%", borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.06)", color: "#fff", padding: "8px 12px", fontSize: 13 }}
+              style={{ width: "100%", borderRadius: 5, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.06)", color: "#fff", padding: "8px 12px", fontSize: 13 }}
             />
           </div>
         </div>
 
         {/* Formula breakdown */}
-        <div style={{ borderRadius: 12, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)", padding: "4px 16px 4px" }}>
+        <div style={{ borderRadius: 6, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)", padding: "4px 16px 4px" }}>
           <FormulaRow label="Base Labour"  formula={`${userTotalHours} hrs × ${fmtNum(rate)} ${currency}`}     result={baseLaborCost} currency={currency} />
           <FormulaRow label="LKP (57.5%)"  formula={`${fmtNum(baseLaborCost)} × 0.575`}                        result={lkpCost}       currency={currency} />
           <FormulaRow label="Overhead (30%)" formula={`${fmtNum(baseLaborCost)} × 0.30`}                        result={overheadCost}  currency={currency} />
@@ -278,13 +278,13 @@ export default function Budget() {
               <input
                 type="number" value={opex[key]}
                 onChange={e => setOpex(prev => ({ ...prev, [key]: Number(e.target.value) }))}
-                style={{ width: "100%", borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.06)", color: "#fff", padding: "8px 12px", fontSize: 13 }}
+                style={{ width: "100%", borderRadius: 5, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.06)", color: "#fff", padding: "8px 12px", fontSize: 13 }}
               />
             </div>
           ))}
         </div>
 
-        <div style={{ marginTop: 14, borderRadius: 10, background: "rgba(80,151,36,0.08)", border: "1px solid rgba(80,151,36,0.2)", padding: "10px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ marginTop: 14, borderRadius: 5, background: "rgba(80,151,36,0.08)", border: "1px solid rgba(80,151,36,0.2)", padding: "10px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <span style={{ fontSize: 12, color: "rgba(255,255,255,0.5)" }}>Annual OPEX Total</span>
           <span style={{ fontSize: 16, fontWeight: 700, color: opexTotal < 0 ? "#2FB477" : "rgba(255,255,255,0.85)" }}>{fmtNum(opexTotal)} {currency}/yr</span>
         </div>
@@ -317,7 +317,7 @@ export default function Budget() {
             <input
               type="date" value={startDate}
               onChange={e => setStartDate(e.target.value)}
-              style={{ borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.06)", color: "#fff", padding: "7px 12px", fontSize: 13 }}
+              style={{ borderRadius: 5, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.06)", color: "#fff", padding: "7px 12px", fontSize: 13 }}
             />
           </div>
           <button
@@ -339,7 +339,7 @@ export default function Budget() {
                 <input
                   type="number" min={0} value={hrs}
                   onChange={e => setPhaseHours(prev => ({ ...prev, [phase]: Number(e.target.value) }))}
-                  style={{ borderRadius: 8, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.06)", color: "#fff", padding: "5px 8px", fontSize: 12, textAlign: "center", width: "100%" }}
+                  style={{ borderRadius: 5, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.06)", color: "#fff", padding: "5px 8px", fontSize: 12, textAlign: "center", width: "100%" }}
                 />
                 <div style={{ height: 20, borderRadius: 100, background: "rgba(255,255,255,0.06)", overflow: "hidden" }}>
                   <div style={{ height: "100%", borderRadius: 100, background: TL_COLORS[idx], width: `${pct}%`, transition: "width .2s" }} />
@@ -356,7 +356,7 @@ export default function Budget() {
               <XAxis dataKey="phase" tick={{ fontSize: 11, fill: "rgba(255,255,255,0.4)" }} />
               <YAxis tick={{ fontSize: 11, fill: "rgba(255,255,255,0.4)" }} />
               <Tooltip
-                contentStyle={{ background: "#1e1e2e", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, fontSize: 12 }}
+                contentStyle={{ background: "#1e1e2e", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 5, fontSize: 12 }}
                 formatter={(v: number) => [`${v} hours`, "Hours"]}
               />
               {barData.map((entry, i) => (
@@ -400,7 +400,7 @@ export default function Budget() {
           </table>
         </div>
 
-        <div style={{ display: "flex", gap: 24, fontSize: 12, color: "rgba(255,255,255,0.4)", marginTop: 12, padding: "10px 14px", background: "rgba(255,255,255,0.03)", borderRadius: 10 }}>
+        <div style={{ display: "flex", gap: 24, fontSize: 12, color: "rgba(255,255,255,0.4)", marginTop: 12, padding: "10px 14px", background: "rgba(255,255,255,0.03)", borderRadius: 5 }}>
           <span>Total: <strong style={{ color: "rgba(255,255,255,0.8)" }}>{userTotalHours} hours</strong></span>
           <span>Duration: <strong style={{ color: "rgba(255,255,255,0.8)" }}>{userWeeks} weeks</strong></span>
           <span>Completion: <strong style={{ color: "#2FB477" }}>{timelineRows.length ? timelineRows[timelineRows.length - 1].end : "—"}</strong></span>
@@ -411,7 +411,7 @@ export default function Budget() {
 
       {/* ══ 4. TOTAL SUMMARY ══ */}
       <div style={{
-        borderRadius: 16, background: "rgba(var(--brand-rgb),0.10)",
+        borderRadius: 8, background: "rgba(var(--brand-rgb),0.10)",
         border: "1px solid rgba(var(--brand-rgb),0.25)", padding: "20px 24px",
       }}>
         <p style={{ fontSize: 12, fontWeight: 600, textTransform: "uppercase", letterSpacing: 1.2, color: "rgba(255,255,255,0.35)", marginBottom: 14 }}>Total Estimate</p>

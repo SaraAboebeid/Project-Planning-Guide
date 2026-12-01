@@ -59,7 +59,7 @@ export function StepHeader({ step, title, intro }: { step: number; title: string
 
 export function Card({ children, style }: { children: ReactNode; style?: CSSProperties }) {
   return (
-    <div style={{ borderRadius: 14, padding: "16px 18px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", ...style }}>
+    <div style={{ borderRadius: 7, padding: "16px 18px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", ...style }}>
       {children}
     </div>
   );
@@ -87,14 +87,14 @@ export function Provisional({ title }: { title?: string }) {
 export function Notice({ tone = "info", children }: { tone?: "info" | "warn" | "error"; children: ReactNode }) {
   const c = tone === "error" ? "#E2483B" : tone === "warn" ? "#E8880C" : "#8B6EAD";
   return (
-    <div style={{ borderRadius: 12, padding: "12px 16px", background: `${c}14`, border: `1px solid ${c}55`, fontSize: 13, color: "rgba(255,255,255,0.8)", lineHeight: 1.55 }}>
+    <div style={{ borderRadius: 6, padding: "12px 16px", background: `${c}14`, border: `1px solid ${c}55`, fontSize: 13, color: "rgba(255,255,255,0.8)", lineHeight: 1.55 }}>
       {children}
     </div>
   );
 }
 
 export const inputStyle: CSSProperties = {
-  background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.14)", borderRadius: 8,
+  background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.14)", borderRadius: 5,
   color: "#fff", fontSize: 13, padding: "6px 9px", outline: "none", width: "100%",
 };
 

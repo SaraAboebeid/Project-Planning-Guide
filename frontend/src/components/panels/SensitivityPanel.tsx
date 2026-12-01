@@ -131,7 +131,7 @@ export default function SensitivityPanel() {
                     `${v}%`,
                     "Impact",
                   ]}
-                  contentStyle={{ fontSize: 12, borderRadius: 8 }}
+                  contentStyle={{ fontSize: 12, borderRadius: 5 }}
                 />
                 <Bar dataKey="pct" radius={[0, 4, 4, 0]} cursor="pointer">
                   {importanceData.map((d, i) => (
@@ -227,7 +227,7 @@ export default function SensitivityPanel() {
                   />
                   <Tooltip
                     formatter={(v: number) => [`${v.toLocaleString()} kWh`, "Annual Heating"]}
-                    contentStyle={{ fontSize: 12, borderRadius: 8 }}
+                    contentStyle={{ fontSize: 12, borderRadius: 5 }}
                   />
                   <ReferenceLine
                     y={BASELINE_HEATING_KWH}

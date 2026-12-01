@@ -105,7 +105,7 @@ export default function FastHeatModelPanel({ buildings, cityId }: { buildings: F
   const yearNote = years?.suggested.find((y) => y.year === year)?.note;
   const yearOptions = years ? Array.from({ length: years.last_year - years.first_year + 1 }, (_, i) => years.last_year - i) : [];
 
-  const card = { padding: "12px 14px", borderRadius: 12, background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.08)" } as const;
+  const card = { padding: "12px 14px", borderRadius: 6, background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.08)" } as const;
   const muted = { fontSize: 12, color: "rgba(255,255,255,0.55)", lineHeight: 1.6 } as const;
 
   return (
@@ -130,7 +130,7 @@ export default function FastHeatModelPanel({ buildings, cityId }: { buildings: F
           ))}
           <select value={year ?? ""} onChange={(e) => setYear(e.target.value ? Number(e.target.value) : null)}
             aria-label={t("Weather year")}
-            style={{ background: "#11161d", color: "#fff", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 8, padding: "4px 8px", fontSize: 12 }}>
+            style={{ background: "#11161d", color: "#fff", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 5, padding: "4px 8px", fontSize: 12 }}>
             <option value="">{t("Typical year only")}</option>
             {yearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
           </select>
@@ -241,7 +241,7 @@ export default function FastHeatModelPanel({ buildings, cityId }: { buildings: F
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <span style={muted}>{t("No city-wide estimate yet. It runs every heated building through the same model — about 15 minutes for Gothenburg.")}</span>
             <button onClick={startCity} disabled={starting}
-              style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 600,
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 5, fontSize: 12, fontWeight: 600,
                        color: C.selected, background: tint(C.selected, 0.12), border: `1px solid ${tint(C.selected, 0.4)}`, cursor: "pointer" }}>
               <Zap size={13} /> {t("Estimate the whole city")}
             </button>

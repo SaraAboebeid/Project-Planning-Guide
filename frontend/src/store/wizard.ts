@@ -105,7 +105,10 @@ export interface RenovationPackageResult {
   }>;
   energyUse: number;
   saving: number;
+  /** Operational CO₂e saved, kg per m² a year (energy saving × heat carbon factor). */
   carbonSaving: number;
+  /** CO₂e embodied in the package's materials, kg for the whole package (null = unknown). */
+  embodiedKgCO2e?: number | null;
   cost: number;
 }
 
@@ -173,6 +176,20 @@ export interface RenovationCalcBuildingResult {
   costSEK: number | null;
   carbonKgCO2e: number | null;
   error: string | null;
+}
+
+/** Step 4 rooftop-solar sizing for one building (PvOptimizerPanel →
+ *  /api/pv/optimize), kept for the Step 5 report. Null size = no size from the
+ *  cost data's range pays back, or the roof is too small. */
+export interface PvSizingSaved {
+  address: string | null;
+  lat: number; lon: number;
+  kwp: number | null; production_kwh: number | null; self_used_kwh: number | null;
+  self_use_share: number | null; demand_coverage: number | null;
+  capex_sek: number | null; npv_sek: number | null; payback_yr: number | null;
+  max_kwp: number; profitable: boolean; demand_kwh: number;
+  monthly: { demand_kwh: number[]; production_kwh: number[] };
+  at: string;
 }
 
 export interface RenovationCalcPackage {
@@ -276,6 +293,12 @@ interface ProjectState {
   facadeWwr: Record<string, Partial<Record<FacadeOrientation, {
     wwr: number; confidence: string; source?: string; at: string;
   }>>>;
+  /* Walls the automatic Street View reading (utils/streetViewWwr.ts, Step 3)
+     tried and could not measure, with why ("no_view", "too_coarse", "failed"),
+     so they are not fetched again on every visit. Same keys as facadeWwr. */
+  facadeWwrTried?: Record<string, Partial<Record<FacadeOrientation, string>>>;
+  /* Step 4 — best rooftop-solar size per building, keyed "lat,lon" (6 dp). */
+  pvSizing?: Record<string, PvSizingSaved>;
   /* Step 2 — what the user knows that no dataset records: who owns each building
      and which parts were renovated when. Keyed like facadeDefects. A recorded
      renovation restarts that component's age in the Step 4 recommendations;
@@ -508,7 +531,7 @@ const DEFAULT_PROJECT: ProjectState = {
   renovationBaselineResults: [],
   baselineBatchId: null,
   renovationSimResults: [],
-  facadeDefects: {}, facadeWwr: {},
+  facadeDefects: {}, facadeWwr: {}, facadeWwrTried: {}, pvSizing: {},
   buildingHistory: {}, renovationScopeOverrides: {}, buildingEdits: {},
   prioritizedBuildingIndices: [],
   prioritizedBuildingCount: 0,
@@ -529,7 +552,7 @@ export const LOCATION_SCOPED_RESET: Partial<ProjectState> = {
   savedWWR: null, simulationMaterials: {}, renovationPackages: [], selectedPackageId: null,
   renovationCalcPackages: [], supplementaryData: {},
   baselineStatus: "idle", renovationBaselineResults: [], baselineBatchId: null,
-  renovationSimResults: [], facadeDefects: {}, facadeWwr: {},
+  renovationSimResults: [], facadeDefects: {}, facadeWwr: {}, facadeWwrTried: {}, pvSizing: {},
   buildingHistory: {}, renovationScopeOverrides: {}, buildingEdits: {},
   prioritizedBuildingIndices: [], prioritizedBuildingCount: 0,
   regretAnalysis: null, regretInputs: null, renovationConfigs: {}, selectedPackageByBuilding: {}, heatingAnalysis: null,

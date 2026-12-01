@@ -122,7 +122,7 @@ export default function EubuccoValidationPanel() {
                 formatter={(v: number, _n: string, item: { payload?: { pct?: number } }) =>
                   [`${v.toLocaleString()} (${item.payload?.pct ?? ""}%)`, "Buildings"]
                 }
-                contentStyle={{ fontSize: 12, borderRadius: 8 }}
+                contentStyle={{ fontSize: 12, borderRadius: 5 }}
               />
               <ReferenceLine x="0" stroke="#1e293b" strokeWidth={1.5} strokeDasharray="4 2" />
               <Bar dataKey="count" radius={[3, 3, 0, 0]}>

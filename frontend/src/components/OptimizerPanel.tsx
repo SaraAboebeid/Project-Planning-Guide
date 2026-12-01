@@ -119,7 +119,7 @@ export default function OptimizerPanel({
   // "Simulate in EnergyPlus" button on a row or a click on a chart point.
 
   return (
-    <div style={{ borderRadius: 14, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", overflow: "hidden" }}>
+    <div style={{ borderRadius: 7, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", overflow: "hidden" }}>
       {/* No "optimize" button — the curve recomputes live as materials are
           picked (see the effect above). The header just shows status. */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 18px" }}>
@@ -232,13 +232,13 @@ export default function OptimizerPanel({
                   </div>
                   <div style={{ marginLeft: "auto", display: "flex", gap: 7 }}>
                     <button onClick={() => setShowParallel(v => !v)}
-                      style={{ fontSize: 11.5, fontWeight: 600, padding: "4px 10px", borderRadius: 8, cursor: "pointer",
+                      style={{ fontSize: 11.5, fontWeight: 600, padding: "4px 10px", borderRadius: 5, cursor: "pointer",
                         border: `1px solid ${showParallel ? "#8B6EAD" : "rgba(255,255,255,0.14)"}`,
                         background: showParallel ? "#8B6EAD" : "transparent", color: showParallel ? "#0b1220" : white(0.6) }}>
                       {showParallel ? t("Hide parallel view") : t("＋ Parallel view")}
                     </button>
                     <button onClick={() => setMaximized(true)} title={t("Maximise the chart")}
-                      style={{ fontSize: 11.5, fontWeight: 600, padding: "4px 10px", borderRadius: 8, cursor: "pointer",
+                      style={{ fontSize: 11.5, fontWeight: 600, padding: "4px 10px", borderRadius: 5, cursor: "pointer",
                         border: "1px solid rgba(255,255,255,0.14)", background: "transparent", color: white(0.6) }}>
                       {t("⤢ Maximise")}
                     </button>
@@ -273,14 +273,14 @@ export default function OptimizerPanel({
                 <div onClick={() => setMaximized(false)}
                   style={{ position: "fixed", inset: 0, zIndex: 200, background: "rgba(5,7,12,0.9)", display: "flex", flexDirection: "column", padding: 20 }}>
                   <div onClick={e => e.stopPropagation()}
-                    style={{ background: "#0d1117", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 14, padding: "16px 20px", display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+                    style={{ background: "#0d1117", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 7, padding: "16px 20px", display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8, flexWrap: "wrap" }}>
                       <span style={{ fontSize: 13, fontWeight: 700, color: "#fff" }}>{t("Trade-offs")}</span>
                       <span style={{ fontSize: 12, color: white(0.45) }}>
                         {t(OBJECTIVES[axes.x].label)} × {t(OBJECTIVES[axes.y].label)}, {t("coloured by")} {t(OBJECTIVES[axes.color].label)}
                       </span>
                       <button onClick={() => setMaximized(false)}
-                        style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, padding: "5px 12px", borderRadius: 8, cursor: "pointer",
+                        style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, padding: "5px 12px", borderRadius: 5, cursor: "pointer",
                           border: "1px solid rgba(255,255,255,0.18)", background: "rgba(255,255,255,0.05)", color: "#fff" }}>
                         {t("✕ Minimise")}
                       </button>
@@ -300,13 +300,13 @@ export default function OptimizerPanel({
               {/* One table for every package lives in Results (estimates until
                   simulated); the chart view links to it instead of repeating it. */}
               {onOpenTable ? (
-                <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 16, padding: "10px 14px", borderRadius: 10,
+                <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 16, padding: "10px 14px", borderRadius: 5,
                   background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", flexWrap: "wrap" }}>
                   <span style={{ fontSize: 12, color: white(0.6), flex: 1, lineHeight: 1.5 }}>
                     {t("The best combinations are simulated automatically; their results, and the package you choose for this building, are below. Click a circle above to simulate another one.")}
                   </span>
                   <button onClick={onOpenTable}
-                    style={{ fontSize: 12, fontWeight: 600, padding: "7px 14px", borderRadius: 8, cursor: "pointer",
+                    style={{ fontSize: 12, fontWeight: 600, padding: "7px 14px", borderRadius: 5, cursor: "pointer",
                       border: "1px solid #8B6EAD", background: "rgba(139,110,173,0.14)", color: "#8B6EAD" }}>
                     {t("Go to the results ↓")}
                   </button>
@@ -329,7 +329,7 @@ export default function OptimizerPanel({
                     the two answer different questions and can rank differently. */}
                 {([["energy_kwh_m2_yr", "Energy"], ["initial_cost", "Upfront cost"], ["total_cost", "50-yr cost"], ["total_carbon", "50-yr carbon"]] as const).map(([k, lbl]) => (
                   <button key={k} onClick={() => setSort(k)} style={{
-                    fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 8, cursor: "pointer",
+                    fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 5, cursor: "pointer",
                     border: `1px solid ${sort === k ? "#8B6EAD" : "rgba(255,255,255,0.12)"}`,
                     background: sort === k ? "#8B6EAD" : "transparent",
                     color: sort === k ? "#0b1220" : white(0.55),
@@ -340,7 +340,7 @@ export default function OptimizerPanel({
                     <span style={{ fontSize: 12, color: white(0.4) }}>{t("Show:")}</span>
                     {([[false, t("Pareto-optimal ({n})", { n: result.pareto.length })], [true, t("All packages ({n})", { n: result.all_points!.length })]] as const).map(([v, lbl]) => (
                       <button key={String(v)} onClick={() => setShowAll(v)} style={{
-                        fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 8, cursor: "pointer",
+                        fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 5, cursor: "pointer",
                         border: `1px solid ${showAll === v ? "#8B6EAD" : "rgba(255,255,255,0.12)"}`,
                         background: showAll === v ? "#8B6EAD" : "transparent",
                         color: showAll === v ? "#0b1220" : white(0.55),
@@ -426,7 +426,7 @@ export default function OptimizerPanel({
                               onShowResults ? (
                                 <button onClick={onShowResults} title={t("Open the Results step")}
                                   style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 600,
-                                    padding: "5px 11px", borderRadius: 8, cursor: "pointer",
+                                    padding: "5px 11px", borderRadius: 5, cursor: "pointer",
                                     border: "1px solid rgba(47,180,119,0.45)", background: "transparent", color: "#2FB477" }}>
                                   {t("✓ Simulated — see results in the next step →")}
                                 </button>
@@ -436,7 +436,7 @@ export default function OptimizerPanel({
                             ) : (
                               <button onClick={() => onValidate(pt)}
                                 style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 600,
-                                  padding: "5px 11px", borderRadius: 8, cursor: "pointer",
+                                  padding: "5px 11px", borderRadius: 5, cursor: "pointer",
                                   border: "1px solid rgba(47,180,119,0.45)", background: "rgba(47,180,119,0.14)", color: "#2FB477" }}>
                                 <Play size={11} /> {t("Simulate in EnergyPlus")}
                               </button>

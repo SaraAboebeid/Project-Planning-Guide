@@ -25,7 +25,7 @@ export default function ProjectSaveControl() {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const base: React.CSSProperties = {
-    display: "flex", alignItems: "center", gap: 6, padding: "5px 11px", borderRadius: 8, fontSize: 12,
+    display: "flex", alignItems: "center", gap: 6, padding: "5px 11px", borderRadius: 5, fontSize: 12,
     fontWeight: 600, whiteSpace: "nowrap", cursor: "pointer", flexShrink: 0,
     background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.85)",
   };
@@ -61,7 +61,7 @@ export default function ProjectSaveControl() {
         <input autoFocus value={naming} onChange={(e) => setNaming(e.target.value)} aria-label={t("Project name")}
           onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setNaming(null); }}
           placeholder={t("Project name")}
-          style={{ width: 180, padding: "5px 9px", borderRadius: 8, fontSize: 12, color: "#fff", background: "#0d1117", border: "1px solid rgba(255,255,255,0.2)" }} />
+          style={{ width: 180, padding: "5px 9px", borderRadius: 5, fontSize: 12, color: "#fff", background: "#0d1117", border: "1px solid rgba(255,255,255,0.2)" }} />
         <button style={{ ...base, background: "var(--brand-deep)", border: 0, color: "#fff" }} onClick={submit} disabled={busy}>
           {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />} {t("Save")}
         </button>

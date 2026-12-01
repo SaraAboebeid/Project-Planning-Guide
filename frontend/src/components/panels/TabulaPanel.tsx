@@ -65,7 +65,7 @@ export default function TabulaPanel() {
                 <Radar name="Typical Retrofit" dataKey="Typical Retrofit" stroke="#E8880C" fill="#E8880C" fillOpacity={0.12} strokeWidth={2} />
                 <Radar name="Advanced Retrofit" dataKey="Advanced Retrofit" stroke="#644a82" fill="#644a82" fillOpacity={0.15} strokeWidth={2} />
                 <Legend iconSize={10} wrapperStyle={{ fontSize: 12 }} />
-                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 5 }} />
               </RadarChart>
             </ResponsiveContainer>
           </div>
@@ -115,7 +115,7 @@ export default function TabulaPanel() {
                   fontSize={12}
                   label={{ value: "kWh/m²·yr", angle: -90, position: "insideLeft", fontSize: 12 }}
                 />
-                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 5 }} />
                 <Legend iconSize={10} wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="Original" fill="#E2483B" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="Typical Retrofit" fill="#E8880C" radius={[4, 4, 0, 0]} />

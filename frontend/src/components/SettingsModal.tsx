@@ -75,7 +75,7 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
   };
 
   const btn = (danger?: boolean): React.CSSProperties => ({
-    display: "inline-flex", alignItems: "center", gap: 7, padding: "8px 14px", borderRadius: 9, fontSize: 12, fontWeight: 600,
+    display: "inline-flex", alignItems: "center", gap: 7, padding: "8px 14px", borderRadius: 5, fontSize: 12, fontWeight: 600,
     cursor: "pointer", border: `1px solid ${danger ? "rgba(226,72,59,0.4)" : "rgba(255,255,255,0.15)"}`,
     background: danger ? "rgba(226,72,59,0.12)" : "rgba(255,255,255,0.05)", color: danger ? "#fca5a5" : white(0.8),
   });
@@ -90,7 +90,7 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
     <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div onClick={(e) => e.stopPropagation()} style={{
         width: "min(560px, 96vw)", maxHeight: "90vh", overflow: "auto", background: "#0d1117",
-        border: `1px solid ${white(0.14)}`, borderRadius: 16, boxShadow: "0 20px 60px rgba(0,0,0,0.6)",
+        border: `1px solid ${white(0.14)}`, borderRadius: 8, boxShadow: "0 20px 60px rgba(0,0,0,0.6)",
       }}>
         {/* Header */}
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "16px 20px", borderBottom: `1px solid ${white(0.08)}`, position: "sticky", top: 0, background: "#0d1117" }}>

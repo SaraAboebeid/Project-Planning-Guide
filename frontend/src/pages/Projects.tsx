@@ -14,7 +14,7 @@ import { useT, useLang } from "../i18n";
 import { C, tint } from "../config/colors";
 
 const btn: React.CSSProperties = {
-  display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 11px", borderRadius: 8, cursor: "pointer",
+  display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 11px", borderRadius: 5, cursor: "pointer",
   fontSize: 12, fontWeight: 600, background: "transparent", border: "1px solid rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.8)",
 };
 
@@ -75,7 +75,7 @@ export default function Projects() {
           <Loader2 size={14} className="animate-spin" /> {t("Loading…")}
         </div>
       ) : projects.length === 0 ? (
-        <div style={{ padding: "28px 20px", borderRadius: 14, border: "1px dashed rgba(255,255,255,0.15)", textAlign: "center",
+        <div style={{ padding: "28px 20px", borderRadius: 7, border: "1px dashed rgba(255,255,255,0.15)", textAlign: "center",
           color: "rgba(255,255,255,0.5)", fontSize: 13, lineHeight: 1.6 }}>
           {where === "browser"
             ? t("No saved projects yet. Start a project: once it has a name and you continue past Step 1, it saves itself as you work.")
@@ -87,7 +87,7 @@ export default function Projects() {
             const isOpen = savedProject?.id === p.id;
             const s = p.summary ?? {};
             return (
-              <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 14, padding: "12px 16px", borderRadius: 12,
+              <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 14, padding: "12px 16px", borderRadius: 6,
                 background: isOpen ? tint(C.selected, 0.06) : "rgba(255,255,255,0.03)",
                 border: `1px solid ${isOpen ? tint(C.selected, 0.35) : "rgba(255,255,255,0.08)"}` }}>
                 <div style={{ flex: 1, minWidth: 0 }}>

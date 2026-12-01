@@ -268,7 +268,7 @@ function WikellsPreview() {
         const maxC     = Math.max(...costs);
         return (
           <div key={ch.id} style={{
-            borderRadius: 10,
+            borderRadius: 5,
             border: `1px solid ${isOpen ? accent + "55" : "rgba(255,255,255,0.08)"}`,
             background: isOpen ? `${accent}08` : "rgba(255,255,255,0.02)",
             overflow: "hidden", transition: "all 0.18s",
@@ -284,7 +284,7 @@ function WikellsPreview() {
             >
               {/* Chapter badge */}
               <div style={{
-                width: 32, height: 32, borderRadius: 8, flexShrink: 0,
+                width: 32, height: 32, borderRadius: 5, flexShrink: 0,
                 background: isOpen ? `${accent}22` : "rgba(255,255,255,0.06)",
                 border: `1px solid ${isOpen ? accent + "50" : "rgba(255,255,255,0.10)"}`,
                 display: "flex", alignItems: "center", justifyContent: "center",
@@ -325,7 +325,7 @@ function WikellsPreview() {
                   if (!s) return null;
                   return (
                     <div key={sg.label} style={{
-                      borderRadius: 8, overflow: "hidden",
+                      borderRadius: 5, overflow: "hidden",
                       border: "1px solid rgba(255,255,255,0.07)",
                     }}>
                       {/* Subgroup label bar */}
@@ -407,14 +407,14 @@ function AddressFilter({ onFilter }: { onFilter: (addr: string) => void }) {
           onKeyDown={e => e.key === "Enter" && onFilter(val)}
           placeholder="Filter by address (e.g. Nymilsgatan 15)…"
           style={{
-            width: "100%", padding: "9px 12px 9px 34px", borderRadius: 10,
+            width: "100%", padding: "9px 12px 9px 34px", borderRadius: 5,
             background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)",
             color: "#fff", fontSize: 13, outline: "none", boxSizing: "border-box",
           }}
         />
       </div>
       <button onClick={() => onFilter(val)} style={{
-        padding: "9px 16px", borderRadius: 10, fontSize: 13, fontWeight: 600,
+        padding: "9px 16px", borderRadius: 5, fontSize: 13, fontWeight: 600,
         background: "rgba(var(--brand-rgb),0.35)", border: "1px solid rgba(var(--brand-rgb),0.5)",
         color: "#fff", cursor: "pointer",
       }}>
@@ -422,7 +422,7 @@ function AddressFilter({ onFilter }: { onFilter: (addr: string) => void }) {
       </button>
       {val && (
         <button onClick={() => { setVal(""); onFilter(""); }} style={{
-          padding: "9px 12px", borderRadius: 10, fontSize: 13,
+          padding: "9px 12px", borderRadius: 5, fontSize: 13,
           background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)",
           color: "rgba(255,255,255,0.6)", cursor: "pointer",
         }}>
@@ -531,12 +531,12 @@ function SourceCard({
             display: "flex", alignItems: "center", justifyContent: "center",
           }}
         >
-          <img src={imgModal} alt="preview" style={{ maxWidth: "90vw", maxHeight: "90vh", borderRadius: 12 }} />
+          <img src={imgModal} alt="preview" style={{ maxWidth: "90vw", maxHeight: "90vh", borderRadius: 6 }} />
         </div>
       )}
 
       <div style={{
-        borderRadius: 14, overflow: "hidden",
+        borderRadius: 7, overflow: "hidden",
         border: `1px solid ${expanded ? source.accent + "50" : "rgba(255,255,255,0.09)"}`,
         background: expanded ? `${source.accent}0a` : "rgba(13,17,40,0.80)",
         transition: "all 0.2s",
@@ -545,7 +545,7 @@ function SourceCard({
         {/* Header row */}
         <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "16px 18px" }}>
           <div style={{
-            width: 42, height: 42, borderRadius: 10, flexShrink: 0,
+            width: 42, height: 42, borderRadius: 5, flexShrink: 0,
             background: `${source.accent}20`, border: `1px solid ${source.accent}40`,
             display: "flex", alignItems: "center", justifyContent: "center", color: source.accent,
           }}>
@@ -571,7 +571,7 @@ function SourceCard({
           </div>
           {/* Expand button */}
           <button onClick={loadSample} style={{
-            flexShrink: 0, padding: "7px 14px", borderRadius: 8, fontSize: 12, fontWeight: 600,
+            flexShrink: 0, padding: "7px 14px", borderRadius: 5, fontSize: 12, fontWeight: 600,
             background: expanded ? `${source.accent}25` : "rgba(255,255,255,0.07)",
             border: `1px solid ${expanded ? source.accent + "60" : "rgba(255,255,255,0.12)"}`,
             color: expanded ? source.accent : "rgba(255,255,255,0.75)", cursor: "pointer", transition: "all 0.15s",
@@ -608,7 +608,7 @@ function SourceCard({
               </span>
               <button onClick={copyJSON} disabled={!rows} style={{
                 display: "flex", alignItems: "center", gap: 5, padding: "5px 10px",
-                borderRadius: 7, fontSize: 12, fontWeight: 500, cursor: "pointer",
+                borderRadius: 4, fontSize: 12, fontWeight: 500, cursor: "pointer",
                 background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)",
                 color: copied ? "#2FB477" : "rgba(255,255,255,0.70)",
               }}>
@@ -616,7 +616,7 @@ function SourceCard({
               </button>
               <button onClick={downloadSample} disabled={!rows} style={{
                 display: "flex", alignItems: "center", gap: 5, padding: "5px 10px",
-                borderRadius: 7, fontSize: 12, fontWeight: 500, cursor: "pointer",
+                borderRadius: 4, fontSize: 12, fontWeight: 500, cursor: "pointer",
                 background: `${source.accent}20`, border: `1px solid ${source.accent}50`,
                 color: source.accent,
               }}>
@@ -638,7 +638,7 @@ function SourceCard({
             {!loading && displayRows && displayRows.length > 0 && (() => {
               const cols = Object.keys(displayRows[0]!).slice(0, 8);
               return (
-                <div style={{ overflowX: "auto", borderRadius: 8, border: "1px solid rgba(255,255,255,0.08)" }}>
+                <div style={{ overflowX: "auto", borderRadius: 5, border: "1px solid rgba(255,255,255,0.08)" }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                     <thead>
                       <tr style={{ background: "rgba(255,255,255,0.04)" }}>

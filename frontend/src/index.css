@@ -28,6 +28,16 @@
   --color-ppg-bg: #f8f6fa;
   --color-ppg-muted: #64748b;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  /* Corner radii (2026-12-01, user: less rounded cards and boxes). Tailwind's
+     defaults are md 6 / lg 8 / xl 12 / 2xl 16 / 3xl 24 px; roughly halved for
+     the larger ones. rounded-full (pills, dots) is unchanged. Inline
+     borderRadius values in components were scaled the same way. */
+  --radius-md: 4px;
+  --radius-lg: 5px;
+  --radius-xl: 6px;
+  --radius-2xl: 8px;
+  --radius-3xl: 10px;
 }
 
 /* ── Unified semantic colour ramps (colour-blind-tuned, generated) ──
@@ -203,7 +213,7 @@ body.bright-mode .sidebar-theme-icon {
 .ppg-card {
   background: #fff;
   border: 1px solid #e2e8f0;
-  border-radius: 1rem;
+  border-radius: 8px;
   padding: 1.25rem;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
   transition: border-color 0.15s, box-shadow 0.15s;
@@ -323,7 +333,7 @@ body.bright-mode .sidebar-theme-icon {
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 1.25rem;
-  border-radius: 0.5rem;
+  border-radius: 5px;
   font-size: 0.875rem;
   font-weight: 600;
   color: #fff;
@@ -344,7 +354,7 @@ body.bright-mode .sidebar-theme-icon {
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 1.25rem;
-  border-radius: 0.5rem;
+  border-radius: 5px;
   font-size: 0.875rem;
   font-weight: 500;
   color: #475569;
@@ -361,7 +371,7 @@ body.bright-mode .sidebar-theme-icon {
 
 /* ── Stat card (top summary) ── */
 .ppg-stat {
-  border-radius: 0.75rem;
+  border-radius: 6px;
   padding: 1rem;
   text-align: center;
   border: 1px solid;
@@ -389,7 +399,7 @@ body.bright-mode .sidebar-theme-icon {
 /* ── Input styling ── */
 .ppg-input {
   width: 100%;
-  border-radius: 0.5rem;
+  border-radius: 5px;
   border: 1px solid #e2e8f0;
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
@@ -433,6 +443,40 @@ summary,
 [style*="cursor:pointer"] {
   cursor: pointer;
 }
+
+/* ── Printing a page of the app (Ctrl+P / browser "Save as PDF") ─────────
+   2026-12-01: printed, the dark app came out as pale text on white paper (the
+   browser drops dark backgrounds) and stopped after one screen (the wizard
+   scrolls inside a fixed-height shell). In print: the same inversion bright
+   mode uses, so it reads dark-on-light; the full page length; no menus. The
+   report's own "Download PDF" stays the proper way to make a report. */
+@media print {
+  @page { margin: 12mm; }
+  html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
+  #root, #root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body:not(.bright-mode) #root { filter: invert(1) hue-rotate(180deg); background: #0b0f16; }
+  body:not(.bright-mode) #root img,
+  body:not(.bright-mode) #root video,
+  body:not(.bright-mode) #root iframe,
+  body:not(.bright-mode) #root canvas,
+  body:not(.bright-mode) #root .theme-preserve,
+  body:not(.bright-mode) #root [data-no-theme-invert="true"] { filter: invert(1) hue-rotate(180deg); }
+  body:not(.bright-mode) #root img.brand-logo { filter: none; }
+  .wizard-shell, .wizard-shell .h-screen { height: auto !important; }
+  .wizard-shell, .wizard-shell .overflow-hidden, .wizard-shell main { overflow: visible !important; }
+  .wizard-shell > aside, .wizard-shell header, .wizard-shell footer, .no-print { display: none !important; }
+}
+
+/* Step 5: report tables drawn from the printed report's HTML (same markup,
+   dark page) - e.g. the Step 4 solar sizing table. */
+.report-dark-table table { width: 100%; border-collapse: collapse; }
+.report-dark-table th { text-align: left; padding: 5px 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: rgba(255,255,255,0.45); border-bottom: 1px solid rgba(255,255,255,0.1); vertical-align: bottom; }
+.report-dark-table td { padding: 5px 8px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+.report-dark-table .r { text-align: right; }
+.report-dark-table .nw { white-space: nowrap; }
+.report-dark-table .u { font-size: 10.5px; font-weight: 400; text-transform: none; color: rgba(255,255,255,0.4); }
+.report-dark-table .muted { color: rgba(255,255,255,0.4); font-style: italic; }
+.report-dark-table .sub { font-size: 12px; color: rgba(255,255,255,0.5); margin: 10px 0 4px; }
 
 button:not(.no-hover-shadow),
 a[href],

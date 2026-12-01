@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>Facade capture</title>
+  <!--
+    Wall photos from Google's photorealistic 3D city model, for the window-share
+    reading in Step 3 (frontend/src/utils/cesiumFacade.ts, 2026-12-01). The
+    fallback when Street View has no usable view of a wall (back yards, trees,
+    no coverage): the 3D model sees every side, though its textures are coarser.
+
+    Loaded in an invisible same-origin frame. The planner calls
+      await frame.contentWindow.captureWall({ lat, lon, normalDeg, widthM, heightM })
+    with the wall from /api/facade-wall and gets a JPEG (base64) back, or null.
+    Kept apart from the 3D viewer on purpose: the viewer first builds every
+    building in the city (~90 s), this page loads only the Google tiles.
+  -->
+  <script>window.CESIUM_BASE_URL = 'https://cdn.jsdelivr.net/npm/cesium@1.143.0/Build/Cesium/';</script>
+  <script src="https://cdn.jsdelivr.net/npm/cesium@1.143.0/Build/Cesium/Cesium.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.143.0/Build/Cesium/Widgets/widgets.css">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body, #cesium { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    .cesium-widget-credits, .cesium-viewer-bottom { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="cesium"></div>
+  <script>
+    const viewer = new Cesium.Viewer('cesium', {
+      animation: false, baseLayerPicker: false, fullscreenButton: false, geocoder: false,
+      homeButton: false, infoBox: false, sceneModePicker: false, selectionIndicator: false,
+      timeline: false, navigationHelpButton: false, navigationInstructionsInitiallyVisible: false,
+      globe: false, skyBox: false, skyAtmosphere: false,
+      // Keep the last frame readable for toDataURL.
+      contextOptions: { webgl: { preserveDrawingBuffer: true } },
+    });
+    viewer.scene.screenSpaceCameraController.enableInputs = false;
+    viewer.scene.backgroundColor = Cesium.Color.fromCssColorString('#87a9c9');   // sky, not black
+
+    let tileset = null;
+    // Resolves to true once Google's tiles are available, false if they can't be
+    // (no Cesium ion token, offline, quota) - then every capture returns null.
+    window.captureReady = fetch('/api/viewer-config', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null)).catch(() => null)
+      .then(async cfg => {
+        let ls = null; try { ls = localStorage.getItem('cesium_ion_token'); } catch (_) {}
+        const token = (cfg && cfg.ion_token) || ls;
+        if (!token) return false;
+        Cesium.Ion.defaultAccessToken = token;
+        tileset = await Cesium.createGooglePhotorealistic3DTileset();
+        tileset.maximumScreenSpaceError = 2;   // finest tiles: this is a close-up
+        viewer.scene.primitives.add(tileset);
+        return true;
+      })
+      .catch(() => false);
+
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+    // Wait until the tiles for the current view have streamed in (several frames
+    // in a row with nothing pending), up to `budgetMs`.
+    async function settle(budgetMs) {
+      const t0 = performance.now();
+      let calm = 0;
+      while (performance.now() - t0 < budgetMs) {
+        await sleep(200);
+        calm = tileset && tileset.tilesLoaded ? calm + 1 : 0;
+        if (calm >= 4) return true;
+      }
+      return false;
+    }
+
+    // Metres -> degrees offset from (lat, lon) along a compass bearing.
+    function offset(lat, lon, bearingDeg, metres) {
+      const b = Cesium.Math.toRadians(bearingDeg);
+      return {
+        lat: lat + (Math.cos(b) * metres) / 110540,
+        lon: lon + (Math.sin(b) * metres) / (111320 * Math.cos(Cesium.Math.toRadians(lat))),
+      };
+    }
+
+    window.captureWall = async function captureWall(w) {
+      if (!(await window.captureReady)) return null;
+      const width = Math.max(6, w.widthM || 20), height = Math.max(4, w.heightM || 12);
+      // Default frustum: 60 deg across the wider canvas side (landscape here).
+      const aspect = viewer.canvas.width / viewer.canvas.height;
+      const hHalf = Cesium.Math.toRadians(30), vHalf = Math.atan(Math.tan(hHalf) / aspect);
+      const dist = Math.max(12, (width * 0.58) / Math.tan(hHalf), (height * 0.62) / Math.tan(vHalf));
+
+      // Ground level in front of the wall: look down from high above first so the
+      // tiles there load, then sample the mesh at a few points and keep the
+      // lowest (one sample can land on a tree or a parked car).
+      const front = offset(w.lat, w.lon, w.normalDeg, dist);
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(front.lon, front.lat, 400),
+        orientation: { heading: Cesium.Math.toRadians(w.normalDeg + 180), pitch: Cesium.Math.toRadians(-60), roll: 0 },
+      });
+      await settle(15000);
+      const probes = [4, dist * 0.5, dist].flatMap(d => [-0.3, 0, 0.3].map(s => {
+        const p = offset(w.lat, w.lon, w.normalDeg, d);
+        return offset(p.lat, p.lon, w.normalDeg + 90, s * width);
+      })).map(p => Cesium.Cartographic.fromDegrees(p.lon, p.lat));
+      let ground = null;
+      try {
+        const hits = await viewer.scene.sampleHeightMostDetailed(probes);
+        const hs = hits.map(c => c.height).filter(Number.isFinite);
+        if (hs.length) ground = Math.min(...hs);
+      } catch (_) {}
+      if (ground == null) return null;
+
+      // Square-on to the wall, eye level at mid-height.
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(front.lon, front.lat, ground + height / 2),
+        orientation: { heading: Cesium.Math.toRadians(w.normalDeg + 180), pitch: 0, roll: 0 },
+      });
+      await settle(20000);
+      viewer.render();
+      return viewer.canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+    };
+  </script>
+</body>
+</html>

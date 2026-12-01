@@ -5,6 +5,7 @@ import {
   Building2, Sparkles, Maximize2, Download, Camera,
 } from "lucide-react";
 import { api, type FacadeDetectResponse, type FacadeDetection } from "../api/client";
+import { isUsableWwrReading } from "../utils/streetViewWwr";
 import {
   useWizardStore, FACADE_ORIENTATIONS,
   type FacadeDefectSummary, type FacadeOrientation, type FacadePhotoRecord,
@@ -501,8 +502,10 @@ export default function FacadeDefectPanel({ buildings }: { buildings: FacadeBuil
     if (project.facadeWwr?.[b.key]?.[orientation]) return;
     try {
       const res = await api.estimateWwr(blob, orientation, { address: b.label });
-      const pct = Number(res?.wwr);
-      if (!Number.isFinite(pct) || pct <= 0 || pct >= 100) return;   // reject a nonsense reading
+      // Only a reading of windows the model actually saw (same rule as the
+      // automatic Step 3 reading) - a blocked view keeps the typical value.
+      if (!isUsableWwrReading(res)) return;
+      const pct = Number(res.wwr);
       const store = useWizardStore.getState();
       const all = { ...(store.project.facadeWwr ?? {}) };
       all[b.key] = {

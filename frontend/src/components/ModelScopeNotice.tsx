@@ -33,7 +33,7 @@ export default function ModelScopeNotice({
       style={{
         display: "flex", gap: 10, alignItems: "flex-start",
         padding: compact ? "8px 10px" : "11px 13px",
-        borderRadius: 10,
+        borderRadius: 5,
         background: tint(accent, 0.12),
         border: `1px solid ${tint(accent, 0.45)}`,
         margin: compact ? "8px 0" : "10px 0",

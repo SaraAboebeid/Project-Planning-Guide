@@ -125,6 +125,8 @@ export interface SimulationInputs {
   heated_area_m2?: number | null; model_floor_area_m2?: number;
   wall_area_m2?: number; window_area_m2?: number; roof_area_m2?: number;
   window_share?: number | null; window_share_source?: string;
+  /** Glazed share per direction measured from the Step 2 facade photos (fractions). */
+  window_share_photos?: Record<string, number>;
   shared_walls?: number; terraced?: string | null; terrace_position?: string | null;
   attic?: "heated" | "unheated" | null; heated_basement?: boolean;
   u?: Record<"wall" | "roof" | "win" | "floor", { value: number; source: string }>;
@@ -436,7 +438,7 @@ export const api = {
      Returns the glazed share of THAT wall, so each facade can carry its own
      ratio into the energy model instead of one average around the building. */
   estimateWwr: async (blob: Blob, direction: string, buildingInfo?: Record<string, unknown>)
-    : Promise<{ wwr: number; confidence: string; notes?: string; source?: string }> => {
+    : Promise<{ wwr: number; confidence: string; notes?: string; source?: string; facade_visible?: number | null }> => {
     const b64 = await new Promise<string>((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
@@ -445,6 +447,12 @@ export const api = {
     });
     return post("/estimate-wwr", { image_base64: b64, direction, building_info: buildingInfo ?? null });
   },
+
+  /* ── Where one side's wall is (midpoint, outward normal, size) — for the
+        3D-city-model capture (utils/cesiumFacade.ts) ── */
+  facadeWall: (lat: number, lon: number, orientation: string, country = "se") =>
+    get<{ lat: number; lon: number; normal_deg: number; width_m: number; height_m: number | null }>(
+      "/facade-wall", { lat: String(lat), lon: String(lon), orientation, country }),
 
   /* ── Street View capture of one facade — backend aims at the real wall ── */
   streetviewFacade: async (lat: number, lon: number, orientation: string, country = "se", framing: "facade" | "detail" | "fit" = "facade"): Promise<StreetViewFacadeResponse> => {

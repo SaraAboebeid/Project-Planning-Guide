@@ -2400,7 +2400,12 @@ async def estimate_wwr(req: WWRRequest):
             "- Focus only on the dominant building in the frame.\n"
             "- Count window openings relative to total wall area.\n"
             "- If the image is unclear or shows only ground/sky, give your best "
-            "estimate based on the building type and era, and 0 balconies.\n\n"
+            "estimate based on the building type and era, and 0 balconies.\n"
+            "- Report how much of this facade you can actually see (facade_visible, "
+            "percent of the wall not hidden by trees, fences, vehicles, other "
+            "buildings or the frame edge). Whenever the windows themselves are not "
+            "clearly visible, confidence MUST be \"low\" - never report a guess "
+            "from the building type as medium or high.\n\n"
             "Building info: "
         )
         if req.building_info:
@@ -2416,7 +2421,7 @@ async def estimate_wwr(req: WWRRequest):
             "Respond with ONLY a JSON object, no other text:\n"
             '{"wwr": <integer 0-100>, "confidence": "low"|"medium"|"high", '
             '"notes": "<one sentence>", "balcony_count": <integer >=0>, '
-            '"balcony_area_m2": <number or null>}'
+            '"balcony_area_m2": <number or null>, "facade_visible": <integer 0-100>}'
         )
         return p
 
@@ -2473,49 +2478,47 @@ async def estimate_wwr(req: WWRRequest):
 
     # ── OpenAI GPT-4.1 ──────────────────────────────────────────────────────
     if openai_key:
-        payload = {
-            "model": "gpt-4.1",
-            "max_tokens": 150,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": build_prompt()},
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": f"data:image/jpeg;base64,{req.image_base64}",
-                                "detail": "high",
-                            },
-                        },
-                    ],
-                }
-            ],
-        }
-
-        try:
-            async with httpx.AsyncClient(timeout=30) as client:
-                r = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {openai_key}"},
-                    json=payload,
-                )
-                r.raise_for_status()
-                content = r.json()["choices"][0]["message"]["content"].strip()
+        # Same model choice as the facade defect check (FACADE_VISION_MODEL,
+        # default gpt-5.5 - 2026-12-01, was gpt-4.1); gpt-4.1 stays the fallback.
+        # GPT-5 / o-series are reasoning models: max_completion_tokens must leave
+        # room for the hidden reasoning, and they take no max_tokens.
+        preferred = os.environ.get("FACADE_VISION_MODEL", "gpt-5.5").strip() or "gpt-5.5"
+        for model_name in dict.fromkeys([preferred, "gpt-4.1"]):
+            reasoning = model_name.startswith(("gpt-5", "o1", "o3", "o4"))
+            payload = {
+                "model": model_name,
+                "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": build_prompt()},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{req.image_base64}", "detail": "high"}},
+                ]}],
+                **({"max_completion_tokens": 4000, "reasoning_effort": "low"} if reasoning else {"max_tokens": 200}),
+            }
+            try:
+                async with httpx.AsyncClient(timeout=90) as client:
+                    r = await client.post(
+                        "https://api.openai.com/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {openai_key}"},
+                        json=payload,
+                    )
+                    r.raise_for_status()
+                    content = (r.json()["choices"][0]["message"].get("content") or "").strip()
                 match = _re.search(r'\{.*\}', content, _re.DOTALL)
                 if match:
                     parsed = json.loads(match.group())
+                    vis = parsed.get("facade_visible")
                     return {
                         "wwr": int(parsed.get("wwr", 25)),
                         "confidence": parsed.get("confidence", "medium"),
                         "notes": parsed.get("notes", ""),
                         "balcony_count": int(parsed.get("balcony_count", 0) or 0),
                         "balcony_area_m2": parsed.get("balcony_area_m2"),
-                        "source": "gpt-4.1-vision",
+                        "facade_visible": int(vis) if isinstance(vis, (int, float)) else None,
+                        "source": f"{model_name}-vision",
                     }
-        except Exception as exc:
-            # Fall through to heuristic on any error
-            print(f"[estimate-wwr] OpenAI call failed: {exc}")
+                print(f"[estimate-wwr] {model_name} returned no JSON; trying the fallback")
+            except Exception as exc:
+                body = getattr(getattr(exc, "response", None), "text", "")[:200]
+                print(f"[estimate-wwr] OpenAI {model_name} failed: {exc} {body}")
 
     # ── Heuristic fallback (no API key or LLM error) ──────────────────────────
     info = req.building_info or {}
@@ -3589,10 +3592,24 @@ async def pvgis_estimate(req: PVGISEstimateRequest):
                             "specific_kwh_kwp": r["specific_kwh_kwp"], "roof_area_m2": r["roof_area_m2"],
                             "source": "saved", "saved_at": r.get("saved_at")})
                 continue
-            if not b.footprint_m2 or b.footprint_m2 <= 0:
+            footprint = b.footprint_m2
+            if not footprint or footprint <= 0:
+                # The report matched buildings by address text, and "Griffelvägen
+                # 17-23" vs the table's spelling left Nacka with no footprint and so
+                # no PV at all (2026-12-01). Measure the building's own outline.
+                found = await run_in_threadpool(_sv_lookup_footprint, b.lat, b.lon, "se")
+                if found:
+                    from math import cos, radians
+                    ring = found[0]
+                    lat0 = sum(p[1] for p in ring) / len(ring)
+                    kx, ky = 111320.0 * cos(radians(lat0)), 110540.0
+                    xy = [(lo * kx, la * ky) for lo, la in ring]
+                    footprint = abs(sum(xy[i][0] * xy[(i + 1) % len(xy)][1] - xy[(i + 1) % len(xy)][0] * xy[i][1]
+                                        for i in range(len(xy)))) / 2
+            if not footprint or footprint <= 0:
                 out.append({"address": b.address, "error": "no footprint area"})
                 continue
-            usable = b.footprint_m2 * _PV_ROOF_COVERAGE
+            usable = footprint * _PV_ROOF_COVERAGE
             kwp = round(usable * _PV_KWP_PER_M2, 1)
             try:
                 resp = await client.get("https://re.jrc.ec.europa.eu/api/v5_2/PVcalc", params={
@@ -5127,7 +5144,10 @@ async def simulation_inputs(req: SimulationBatchSubmitRequest):
             "heated_area_m2": b.get("area"), "model_floor_area_m2": round(m["floor_area_m2"], 1),
             "wall_area_m2": round(wall_area), "window_area_m2": round(win_area), "roof_area_m2": round(m["roof_area_m2"]),
             "window_share": round(win_area / (wall_area + win_area), 3) if wall_area + win_area > 0 else None,
-            "window_share_source": "measured from facade photos" if rb.get("wwr_by_orientation") else "typical for the use",
+            # Walls without a Step 2 facade photo keep this default; the photographed
+            # ones are listed in window_share_photos (direction -> fraction).
+            "window_share_source": "EPSM archetype" if recent else "typical for the use",
+            "window_share_photos": {d: round(float(v), 3) for d, v in (rb.get("wwr_by_orientation") or {}).items()},
             "shared_walls": len(b.get("party_wall_midpoints") or []),
             "terraced": b.get("terraced"), "terrace_position": b.get("terrace_position"),
             "attic": b.get("attic") or ("unheated" if b.get("use_cat") == "bostad_enfamilj" else None),
@@ -7380,7 +7400,11 @@ def _sv_near_footprints(lat: float, lon: float, country: str) -> list[tuple]:
             set_id = f"{cc}:" + _resolve_uk_city_id(lat, lon, cc)
             rows = _get_uk_buildings_list(set_id[3:], cc)
         else:
-            set_id, rows = "se", _get_buildings_list()
+            # Whichever Swedish city's buildings cover the point (Malmö, any
+            # municipality built on demand), not always Gothenburg's - else Street
+            # View and the 3D-model window reading found no outline outside it.
+            city = _se_city_at(lat, lon)
+            set_id, rows = f"se:{city}", _se_buildings(city)
     except HTTPException:
         return []
     grid = _SV_FOOTPRINT_GRID.get(set_id)
@@ -7542,6 +7566,83 @@ async def streetview_thumbnail(
         "distance_m": round(dist, 1),
         "heading": round(heading, 1),
     }
+
+
+_SITE_MAP_CACHE: dict[str, bytes] = {}
+
+
+@app.get("/api/report/site-map.png")
+async def report_site_map(
+    points: str = Query(..., description="Buildings as 'lat,lon;lat,lon' - numbered in this order"),
+    style: str = Query("satellite", description="satellite (aerial photo) | map"),
+    country: str = Query("se", description="se|gb - which building set to look outlines up in"),
+    width: int = Query(1200, ge=300, le=2000),
+    height: int = Query(640, ge=200, le=1400),
+):
+    """Top view of the analysed buildings for the Step 5 report: map or aerial
+    tiles with each building's own outline highlighted and numbered
+    (backend/site_map.py, 2026-12-01). A point with no outline gets a marker."""
+    from backend import site_map
+    key = f"{points}|{style}|{country}|{width}x{height}"
+    if key in _SITE_MAP_CACHE:
+        return Response(_SITE_MAP_CACHE[key], media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    pts = []
+    for p in points.split(";"):
+        try:
+            la, lo = (float(v) for v in p.split(","))
+            pts.append((la, lo))
+        except ValueError:
+            continue
+    if not pts:
+        raise HTTPException(400, "No valid points.")
+    rings, bare, seen = [], [], set()
+    for la, lo in pts[:60]:
+        found = await run_in_threadpool(_sv_lookup_footprint, la, lo, country)
+        if found:
+            k = tuple(found[0][0])
+            if k not in seen:            # two entrances of one building: draw it once
+                seen.add(k)
+                rings.append(found[0])
+        else:
+            bare.append((la, lo))
+    light = (viewer_config().get("basemaps") or {}).get("light") or {}
+    try:
+        png = await site_map.render(rings, bare, style=style, width=width, height=height,
+                                    light_tiles=(light.get("tiles") or [None])[0], light_credit=light.get("credit"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if len(_SITE_MAP_CACHE) > 200:
+        _SITE_MAP_CACHE.clear()
+    _SITE_MAP_CACHE[key] = png
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/facade-wall")
+async def facade_wall(
+    lat: float = Query(..., description="Building point latitude"),
+    lon: float = Query(..., description="Building point longitude"),
+    orientation: str = Query(..., description="north|east|south|west"),
+    country: str = Query("se", description="se|gb - which building set to look the footprint up in"),
+):
+    """Where one side's wall is: midpoint, outward normal, width and building height.
+
+    For the 3D-city-model window reading (frontend/public/facade_capture.html,
+    2026-12-01) - the fallback when Street View has no usable view of a wall. The
+    browser stands a camera in front of this wall in Google's photorealistic 3D
+    tiles. Same wall choice as /api/streetview/facade (_footprint_facade)."""
+    if orientation not in _FACADE_CAMERA_SIDE:
+        raise HTTPException(400, f"orientation must be one of {sorted(_FACADE_CAMERA_SIDE)}")
+    import asyncio
+    found = await asyncio.to_thread(_sv_lookup_footprint, lat, lon, country)
+    if not found:
+        raise HTTPException(404, "No building outline at this point.")
+    ring, height_m = found
+    wall = _footprint_facade(ring, _FACADE_CAMERA_SIDE[orientation])
+    if not wall:
+        raise HTTPException(404, f"No wall faces {orientation}.")
+    w_lat, w_lon, normal, width_m = wall
+    return {"lat": round(w_lat, 7), "lon": round(w_lon, 7), "normal_deg": round(normal, 1),
+            "width_m": round(width_m, 1), "height_m": round(float(height_m), 1) if height_m else None}
 
 
 @app.get("/api/streetview/facade")

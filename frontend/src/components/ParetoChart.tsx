@@ -171,7 +171,7 @@ export default function ParetoChart({
     const isOpt = "point" in d && d.point;
     const isBase = !("fill" in d);
     return (
-      <div style={{ background: "#0d1117", border: `1px solid ${white(0.15)}`, borderRadius: 8, padding: "8px 11px", fontSize: 12 }}>
+      <div style={{ background: "#0d1117", border: `1px solid ${white(0.15)}`, borderRadius: 5, padding: "8px 11px", fontSize: 12 }}>
         {isOpt && <div style={{ color: OPT_COLOR, fontWeight: 700, marginBottom: 4 }}>{t("Shortlisted combination")}</div>}
         {isBase && <div style={{ color: "#fff", fontWeight: 700, marginBottom: 4 }}>{t("Today's building (no renovation)")}</div>}
         <div style={{ color: "#fff" }}>{t(xO.short)}: <b>{fmt(d.x, xO)}</b></div>
@@ -275,7 +275,7 @@ export default function ParetoChart({
         const isVal = validatedKeys.has(pointKey(pinned));
         const touched = Object.entries(pinned.selection_labels).filter(([, v]) => v !== "Keep as-built");
         return (
-          <div style={{ marginTop: 10, padding: "11px 14px", borderRadius: 10,
+          <div style={{ marginTop: 10, padding: "11px 14px", borderRadius: 5,
             background: "rgba(139,110,173,0.08)", border: "1px solid rgba(139,110,173,0.35)" }}>
             <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
               <div style={{ flex: 1, minWidth: 220 }}>
@@ -297,7 +297,7 @@ export default function ParetoChart({
                 <button
                   onClick={() => onValidate(pinned)}
                   disabled={isVal}
-                  style={{ padding: "8px 15px", borderRadius: 9, fontSize: 12, fontWeight: 700,
+                  style={{ padding: "8px 15px", borderRadius: 5, fontSize: 12, fontWeight: 700,
                     cursor: isVal ? "default" : "pointer",
                     border: `1px solid ${isVal ? "rgba(47,180,119,0.5)" : "rgba(139,110,173,0.55)"}`,
                     background: isVal ? "rgba(47,180,119,0.14)" : "rgba(139,110,173,0.18)",

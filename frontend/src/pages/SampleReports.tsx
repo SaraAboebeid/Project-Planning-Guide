@@ -84,7 +84,7 @@ function SampleCard({
 
   return (
     <div style={{
-      borderRadius: 16,
+      borderRadius: 8,
       background: "rgba(255,255,255,0.03)",
       border: `1px solid ${sample.accentBorder}`,
       overflow: "hidden",
@@ -98,7 +98,7 @@ function SampleCard({
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, marginBottom: 18 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <div style={{
-              width: 44, height: 44, borderRadius: 12, flexShrink: 0,
+              width: 44, height: 44, borderRadius: 6, flexShrink: 0,
               background: sample.accentBg,
               border: `1px solid ${sample.accentBorder}`,
               display: "flex", alignItems: "center", justifyContent: "center",
@@ -121,7 +121,7 @@ function SampleCard({
             onClick={() => openReport(index)}
             style={{
               display: "flex", alignItems: "center", gap: 7,
-              padding: "9px 18px", borderRadius: 10, border: "none", cursor: "pointer",
+              padding: "9px 18px", borderRadius: 5, border: "none", cursor: "pointer",
               background: sample.color, color: "#fff",
               fontSize: 13, fontWeight: 600, flexShrink: 0,
               boxShadow: `0 0 18px ${sample.color}40`,
@@ -143,7 +143,7 @@ function SampleCard({
         <div style={{
           background: sample.accentBg,
           border: `1px solid ${sample.accentBorder}`,
-          borderRadius: 8, padding: "10px 14px",
+          borderRadius: 5, padding: "10px 14px",
           fontSize: 12, color: "rgba(255,255,255,0.6)", lineHeight: 1.5,
         }}>
           {sample.summary.highlight}
@@ -199,7 +199,7 @@ function SectionsList({ sample }: { sample: (typeof SAMPLE_REPORTS)[number] }) {
             display: "flex", alignItems: "center", gap: 8,
             background: "rgba(255,255,255,0.04)",
             border: "1px solid rgba(255,255,255,0.06)",
-            borderRadius: 8, padding: "7px 12px",
+            borderRadius: 5, padding: "7px 12px",
             fontSize: 12,
           }}
         >

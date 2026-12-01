@@ -196,7 +196,7 @@ export default function DecisionAnalysisPanel({
       {openTag && PICK_STYLE[openTag] && (() => {
         const st = PICK_STYLE[openTag]!;
         return (
-          <div style={{ marginBottom: 12, padding: "11px 13px", borderRadius: 10, background: st.bg, border: `1px solid ${st.fg}44` }}>
+          <div style={{ marginBottom: 12, padding: "11px 13px", borderRadius: 5, background: st.bg, border: `1px solid ${st.fg}44` }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 5 }}>
               <span style={{ fontSize: 12, fontWeight: 700, color: st.fg, flex: 1 }}>★ {t(st.label)}</span>
               <span style={{ fontSize: 11, color: white(0.4) }}>{t(st.column)}</span>
