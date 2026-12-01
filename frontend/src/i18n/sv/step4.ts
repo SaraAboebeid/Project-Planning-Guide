@@ -49,6 +49,15 @@ export const SV_STEP4: Record<string, string> = {
   "Red rows are worse than what's already there.": "Röda rader är sämre än det som finns i dag.",
   "Recommended for this building": "Rekommenderat för den här byggnaden",
   "All materials ({n})": "Alla material ({n})",
+  // column names above the material list
+  "Tick to save as one of your configurations": "Bocka i för att spara som en av dina konfigurationer",
+  "Code in the materials catalogue": "Kod i materialkatalogen",
+  "Code": "Kod",
+  "Construction": "Konstruktion",
+  "Material price per {unit}, after your supplier discount": "Materialpris per {unit}, efter din leverantörsrabatt",
+  "Price": "Pris",
+  "Thermal transmittance of the whole construction, W/m²K — lower is better": "Värmegenomgångskoefficient för hela konstruktionen, W/m²K – lägre är bättre",
+  "Embodied carbon per {unit}, kg CO₂e. Sweden: production, transport and installation (A1–A5); elsewhere production only (A1–A3).": "Inbyggd klimatpåverkan per {unit}, kg CO₂e. Sverige: tillverkning, transport och montering (A1–A5); övriga länder bara tillverkning (A1–A3).",
 
   // ── UK/BE tier picker ──
   "No TABULA Belgium archetype matched this building (TABULA BE covers dwellings only) - envelope U-value overrides aren't available, but a baseline EnergyPlus simulation can still run on the as-built defaults.": "Ingen TABULA-arketyp för Belgien matchade den här byggnaden (TABULA BE omfattar bara bostäder) – U-värden för klimatskalet kan inte ändras, men en simulering av nuläget i EnergyPlus kan ändå köras med standardvärden för befintligt utförande.",

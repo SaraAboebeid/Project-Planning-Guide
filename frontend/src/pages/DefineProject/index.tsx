@@ -252,8 +252,10 @@ export default function DefineProject() {
           const left: CsvBuildingRow[] = [];
           todo.forEach((r, i) => {
             const hit = m.results[i];
-            if (hit && hit.lat != null && hit.lon != null) points.push({ lat: hit.lat, lon: hit.lon, label: label(r, hit.address ?? r.address!) });
-            else left.push(r);
+            if (hit && hit.lat != null && hit.lon != null) {
+              points.push({ lat: hit.lat, lon: hit.lon, label: label(r, hit.address ?? r.address!) });
+              for (const x of hit.more ?? []) points.push({ lat: x.lat, lon: x.lon, label: label(r, x.address) });
+            } else left.push(r);
           });
           todo = left;
         } catch { /* fall back to the geocoder for everything */ }
@@ -273,6 +275,13 @@ export default function DefineProject() {
         setAddressUploadMessage(t("No uploaded addresses could be matched. Check the spelling or use full street addresses."));
         return;
       }
+      // Rows for entrances of one building ("9A", "9B", "9C") resolve to the same
+      // point; keep the building once.
+      const atPoint = new Set<string>();
+      points.splice(0, points.length, ...points.filter((p) => {
+        const k = `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+        return atPoint.has(k) ? false : (atPoint.add(k), true);
+      }));
 
       setProject({
         district: null,

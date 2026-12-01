@@ -112,7 +112,14 @@ interface GeoPoint {
   lat: number;
   lon: number;
   label: string;
+  /** Further buildings at the same address: "Antenngatan 37" is two buildings
+   *  (37A–B and 37C–F, each with its own energy certificate). */
+  more?: { lat: number; lon: number; label: string }[];
 }
+
+/** Every building the address rows stand for, extra buildings included. */
+const flatPoints = (pts: GeoPoint[]) =>
+  pts.flatMap((p) => [{ lat: p.lat, lon: p.lon, label: p.label }, ...(p.more ?? [])]);
 
 interface BboxCoords {
   north: number;
@@ -479,7 +486,8 @@ function AddressInput({
 }: {
   value: string;
   onChange: (v: string) => void;
-  onGeocode: (lat: number, lon: number, label: string) => void;
+  /** `typed`: what the user wrote before choosing the hit ("antenngatan 37"). */
+  onGeocode: (lat: number, lon: number, label: string, typed: string) => void;
   /** Receives the whole Nominatim hit (incl. boundingbox) — used by area mode. */
   onSelectResult?: (r: NominatimResult) => void;
   placeholder?: string;
@@ -512,9 +520,10 @@ function AddressInput({
   }, []);
 
   function handleSelect(r: NominatimResult) {
+    const typed = query;
     setQuery(r.display_name);
     onChange(r.display_name);
-    onGeocode(parseFloat(r.lat), parseFloat(r.lon), r.display_name);
+    onGeocode(parseFloat(r.lat), parseFloat(r.lon), r.display_name, typed);
     onSelectResult?.(r);
     setOpen(false);
   }
@@ -813,7 +822,7 @@ export default function LocationMap({
       onPolygonChange?.(null, null);
       setPickMsg(null);
       const pts = next === "pick" ? picked : geoPoints.filter((p): p is GeoPoint => p !== null && !!p.lat);
-      onPointsChange?.(pts.map((p) => ({ lat: p.lat, lon: p.lon, label: p.label })));
+      onPointsChange?.(next === "pick" ? pts.map((p) => ({ lat: p.lat, lon: p.lon, label: p.label })) : flatPoints(pts));
       onAddressChange(next === "pick" ? picked.map((p) => p.label).join("; ") : addressInputs.filter(Boolean).join("; "));
     }
   }
@@ -999,14 +1008,36 @@ export default function LocationMap({
 
   // ── Address handlers ─────────────────────────────────────────────────────
 
-  function updateGeoPoint(index: number, lat: number, lon: number, label: string) {
+  function setGeoPoint(index: number, point: GeoPoint) {
     setGeoPoints((prev) => {
       const next = [...prev];
-      next[index] = { address: addressInputs[index] ?? "", lat, lon, label };
-      const valid = next.filter((p): p is GeoPoint => p !== null && !!p.lat);
-      onPointsChange?.(valid.map((p) => ({ lat: p.lat, lon: p.lon, label: p.label })));
+      next[index] = point;
+      onPointsChange?.(flatPoints(next.filter((p): p is GeoPoint => p !== null && !!p.lat)));
       return next;
     });
+  }
+
+  function updateGeoPoint(index: number, lat: number, lon: number, label: string, typed = "") {
+    const point: GeoPoint = { address: addressInputs[index] ?? "", lat, lon, label };
+    setGeoPoint(index, point);
+    if (countryCode !== "se") return;
+    // The map search only gives one point, so Step 2 would take the one building
+    // nearest to it. Ask our own building data what the address stands for:
+    // a bare number the user wrote ("antenngatan 37") takes every building at that
+    // number; a chosen entrance ("37F, Antenngatan, …" → "Antenngatan 37F") its own.
+    const parts = label.split(",").map((s) => s.trim());
+    const chosen = parts.length > 1 && /^\d+\s*[A-Za-zÅÄÖåäö]?$/.test(parts[0]!) ? `${parts[1]} ${parts[0]}` : parts[0] ?? "";
+    const want = /\d\s*$/.test(typed.split(",")[0] ?? "") ? typed : chosen;
+    if (!want) return;
+    api.matchAddresses([want], seId).then((m) => {
+      const hit = m.results[0];
+      if (!hit || hit.lat == null || hit.lon == null) return;
+      setGeoPoint(index, {
+        ...point,
+        lat: hit.lat, lon: hit.lon,
+        more: (hit.more ?? []).map((x) => ({ lat: x.lat, lon: x.lon, label: x.address })),
+      });
+    }).catch(() => { /* keep the map-search point */ });
   }
 
   function removeAddress(index: number) {
@@ -1018,7 +1049,7 @@ export default function LocationMap({
     setGeoPoints(updatedPoints);
     onAddressChange(updatedInputs.filter(Boolean).join("; "));
     const valid = updatedPoints.filter((p): p is GeoPoint => p !== null && !!p.lat);
-    onPointsChange?.(valid.map((p) => ({ lat: p.lat, lon: p.lon, label: p.label })));
+    onPointsChange?.(flatPoints(valid));
   }
 
   // ── Bbox drag handler ────────────────────────────────────────────────────
@@ -1210,8 +1241,8 @@ export default function LocationMap({
                   setAddressInputs(next);
                   onAddressChange(next.filter(Boolean).join("; "));
                 }}
-                onGeocode={(lat, lon, label) =>
-                  updateGeoPoint(i, lat, lon, label)
+                onGeocode={(lat, lon, label, typed) =>
+                  updateGeoPoint(i, lat, lon, label, typed)
                 }
                 countryCode={countryCode}
                 placeholder={

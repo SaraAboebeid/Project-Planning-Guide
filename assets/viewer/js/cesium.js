@@ -594,7 +594,9 @@ let buildingPrimitives = [];
 // need a certificate, so they are greyed out and left out of the legend counts.
 const EPC_HAS_COLOR = Cesium.Color.fromBytes(50, 130, 220, 215);
 const EPC_NONE_COLOR = Cesium.Color.fromBytes(240, 140, 30, 215);
-const EPC_EXCLUDED_COLOR = Cesium.Color.fromBytes(60, 60, 70, 110);
+// Light grey, not dark: dark slate read as a third colour ("dark blue") and was the
+// same tone as the "unknown class / era" buckets (legend.js _NONE_CSS).
+const EPC_EXCLUDED_COLOR = Cesium.Color.fromBytes(175, 175, 185, 170);
 function hasCertificateData(b) { return !!b.eclass || b.energy != null; }
 
 function getBuildingColor(b) {

@@ -6,13 +6,53 @@
 
 import { useMemo, useState } from "react";
 import { useWizardStore, type BuildingHistory, type RenovationRecord } from "../store/wizard";
+import { accounts, type SharedRenovationEntry } from "../api/accounts";
+import { useAuth } from "../store/auth";
 import { ASSESSED_COMPONENTS } from "../utils/renovationRecommendations";
+import { estimateRenovationU } from "../config/renovationUEstimate";
 import { useT } from "../i18n";
 
 export interface HistoryBuilding {
   key: string;
   label: string;
   yearBuilt: number | null;
+  /** use_cat: house vs multi-family values for a U estimated from the year. */
+  useCat?: string | null;
+  /** Position + city: needed to share a renovation to the shared database. */
+  lat?: number;
+  lon?: number;
+  address?: string | null;
+  cityId?: string;
+}
+
+/** Merge shared-database entries (per building key) into the project's
+ *  building history: shared records are replaced by the current ones (so an
+ *  entry its author deleted disappears), hidden ones are skipped, the user's
+ *  own local records are left alone. Returns null when nothing changed. */
+export function mergeSharedRenovations(
+  history: Record<string, BuildingHistory>,
+  shared: Record<string, SharedRenovationEntry[]>,
+  keys: { key: string; label: string }[],
+): Record<string, BuildingHistory> | null {
+  const all = { ...history };
+  let changed = false;
+  for (const { key, label } of keys) {
+    const h = all[key] ?? { renovations: [] };
+    const hidden = new Set(h.hiddenShared ?? []);
+    const local = h.renovations.filter((r) => !r.shared);
+    const fromDb: RenovationRecord[] = (shared[key] ?? []).filter((e) => !hidden.has(e.id)).map((e) => ({
+      id: `shared-${e.id}`, component: e.component, year: e.year,
+      ...(e.u_value != null ? { uValue: e.u_value } : {}), ...(e.note ? { note: e.note } : {}),
+      shared: { id: e.id, by: e.by, at: e.at, mine: e.mine },
+    }));
+    const next = [...local, ...fromDb].sort((a, c) => a.year - c.year);
+    const sig = (rs: RenovationRecord[]) => JSON.stringify(rs.map((r) => [r.id, r.year, r.uValue ?? null, r.shared?.mine ?? null]));
+    if (sig(next) === sig(h.renovations)) continue;
+    changed = true;
+    if (!next.length && !h.owner?.trim() && !(h.hiddenShared?.length)) delete all[key];
+    else all[key] = { ...h, label: h.label ?? label, renovations: next };
+  }
+  return changed ? all : null;
 }
 
 const PAGE = 25;
@@ -24,7 +64,7 @@ function writeHistory(key: string, label: string, update: (h: BuildingHistory) =
   const { project, setProject } = useWizardStore.getState();
   const all = { ...(project.buildingHistory ?? {}) };
   const next = update(all[key] ?? { renovations: [] });
-  if (!next.owner?.trim() && next.renovations.length === 0) delete all[key];
+  if (!next.owner?.trim() && next.renovations.length === 0 && !(next.hiddenShared?.length)) delete all[key];
   else all[key] = { ...next, label };
   setProject({ buildingHistory: all });
 }
@@ -104,16 +144,91 @@ export function OwnerCell({ b, owner, width = 170 }: { b: HistoryBuilding; owner
 /** Recorded renovations as removable tags, plus the add form. */
 export function RenovationsCell({ b, renovations }: { b: HistoryBuilding; renovations: RenovationRecord[] }) {
   const t = useT();
+  const email = useAuth((s) => s.email);
+  const canShare = !!email && b.lat != null && b.lon != null && !!b.cityId;
+  const [sharing, setSharing] = useState<string | null>(null);   // record id whose source box is open
+  const [source, setSource] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const remove = (r: RenovationRecord) => writeHistory(b.key, b.label, (x) => ({
+    ...x,
+    renovations: x.renovations.filter((y) => y.id !== r.id),
+    // Someone's shared entry is hidden in this project only, so the next sync
+    // doesn't bring it back.
+    ...(r.shared ? { hiddenShared: [...new Set([...(x.hiddenShared ?? []), r.shared.id])] } : {}),
+  }));
+
+  async function share(r: RenovationRecord) {
+    setMsg(null);
+    try {
+      const e = await accounts.shareRenovation({
+        city_id: b.cityId!, lat: b.lat!, lon: b.lon!, address: b.address ?? b.label,
+        component: r.component, year: r.year, u_value: r.uValue ?? null, note: source.trim() || r.note || null,
+      });
+      // The local record becomes the shared one.
+      writeHistory(b.key, b.label, (x) => ({ ...x, renovations: x.renovations.map((y) => y.id !== r.id ? y : {
+        id: `shared-${e.id}`, component: e.component, year: e.year,
+        ...(e.u_value != null ? { uValue: e.u_value } : {}), ...(e.note ? { note: e.note } : {}),
+        shared: { id: e.id, by: e.by, at: e.at, mine: true },
+      }) }));
+      setSharing(null); setSource("");
+    } catch (err) { setMsg((err as Error).message); }
+  }
+
+  async function deleteShared(r: RenovationRecord) {
+    if (!r.shared || !window.confirm(t("Delete this renovation from the shared database? Nobody will see it any more."))) return;
+    setMsg(null);
+    try {
+      await accounts.deleteSharedRenovation(r.shared.id);
+      writeHistory(b.key, b.label, (x) => ({ ...x, renovations: x.renovations.filter((y) => y.id !== r.id) }));
+    } catch (err) { setMsg((err as Error).message); }
+  }
+
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {renovations.map((r) => (
-        <span key={r.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-900/25 border border-emerald-700/40 text-emerald-300 whitespace-nowrap">
-          {t(r.component)} {r.year}{r.uValue != null && <span className="text-emerald-200/70"> · U {r.uValue}</span>}
-          <button aria-label={t("Remove")} title={t("Remove")}
-            onClick={() => writeHistory(b.key, b.label, (x) => ({ ...x, renovations: x.renovations.filter((y) => y.id !== r.id) }))}
-            className="text-emerald-300/60 hover:text-white leading-none">×</button>
+      {renovations.map((r) => {
+        // No U given: show the estimate the table and the simulations use.
+        const est = r.uValue == null ? estimateRenovationU(r.component, r.year, b.useCat) : null;
+        const tip = [
+          r.shared ? t("Shared by {by} on {date}.", { by: r.shared.by, date: r.shared.at.slice(0, 10) }) : null,
+          r.note ? `${t("Source")}: ${r.note}` : null,
+          est ? t("No U-value given: ≈ U {u} is estimated from the year — {basis}.", { u: est.u, basis: est.basis }) : null,
+        ].filter(Boolean).join("\n");
+        const tone = r.shared ? "bg-sky-900/25 border-sky-700/40 text-sky-300" : "bg-emerald-900/25 border-emerald-700/40 text-emerald-300";
+        return (
+        <span key={r.id} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border whitespace-nowrap ${tone}`}
+              title={tip || undefined}>
+          {r.shared && <span aria-label={t("Shared")}>⇄</span>}
+          {t(r.component)} {r.year}
+          {r.uValue != null && <span className="opacity-75"> · U {r.uValue}</span>}
+          {est && <span className="text-amber-300/90"> · ≈ U {est.u}</span>}
+          {!r.shared && canShare && (
+            <button title={t("Share with everyone signed in: add this renovation to the shared database for this building")}
+              aria-label={t("Share")} onClick={() => { setSharing(sharing === r.id ? null : r.id); setSource(r.note ?? ""); }}
+              className="opacity-60 hover:opacity-100 leading-none">↗</button>
+          )}
+          {r.shared?.mine && (
+            <button title={t("Delete from the shared database")} aria-label={t("Delete from the shared database")}
+              onClick={() => void deleteShared(r)} className="opacity-60 hover:opacity-100 leading-none">🗑</button>
+          )}
+          <button aria-label={r.shared ? t("Hide in this project") : t("Remove")}
+            title={r.shared ? t("Hide in this project (the shared entry stays for others)") : t("Remove")}
+            onClick={() => remove(r)}
+            className="opacity-60 hover:opacity-100 leading-none">×</button>
         </span>
-      ))}
+        );
+      })}
+      {sharing && (
+        <span className="inline-flex items-center gap-1">
+          <input value={source} onChange={(e) => setSource(e.target.value.slice(0, 500))} autoFocus
+            onKeyDown={(e) => { if (e.key === "Enter") { const r = renovations.find((x) => x.id === sharing); if (r) void share(r); } }}
+            placeholder={t("Source, e.g. maintenance plan 2024")} aria-label={t("Source of this renovation data")}
+            className="w-[200px] bg-[#0d1117] border border-white/12 rounded px-2 py-1 text-[12px] text-white/85 focus:outline-none focus:border-sky-500/60" />
+          <button onClick={() => { const r = renovations.find((x) => x.id === sharing); if (r) void share(r); }}
+            className="px-2 py-1 rounded text-[12px] font-semibold border border-sky-500/40 text-sky-300 hover:bg-sky-500/10">{t("Share")}</button>
+        </span>
+      )}
+      {msg && <span className="text-[11px] text-red-300" role="alert">{msg}</span>}
       <AddRenovation b={b} />
     </div>
   );

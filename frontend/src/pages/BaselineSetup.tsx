@@ -10,6 +10,7 @@ import {
 import { Building2, Zap, Loader2, BarChart2, Thermometer, Droplets, Download, Lightbulb, Cpu } from "lucide-react";
 import BaselineLoadProfile from "../components/BaselineLoadProfile";
 import ModelScopeNotice from "../components/ModelScopeNotice";
+import ModelInputsPanel from "../components/ModelInputsPanel";
 import { makeBuildingKeys } from "../utils/retrofitPriority";
 import { recordedUForSimulation } from "../utils/renovationRecommendations";
 import { excludesHouseholdElectricity, reportedTotalKwhM2 } from "../utils/energyTotals";
@@ -137,13 +138,42 @@ export default function BaselineSetup() {
   );
   /** Same keys the Step 2 façade panel stored its photos and glazing under. */
   const runKeys = useMemo(() => makeBuildingKeys(runList), [runList]);
+  /** Position of each runList building in `buildings` (= project.bboxRows). */
+  const runIdx = useMemo(() => buildings.flatMap((_, i) => effectiveSelected.has(i) ? [i] : []), [buildings, effectiveSelected]);
+  const [openInputs, setOpenInputs] = useState<Set<number>>(new Set());
+  const isUKc = project.country === "United Kingdom", isBEc = project.country === "Belgium";
+  const apiCountry = isUKc ? "gb" : isBEc ? "be" : "se";
+  const apiCityId = isUKc || isBEc ? undefined : seCityId(project.city);
+
+  /** An edit from the Step 3 model-inputs panel: stored exactly like a Step 2
+   *  table edit (project.buildingEdits under the row's key + the row's
+   *  user_edits), so Step 2, this baseline and Step 4 all use it. null = back to
+   *  the data's own value. */
+  function setInputEdit(gi: number, field: string, value: string | number | null) {
+    const p = useWizardStore.getState().project;
+    const fromTable = p.bboxRows.length > 0;
+    const key = makeBuildingKeys(fromTable ? p.bboxRows : buildings)[gi];
+    if (!key) return;
+    const all = { ...(p.buildingEdits ?? {}) };
+    const cur: Record<string, unknown> = {
+      ...((fromTable ? (p.bboxRows[gi]?.user_edits as Record<string, unknown> | undefined) : undefined) ?? all[key] ?? {}),
+    };
+    if (value == null || value === "") delete cur[field]; else cur[field] = value;
+    if (Object.keys(cur).length) all[key] = cur; else delete all[key];
+    if (!fromTable) { setProject({ buildingEdits: all }); return; }
+    const rows = p.bboxRows.map((r, j) => (j === gi ? { ...r, user_edits: Object.keys(cur).length ? cur : undefined } : r));
+    setProject({ buildingEdits: all, bboxRows: rows });
+  }
   /** The Step 2 table edits of each building in runList (same order), sent with
    *  it so the model is built from the corrected data, not the server's copy. */
   const runEdits = useMemo(() => {
     const fromTable = project.bboxRows.length > 0;
+    // Buildings that did not come through the table (Step 1 lookups) keep their
+    // edits under the same key in project.buildingEdits (Step 3 inputs panel).
+    const keys = fromTable ? [] : makeBuildingKeys(buildings);
     return buildings.flatMap((_, i) => effectiveSelected.has(i)
-      ? [fromTable ? project.bboxRows[i]?.user_edits : undefined] : []);
-  }, [buildings, effectiveSelected, project.bboxRows, project.lookedUpBuildings, project.lookedUpBuilding]);
+      ? [fromTable ? project.bboxRows[i]?.user_edits : project.buildingEdits?.[keys[i]!]] : []);
+  }, [buildings, effectiveSelected, project.bboxRows, project.buildingEdits, project.lookedUpBuildings, project.lookedUpBuilding]);
 
   function applySelection(nextSet: Set<number>, mode: "step2" | "all" | "custom") {
     setSelected(nextSet);
@@ -233,7 +263,7 @@ export default function BaselineSetup() {
       Object.entries(measured ?? {}).map(([dir, v]) => [dir, v!.wwr]),
     );
     // U-values the user recorded for past renovations (Step 2).
-    const recorded = recordedUForSimulation(project.buildingHistory?.[runKeys[i]!]);
+    const recorded = recordedUForSimulation(project.buildingHistory?.[runKeys[i]!], b.use_cat);
     return {
       lat: b.lat, lon: b.lon, address: b.address,
       ...(Object.keys(byOrientation).length ? { wwr_by_orientation: byOrientation } : {}),
@@ -548,6 +578,38 @@ export default function BaselineSetup() {
               );
             })}
           </div>
+          {/* Model inputs per selected building (2026-12-01): what the simulation
+              will use and where each value comes from - viewable and editable. */}
+          {runList.length > 0 && (
+            <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.07)" }}>
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: "#fff", marginBottom: 4 }}>{t("Model inputs")}</div>
+              <p style={{ fontSize: 12, color: "rgba(255,255,255,0.45)", margin: "0 0 8px" }}>
+                {t("Open a building to see every value the energy model will use and where it comes from. Change any value you know better — the baseline and the renovation packages then use yours.")}
+              </p>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                {runList.map((b, i) => {
+                  const gi = runIdx[i]!;
+                  const open = openInputs.has(gi);
+                  const nEdits = Object.keys(runEdits[i] ?? {}).length;
+                  return (
+                    <div key={`${gi}-${bKey(b, gi)}`} style={{ borderRadius: 8, border: `1px solid ${open ? "rgba(139,110,173,0.4)" : "rgba(255,255,255,0.07)"}`, background: "rgba(255,255,255,0.02)" }}>
+                      <button onClick={() => setOpenInputs((s) => { const n = new Set(s); n.has(gi) ? n.delete(gi) : n.add(gi); return n; })}
+                        aria-expanded={open}
+                        style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", background: "none", border: 0, cursor: "pointer", textAlign: "left" }}>
+                        <span style={{ fontSize: 11, color: "#8B6EAD", transform: open ? "rotate(90deg)" : "none", transition: "transform .15s" }}>▶</span>
+                        <span style={{ fontSize: 12.5, fontWeight: 600, color: "rgba(255,255,255,0.85)" }}>{bKey(b, gi)}</span>
+                        {nEdits > 0 && <span style={{ fontSize: 11, color: "#c4b0dc" }}>· {nEdits !== 1 ? t("{n} values changed", { n: nEdits }) : t("1 value changed")}</span>}
+                      </button>
+                      {open && (
+                        <ModelInputsPanel spec={specFor(b, i)} country={apiCountry} cityId={apiCityId}
+                          editable onEdit={(field, value) => setInputEdit(gi, field, value)} />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {/* The run button belongs with the selection it acts on - it reads
               "for N buildings", so putting it anywhere else made the user scroll
               away from the chips to find out what N referred to. */}

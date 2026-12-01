@@ -32,7 +32,7 @@
     .bm-check { position:absolute; top:3px; right:3px; width:15px; height:15px; border-radius:50%;
       background:#9171B6; color:#fff; font-size:9px; line-height:15px; text-align:center; display:none; }
     .bm-thumb.active .bm-check { display:block; }
-    .bm-label { font-size:11px; font-weight:600; color:rgba(255,255,255,0.5); }
+    .bm-label { font-size:11px; font-weight:600; color:var(--muted); }
     .bm-thumb.active .bm-label { color:#fff; }
     /* The selected-building card belongs INSIDE the Building Analysis section, in
        normal flow — .panel makes it position:absolute, which floated it over the
@@ -120,7 +120,7 @@
          in the Buildings section so their IDs & handlers remain valid; these
          selects just drive the same setBasemap / setColorMode globals. -->
     <div style="padding:2px 12px 8px;display:flex;flex-direction:column;gap:9px">
-      <div style="font-size:12px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;color:rgba(255,255,255,0.4)">Base Map</div>
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;color:var(--muted)">Base Map</div>
       <div class="basemap-thumbs" role="radiogroup" aria-label="Base map">
         <button class="bm-thumb active" data-mode="light" role="radio" aria-checked="true" title="Light">
           <span class="bm-thumb-img" style="background-color:#e6e6e6;background-image:url('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/12/1240/2184')"><span class="bm-check">&#10003;</span></span>
@@ -144,7 +144,7 @@
         </button>
       </div>
       <div id="color-by-row" style="display:none;align-items:center;justify-content:space-between;gap:10px">
-        <span style="font-size:14px;color:rgba(255,255,255,0.62)">Color By</span>
+        <span style="font-size:14px;color:var(--text)">Color By</span>
         <select id="color-by-select" class="ctrl-select" aria-label="Colour buildings by">
           <option value="use">Asset type</option>
           <option value="eclass">Energy class</option>
