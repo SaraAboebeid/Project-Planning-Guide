@@ -3,6 +3,7 @@ import { api, type PvgisEstimate } from "../api/client";
 import { useNavigate } from "react-router-dom";
 import { useWizardStore, FACADE_ORIENTATIONS, type FacadeOrientation } from "../store/wizard";
 import { filterToBaselineShortlist } from "../utils/baselineShortlist";
+import { entranceLabel } from "../utils/entranceLabel";
 import { buildingUseLabel, buildingUseShort } from "../utils/useLabels";
 import { makeBuildingKeys } from "../utils/retrofitPriority";
 import { excludesHouseholdElectricity } from "../utils/energyTotals";
@@ -599,13 +600,13 @@ export default function RenovationReport() {
       !!a && ((!!cad && a.trim() === cad.trim()) || /^.+\s+\d+:\d+\s*$/.test(a.trim()));
     const dataRows = (project.bboxRows.length
       ? project.bboxRows.map((r) => ({
-          address: r.address, cadastral_id: r.cadastral_id, lat: r.lat, lon: r.lon, address_source: r.address_source,
+          address: r.address, allAddresses: r.all_addresses ?? null, cadastral_id: r.cadastral_id, lat: r.lat, lon: r.lon, address_source: r.address_source,
           use: r.building_use, year: r.year_built, height: r.height_m, floors: r.floors, footprint: r.footprint_m2,
           energy: r.energy_kwh_m2, energyEstimated: r.energy_source === "tabula_estimate", eclass: r.epc_class,
           era: r.tabula_period, uWall: r.u_wall, uWin: r.u_window, uRoof: r.u_roof,
         }))
       : (project.lookedUpBuildings.length ? project.lookedUpBuildings : project.lookedUpBuilding ? [project.lookedUpBuilding] : []).map((b) => ({
-          address: b.address, cadastral_id: null as string | null, lat: b.lat, lon: b.lon, address_source: null as string | null,
+          address: b.address, allAddresses: b.all_addresses ?? null, cadastral_id: null as string | null, lat: b.lat, lon: b.lon, address_source: null as string | null,
           use: b.use_cat, year: b.year, height: b.height, floors: b.floors, footprint: b.footprint_m2,
           energy: b.energy, energyEstimated: false, eclass: b.eclass,
           era: b.tabula_period, uWall: b.tabula_u_wall, uWin: b.tabula_u_win, uRoof: b.tabula_u_roof,
@@ -626,7 +627,7 @@ export default function RenovationReport() {
   </tr></thead><tbody>
   ${dataRows.map((r, i) => {
     const h = historyOf(i);
-    const addr = r.address && !isCadastral(r.address, r.cadastral_id) ? r.address : t("Building {n}", { n: i + 1 });
+    const addr = r.address && !isCadastral(r.address, r.cadastral_id) ? entranceLabel(r.address, r.allAddresses) : t("Building {n}", { n: i + 1 });
     const us = [r.uWall, r.uWin, r.uRoof];
     const renov = (h?.renovations ?? []).slice().sort((a, b) => a.year - b.year)
       .map((x) => `${esc(t(x.component))} ${x.year}${x.uValue != null ? ` (U ${x.uValue})` : ""}`).join("; ");

@@ -1051,8 +1051,40 @@ def _addr_key(s: str) -> str:
     import re
     s = (s or "").strip().casefold()
     s = s.split(",")[0]                                   # "Storgatan 1, 411 01 Göteborg" → "storgatan 1"
+    s = re.sub(r"[‐‑‒–—−]", "-", s)                       # en/em dashes, minus → "-"
     s = re.sub(r"\s+", " ", s)
     return s.replace(" :", ":").replace(": ", ":").strip()
+
+
+def _addr_range_keys(k: str) -> list[str]:
+    """Spellings of one row that cover several entrances / numbers, as keys to try.
+
+    Entrance ranges ("9 A-C", "9A-C", "9 A - C", "9 A- C", "9A-9C") → "… 9" plus
+    every entrance "… 9a", "… 9b", "… 9c": one energy certificate usually covers all
+    entrances of a building and the data then stores "… 9", but where entrances are
+    separate buildings (terraces, separate stairwells; ~15 % of lettered house
+    numbers in Gothenburg) each is stored with its letter.
+    Number ranges ("9-13", "9 - 13B") → one key per number. Swedish streets put odd
+    and even numbers on opposite sides, so "9-13" means 9, 11, 13 when both ends
+    share a parity (all numbers otherwise). At most 30 numbers.
+    """
+    import re
+    L = r"[a-zåäö]"
+    m = re.match(rf"^(.*?)(\d+) ?({L}) ?- ?(?:\2 ?)?({L})$", k)
+    if m:
+        base = f"{m.group(1)}{m.group(2)}".strip()
+        abc = "abcdefghijklmnopqrstuvwxyzåäö"
+        i, j = abc.find(m.group(3)), abc.find(m.group(4))
+        letters = abc[i:j + 1] if 0 <= i <= j else ""
+        # data spells entrances "9A" or "9 A" → keys "9a" / "9 a"
+        return [base] + [f"{base}{c}" for c in letters] + [f"{base} {c}" for c in letters]
+    m = re.match(rf"^(.*?)(\d+) ?{L}? ?- ?(\d+) ?{L}?$", k)
+    if m and not m.group(1).rstrip().endswith(":"):       # not a property designation "155:1-3"
+        a, b = int(m.group(2)), int(m.group(3))
+        if a < b <= a + 60:
+            step = 2 if (a - b) % 2 == 0 else 1
+            return [f"{m.group(1)}{n}".strip() for n in range(a, b + 1, step)][:30]
+    return []
 
 
 @app.post("/api/buildings/match-addresses")
@@ -1086,12 +1118,27 @@ def match_addresses(req: AddressMatchRequest):
     for a in req.addresses:
         k = _addr_key(a)
         hit, how = index.get(k), "exact"
+        more: list[tuple] = []
         if not hit:
             # "Kaprisgatan 56B" → "Kaprisgatan 56" (entrance letter)
             k2 = re.sub(r"(\d+)\s*[a-zåäö]$", r"\1", k)
             if k2 != k:
                 hit, how = index.get(k2), "without entrance letter"
-        out.append({"input": a, "lat": hit[0], "lon": hit[1], "address": hit[2], "how": how} if hit else {"input": a, "lat": None, "lon": None})
+        if not hit:
+            # "Jättestensgatan 9 A-C" → "jättestensgatan 9"; "Storgatan 9-13" → 9, 11, 13
+            keys = _addr_range_keys(k)
+            if not keys and re.search(r"\d$", k):
+                # "Antenngatan 37" where the data only holds 37A and 37C (entrances
+                # with their own certificates are separate buildings): take them all.
+                keys = [f"{k}{c}" for c in "abcdefghijkl"] + [f"{k} {c}" for c in "abcdefghijkl"]
+            hits = [index.get(r) for r in keys]
+            hits = list(dict.fromkeys(h for h in hits if h))   # same building once
+            if hits:
+                hit, more, how = hits[0], hits[1:], "address range"
+        row = {"input": a, "lat": hit[0], "lon": hit[1], "address": hit[2], "how": how} if hit else {"input": a, "lat": None, "lon": None}
+        if more:
+            row["more"] = [{"lat": h[0], "lon": h[1], "address": h[2]} for h in more]
+        out.append(row)
     return {"results": out, "matched": sum(1 for r in out if r["lat"] is not None)}
 
 
@@ -1667,6 +1714,89 @@ def _with_epc_dhw(building: dict, country: str, city_id: Optional[str]) -> dict:
         return building
     return {**building, "dhw_kwh_m2_epc": round(per_m2, 1), "dhw_source": f"energy declaration {(issued or '')[:10]}".strip()}
 
+
+# BBR 9:92 recommended U-values when altering a building (frontend
+# config/serviceLifeSE.ts BBR_RENOVATION_U) - a declared measure from 2006 on.
+_BBR_ALTERATION_U = {"wall": 0.18, "roof": 0.13, "win": 1.2}
+
+
+def _with_epc_details(building: dict, country: str, city_id: Optional[str]) -> dict:
+    """Sweden (2026-12-01, validation of 200 buildings): what the building's own
+    newest energy declaration says, for the model:
+      • vent_declared - the ventilation system (VentTypFTX / FT / F / Fmed /
+        Sjalvdrag → "FTX" | "FT" | "F" | "S"); rc_engine then uses the EPSM
+        archetype table's template for it instead of a generic 0.5 ACH. Without
+        a declaration, an apartment block built 2006 or later is given FTX - the
+        archetype table's default for that era (61 % of Gothenburg's 2006+
+        blocks declare FTX).
+      • u_{win,roof,wall}_epc - from completed measures (AtgUtfordaByteFonster /
+        IsolTak / IsolVagg = "Ja"): BBR 9:92 alteration values when done 2006 or
+        later or undated; replaced windows before 2006 take the TABULA window of
+        that period. A U-value the user recorded still wins (u_*_recorded).
+      • basement_floors - EgenAntalKallarplan (houses: heated basement, see
+        _with_height_fix).
+    Returns the building unchanged outside Sweden or without the register."""
+    if (country or "").lower() != "se":
+        return building
+    import re as _re
+    addrs = [building.get("address") or ""] + [a for a in (building.get("all_addresses") or "").split("|") if a.strip()]
+    keys = list({_re.sub(r"\s+", "", a.lower()) for a in addrs if a.strip()})
+    b = dict(building)
+    row = None
+    if keys and building.get("energy") is not None:      # only a building that carries the certificate
+        try:
+            con = _epc_con()
+        except FileNotFoundError:
+            con = None
+        if con is not None:
+            kommun = (_se_cities().get(city_id or "gothenburg") or {}).get("kommun") or "Göteborg"
+            try:
+                row = con.execute(
+                    "SELECT VentTypFTX, VentTypFT, VentTypF, VentTypFmed, VentTypSjalvdrag, AtgUtfordaByteFonster, "
+                    "AtgUtfordaIsolTak, AtgUtfordaIsolVagg, AtgUtfordaUtfortAr, EgenAntalKallarplan, CAST(Godkand AS VARCHAR) g "
+                    f"FROM epc WHERE IdKommun = ? AND lower(regexp_replace(IdAdr, '\\s+', '', 'g')) IN ({', '.join(['?'] * len(keys))}) "
+                    "ORDER BY g DESC LIMIT 1", [kommun, *keys]).fetchone()
+            except Exception:
+                row = None
+            finally:
+                con.close()
+    if row:
+        ftx, ft, f, fmed, s, win, roof, wall, done_year, basement, _g = row
+        ja = lambda v: str(v or "").strip().lower() in ("ja", "true", "1")
+        topo = "FTX" if ja(ftx) else "FT" if ja(ft) else "F" if (ja(f) or ja(fmed)) else "S" if ja(s) else None
+        if topo:
+            b["vent_declared"], b["vent_source"] = topo, "energy declaration"
+        try:
+            yr = int(done_year) if done_year else None
+        except (TypeError, ValueError):
+            yr = None
+        measures = []
+        if ja(win) and not b.get("u_win_recorded"):
+            if yr is None or yr >= 2006:
+                b["u_win_epc"] = _BBR_ALTERATION_U["win"]
+            else:
+                b["u_win_epc"] = _TABULA_U["MFH" if b.get("use_cat") != "bostad_enfamilj" else "SFH"].get(_period_from_year(yr) or "", (None, None))[1]
+            measures.append("windows")
+        for part, flag in (("roof", roof), ("wall", wall)):
+            if ja(flag) and not b.get(f"u_{part}_recorded") and (yr is None or yr >= 2006):
+                b[f"u_{part}_epc"] = _BBR_ALTERATION_U[part]
+                measures.append(part)
+        if measures:
+            b["declared_measures"] = {"parts": measures, "year": yr}
+        try:
+            b["basement_floors"] = int(basement) if basement is not None else None
+        except (TypeError, ValueError):
+            pass
+    if not b.get("vent_declared") and b.get("use_cat") == "bostad_flerfamilj":
+        try:
+            new_block = int(b.get("year") or 0) >= 2006
+        except (TypeError, ValueError):
+            new_block = False
+        if new_block:
+            b["vent_declared"], b["vent_source"] = "FTX", "assumed: apartment block built 2006 or later"
+    return b
+
+
 @app.get("/api/boplats/map")
 def boplats_map():
     """Boplats rental listings placed on the map, with each building's energy class.
@@ -2022,6 +2152,11 @@ def buildings_bbox_list(
             "energy_kwh_m2":        b.get("energy"),
             "epc_class":            b.get("eclass"),
             "has_epc":              b.get("has_epc"),
+            # tools/se/split_merged_outlines.py: an entrance / stair fragment whose
+            # certificate moved to the real building's outline (the table hides it
+            # like an outbuilding), and the outline a split building came from.
+            "fragment_of_certificate": b.get("cert_moved_to_split"),
+            "split_from":           b.get("split_from"),
             "tabula_period":        period,
             "u_wall":               u_wall,
             "u_roof":               b.get("tabula_u_roof"),
@@ -2197,6 +2332,11 @@ def buildings_bbox_list(
             # Year, TABULA period and derived U-values: safe to inherit from a
             # nearby/same-street neighbor (same construction era). EPC and
             # energy are property-specific and are NOT inherited spatially.
+            if row.get("year_built") is None and nearest.get("year_built") is not None:
+                # Say so: the table marks the year (and the era / U-values that
+                # follow from it) as an estimate and names where it came from.
+                row["year_source"] = "neighbour"
+                row["year_from"] = f"{nearest['address']} ({round(nearest_d)} m)"
             for field in ("year_built", "tabula_period", "u_wall", "u_roof", "u_window"):
                 if row.get(field) in (None, False) and nearest.get(field) not in (None, False):
                     row[field] = nearest[field]
@@ -3659,7 +3799,11 @@ EPW_DIR = PROJECT_ROOT / "data" / "epw"
 # city_id (tools/uk/cities.py, or "gothenburg" for Sweden) -> EPW filename in
 # data/epw/. All 4 London districts share one weather station (Heathrow).
 CITY_TO_EPW = {
-    "gothenburg": "SWE_VG_Gothenburg-Landvetter.AP.025260_TMYx.2011-2025.epw",
+    # Göteborg City (Säve) rather than Landvetter airport (2026-12-01): Landvetter is
+    # 20 km inland and ~150 m higher, colder than where the buildings are; against
+    # 150 declared homes it alone moved the median from 1.37x to 1.23x declared
+    # heating (tools/se/validate_heating_sample.py).
+    "gothenburg": "SWE_VG_Goteborg.City.AP.025120_TMYx.2009-2023.epw",
     # Other Swedish cities (tools/se/se_cities.py): nearest TMYx station, climate.onebuilding.org.
     "malmo": "SWE_SN_Malmo.026350_TMYx.2011-2025.epw",
     "london_kings_cross": "GBR_ENG_London.City.AP.037683_TMYx.2011-2025.epw",
@@ -3908,15 +4052,58 @@ def _with_height_fix(building: dict, country: str) -> dict:
     simulate at floors x 3.2 m and record the correction so the UI can say so."""
     if (country or "").lower() != "se":
         return building
+    from tools.idf.defaults import FLOOR_HEIGHT_M
     try:
         floors = int(round(float(building.get("floors") or 0)))
         height = float(building.get("height") or 0)
+        atemp = float(building.get("area") or 0)
+        footprint = float(building.get("footprint_m2") or 0)
     except (TypeError, ValueError):
         return building
+    b = building
+    # Houses (2026-12-01): the attic is unheated in every pitched-roof house, not
+    # only terraced ones (validation: detached houses came out 1.8x declared).
+    house = building.get("use_cat") == "bostad_enfamilj"
+    # The user can say the attic is heated (Step 3 inputs panel): then the walls
+    # run to the measured height, as for any other building.
+    terraced = (bool(building.get("terraced")) or house) and building.get("attic") != "heated"
+
+    # (2026-12-01, user) No floor count on the certificate: take it from the
+    # certificate's heated area - Atemp is measured inside the outer walls, about
+    # ATEMP_PER_OUTLINE of the outline per floor (0.78-0.81 for the Järnbrott
+    # blocks) - instead of height / 3.2 m, which turns a pitched roof's ridge into
+    # an extra storey (Radiomastgatan 48: 9.7 m → 3 floors, certificate 162 m² → 2).
+    ATEMP_PER_OUTLINE = 0.9
+    if floors <= 0 and atemp > 0 and footprint > 0:
+        fl = max(1, round(atemp / (ATEMP_PER_OUTLINE * footprint)))
+        if height <= 0 or fl <= height / 2.3:          # must still fit the measured height
+            floors = fl
+            b = {**b, "floors": fl, "floors_source": "certificate_heated_area"}
+    # Terraced house without either: the height runs to the ridge of a pitched
+    # roof over an unheated attic, so one storey less than height / 3.2 m.
+    if floors <= 0 and terraced and height >= 2 * FLOOR_HEIGHT_M + 1.0:
+        floors = max(1, round(height / FLOOR_HEIGHT_M) - 1)
+        b = {**b, "floors": floors, "floors_source": "terraced_height_minus_attic"}
+
+    # House with a heated basement (the declaration lists a basement floor and the
+    # heated area holds more than the floors above ground): the basement counts in
+    # the heated floor area, but its walls are below ground - so the walls stay
+    # those of the storeys above ground. E.g. a 1-storey house with 255 m² Atemp on
+    # a 171 m² outline.
+    if house and floors >= 1 and atemp > 0 and footprint > 0 and (b.get("basement_floors") or 0) >= 1 \
+            and atemp >= 1.25 * ATEMP_PER_OUTLINE * footprint * floors:
+        return {**b, "floors": floors + 1, "height": floors * FLOOR_HEIGHT_M, "heated_basement": True,
+                "height_corrected_from_m": round(height, 1), "height_corrected_reason": "heated_basement_unheated_attic"}
+
+    # Houses: the attic is unheated - the heated box (and its walls) ends at the
+    # eaves, floors x 3.2 m; the roof's U-value acts as the top-floor ceiling.
+    if terraced and floors >= 1 and height > floors * FLOOR_HEIGHT_M + 0.5:
+        return {**b, "height": floors * FLOOR_HEIGHT_M, "height_corrected_from_m": round(height, 1),
+                "height_corrected_reason": "house_unheated_attic"}
+
     if floors < 2 or height <= 0 or height / floors >= 2.5:
-        return building
-    from tools.idf.defaults import FLOOR_HEIGHT_M
-    return {**building, "height": floors * FLOOR_HEIGHT_M, "height_corrected_from_m": round(height, 1)}
+        return b
+    return {**b, "height": floors * FLOOR_HEIGHT_M, "height_corrected_from_m": round(height, 1)}
 
 
 def _with_extension(building: dict, req: Any) -> tuple[dict, dict]:
@@ -4017,7 +4204,13 @@ class BatchBuildingSpec(BaseModel):
 _EDITABLE_MODEL_FIELDS = {
     "floors": "floors", "height_m": "height", "building_use": "use_cat",
     "u_wall": "u_wall_recorded", "u_window": "u_win_recorded", "u_roof": "u_roof_recorded",
+    # Step 3 "model inputs" panel (2026-12-01): every other input a user may know better.
+    "u_floor": "u_floor_recorded", "atemp": "area", "dhw_kwh_m2": "dhw_kwh_m2_epc",
+    "ventilation": "vent_declared",     # "FTX" | "FT" | "F" | "S"
+    "shared_walls": "shared_walls",     # "on" | "off" (off: every wall is an outside wall)
+    "attic": "attic",                   # "heated" | "unheated" (houses: walls to the ridge or the eaves)
 }
+_EDIT_CHOICES = {"vent_declared": {"FTX", "FT", "F", "S"}, "shared_walls": {"on", "off"}, "attic": {"heated", "unheated"}}
 
 
 def _with_user_edits(building: dict, edits: Optional[dict[str, Any]]) -> dict:
@@ -4036,6 +4229,14 @@ def _with_user_edits(building: dict, edits: Optional[dict[str, Any]]) -> dict:
         try:
             if key == "use_cat":
                 b[key] = str(v)
+            elif key in _EDIT_CHOICES:
+                if str(v) not in _EDIT_CHOICES[key]:
+                    continue
+                b[key] = str(v)
+                if key == "vent_declared":
+                    b["vent_source"] = "your edit"
+                elif key == "shared_walls" and v == "off":
+                    b.pop("party_wall_midpoints", None)
             elif key == "floors":
                 b[key] = max(1, int(round(float(v))))
             else:
@@ -4066,7 +4267,7 @@ def _with_user_edits(building: dict, edits: Optional[dict[str, Any]]) -> dict:
 
 
 def _with_user_edits_then_fix(building: dict, edits: Optional[dict[str, Any]], country: str, city_id: Optional[str]) -> dict:
-    b = _with_user_edits(_with_epc_dhw(building, country, city_id), edits)
+    b = _with_user_edits(_with_epc_details(_with_epc_dhw(building, country, city_id), country, city_id), edits)
     # The height fix guesses which of floors/height is wrong when they disagree;
     # if the user set either one, that IS the answer, so don't override it.
     if edits and any(edits.get(k) not in (None, "") for k in ("floors", "height_m")):
@@ -4631,7 +4832,7 @@ async def submit_simulation(req: SimulationSubmitRequest):
         if not candidates:
             raise HTTPException(404, "No building with real geometry found near this location")
         building = min(candidates, key=lambda t: t[0])[1]
-    building = _with_height_fix(_with_epc_dhw(building, req.country, city_id), req.country)
+    building = _with_height_fix(_with_epc_details(_with_epc_dhw(building, req.country, city_id), req.country, city_id), req.country)
     building, ext_kwargs = _with_extension(building, req)
 
     if _use_rc(req.country):
@@ -4763,6 +4964,19 @@ async def submit_simulation_batch(req: SimulationBatchSubmitRequest):
     idf_idx columns) so results can be matched back afterward."""
     import httpx
 
+    city_id, epw_path, resolved = _resolve_batch_buildings(req)
+
+    if _use_rc(req.country):
+        batch_id = await run_in_threadpool(_rc_store, resolved, req.country, city_id, req.package_id,
+                                           req.package_label, epw_path, req.wwr_override, req, True)
+        return {"batch_id": batch_id, "task_id": None, "total": len(resolved), "status": "completed", "engine": "rc"}
+    return await _submit_epsm_batch(req, city_id, epw_path, resolved)
+
+
+def _resolve_batch_buildings(req: "SimulationBatchSubmitRequest") -> tuple[Optional[str], Path, list[dict]]:
+    """The city, weather file and model-ready building of every requested building -
+    exactly what a simulation run uses (shared by /simulation-batch-submit and
+    /simulation-inputs, so the inputs panel shows what is simulated)."""
     if not req.buildings:
         raise HTTPException(400, "No buildings given")
 
@@ -4805,12 +5019,13 @@ async def submit_simulation_batch(req: SimulationBatchSubmitRequest):
         resolved.append({"lat": b.lat, "lon": b.lon, "address": b.address,
                          "building": extended, "ext_kwargs": ext_kwargs,
                          "wwr_by_orientation": b.wwr_by_orientation})
+    return city_id, epw_path, resolved
 
-    if _use_rc(req.country):
-        batch_id = await run_in_threadpool(_rc_store, resolved, req.country, city_id, req.package_id,
-                                           req.package_label, epw_path, req.wwr_override, req, True)
-        return {"batch_id": batch_id, "task_id": None, "total": len(resolved), "status": "completed", "engine": "rc"}
 
+async def _submit_epsm_batch(req: "SimulationBatchSubmitRequest", city_id: Optional[str], epw_path: Path, resolved: list[dict]) -> dict:
+    """The EnergyPlus (EPSM service) path of /simulation-batch-submit (UK, Belgium)."""
+    import httpx
+    epw_name = epw_path.name
     idf_payload: list[tuple[str, bytes, str]] = []
     for i, rb in enumerate(resolved):
         try:
@@ -4861,6 +5076,74 @@ async def submit_simulation_batch(req: SimulationBatchSubmitRequest):
         })
 
     return {"batch_id": batch_id, "task_id": payload.get("task_id"), "total": len(resolved), "status": "queued"}
+
+
+@app.post("/api/simulation-inputs")
+async def simulation_inputs(req: SimulationBatchSubmitRequest):
+    """What the energy model will use for each building, and where each value
+    comes from - the Step 3 "model inputs" panel (2026-12-01). Resolved exactly as
+    a run is (same request as /simulation-batch-submit, same rules), without
+    simulating. RC engine (Sweden) only; other countries get the building record."""
+    city_id, epw_path, resolved = await run_in_threadpool(_resolve_batch_buildings, req)
+    out = []
+    for rb in resolved:
+        b = rb["building"]
+        if not _use_rc(req.country):
+            out.append({"address": rb["address"], "engine": "energyplus"})
+            continue
+        from backend import rc_engine
+        from tools.idf import defaults as D
+        ov = _rc_overrides(req.wwr_override, rb.get("wwr_by_orientation"), _envelope_overrides(b, req.country, req), rb.get("ext_kwargs") or {})
+        m = await run_in_threadpool(rc_engine.model_inputs, b, req.country, ov)
+        edited = set((b.get("user_edits_applied") or {}).keys())
+        try:
+            recent = int(b.get("year") or 0) >= D.EPSM_ARCHETYPE_MIN_YEAR and b.get("use_cat") not in D.EPSM_ARCHETYPE_EXCLUDE_USES
+        except (TypeError, ValueError):
+            recent = False
+
+        def u_source(part: str, table_field: str) -> str:
+            if b.get(f"u_{part}_recorded") is not None:
+                return "your edit" if table_field in edited else "recorded renovation"
+            if b.get(f"u_{part}_epc") is not None:
+                m_ = b.get("declared_measures") or {}
+                return f"energy declaration: measure carried out{(' ' + str(m_.get('year'))) if m_.get('year') else ''}"
+            if recent and part != "floor":
+                return "EPSM archetype (built 2006 or later)"
+            if b.get(f"tabula_u_{part}") is not None:
+                return f"TABULA Sweden, {b.get('tabula_period') or 'era'}"
+            return "default"
+        wall_area, win_area = m["wall_area_m2"], m["window_area_m2"]
+        reason = {"house_unheated_attic": "unheated attic: walls to the eaves",
+                  "terraced_unheated_attic": "unheated attic: walls to the eaves",
+                  "heated_basement_unheated_attic": "heated basement; walls of the storeys above ground"}.get(
+            b.get("height_corrected_reason") or "", "storeys did not fit the outline height" if b.get("height_corrected_from_m") else None)
+        floors_src = {"certificate_heated_area": "from the certificate's heated area",
+                      "terraced_height_minus_attic": "from the height, minus an unheated attic"}.get(b.get("floors_source") or "")
+        out.append({
+            "address": rb["address"], "engine": "rc", "use_cat": b.get("use_cat"), "year": b.get("year"),
+            "footprint_m2": round(m["footprint_m2"], 1),
+            "floors": m["floors"], "floors_source": "your edit" if "floors" in edited else floors_src or ("energy declaration" if b.get("area") else "from the height (3.2 m a storey)"),
+            "height_m": round(m["height_m"], 1), "outline_height_m": b.get("height_corrected_from_m"), "height_note": reason,
+            "heated_area_m2": b.get("area"), "model_floor_area_m2": round(m["floor_area_m2"], 1),
+            "wall_area_m2": round(wall_area), "window_area_m2": round(win_area), "roof_area_m2": round(m["roof_area_m2"]),
+            "window_share": round(win_area / (wall_area + win_area), 3) if wall_area + win_area > 0 else None,
+            "window_share_source": "measured from facade photos" if rb.get("wwr_by_orientation") else "typical for the use",
+            "shared_walls": len(b.get("party_wall_midpoints") or []),
+            "terraced": b.get("terraced"), "terrace_position": b.get("terrace_position"),
+            "attic": b.get("attic") or ("unheated" if b.get("use_cat") == "bostad_enfamilj" else None),
+            "heated_basement": bool(b.get("heated_basement")),
+            "u": {p: {"value": round(float(m["u"][p]), 3), "source": u_source(p, f)}
+                  for p, f in (("wall", "u_wall"), ("roof", "u_roof"), ("win", "u_window"), ("floor", "u_floor"))},
+            "ventilation": {"type": b.get("vent_declared"), "source": b.get("vent_source") or ("EPSM archetype" if recent else "generic air change"),
+                            "infiltration_ach": round(m["ach_infiltration"], 3), "ventilation_ach": round(m["ach_ventilation"], 3),
+                            "heat_recovery": m["heat_recovery"],
+                            "effective_ach": round(m["ach_infiltration"] + m["ach_ventilation"] * (1 - m["heat_recovery"]), 3)},
+            "hot_water_kwh_m2": round(float(m["dhw_kwh_m2_yr"]), 1),
+            "hot_water_source": ("your edit" if "dhw_kwh_m2" in edited else b.get("dhw_source")) or "Sveby standard",
+            "setpoint_c": m["setpoint_c"], "thermal_mass_j_m2k": m["capacitance_j_m2k"], "weather_file": epw_path.name,
+            "edited": sorted(edited),
+        })
+    return {"city_id": city_id, "buildings": out}
 
 
 class BatchMergeItem(BaseModel):
@@ -6066,6 +6349,13 @@ def epc_heating(req: EpcHeatingRequest):
     groups = {label: [c for base in cols for c in (base, base + "UPPV") if c in have]
               for label, cols in _HEATING_GROUPS.items()}
     all_cols = [c for cols in groups.values() for c in cols]
+    # Space heating per m² (2026-12-01, user: compare heating with heating): the
+    # declaration's "Energianvändning för uppvärmning" per carrier (*UPPV, 2019+
+    # declarations) summed and divided by Atemp. Bought energy as declared: for a
+    # heat pump that is the electricity it uses, not the heat it delivers.
+    uppv_cols = [c for c in sorted(have) if c.endswith("UPPV")]
+    extra_cols = uppv_cols + (["EgenAtemp"] if "EgenAtemp" in have else [])
+    all_cols = all_cols + [c for c in extra_cols if c not in all_cols]
     col_sql = ", ".join(f'"{c}"' for c in all_cols)
     keys = list(wanted.keys())
     placeholders = ", ".join(["?"] * len(keys))
@@ -6109,6 +6399,24 @@ def epc_heating(req: EpcHeatingRequest):
         if k not in best or energy > best[k][1]:  # keep the record with the most heat energy
             best[k] = (label, energy)
 
+    # Space heating from the newest declaration per address that splits it out.
+    def _num(v) -> float:
+        try:
+            return float(str(v).replace(",", ".")) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+    heat: dict[str, tuple[str, float, bool]] = {}   # k -> (godkand, kWh/m², mostly heat pump)
+    if uppv_cols and "EgenAtemp" in idx:
+        for row in rows:
+            k, g = row[0], (row[-1] or "")[:10]
+            parts = {c: _num(row[idx[c]]) for c in uppv_cols}
+            tot, atemp = sum(parts.values()), _num(row[idx["EgenAtemp"]])
+            if tot <= 0 or atemp <= 0:
+                continue
+            hp = sum(v for c, v in parts.items() if c.startswith("EgiPump")) > tot / 2
+            if k not in heat or g > heat[k][0]:
+                heat[k] = (g, round(tot / atemp, 1), hp)
+
     def _plus10(d: str) -> str:
         try:
             dt = datetime.date.fromisoformat(d)
@@ -6121,7 +6429,9 @@ def epc_heating(req: EpcHeatingRequest):
 
     results = {
         orig: ({"system": best[n][0] if n in best else None,
-                "issued": issued.get(n), "expires": _plus10(issued[n]) if n in issued else None}
+                "issued": issued.get(n), "expires": _plus10(issued[n]) if n in issued else None,
+                "heating_kwh_m2": heat[n][1] if n in heat else None,
+                "heating_is_heat_pump_el": heat[n][2] if n in heat else None}
                if (n in best or n in issued) else None)
         for n, orig in wanted.items()
     }

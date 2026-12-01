@@ -5,13 +5,17 @@ import { ukViewerCityId, beViewerCityId, seCityId } from "../config/countryNav";
 import { setWizardCanNext, setWizardNextError } from "../components/wizardNav";
 import type { BuildingLookup, BboxStats, BuildingRecord } from "../types";
 import FacadeDefectPanel, { type FacadeBuilding } from "../components/FacadeDefectPanel";
-import BuildingHistoryPanel, { OwnerCell, RenovationsCell, OwnerSuggestions, type HistoryBuilding } from "../components/BuildingHistoryPanel";
+import BuildingHistoryPanel, { OwnerCell, RenovationsCell, OwnerSuggestions, mergeSharedRenovations, type HistoryBuilding } from "../components/BuildingHistoryPanel";
+import { accounts } from "../api/accounts";
+import { useAuth } from "../store/auth";
 import PeerComparisonPanel, { type PeerBuildingRow } from "../components/PeerComparisonPanel";
 import FastHeatModelPanel from "../components/FastHeatModelPanel";
 import RetrofitPriorityPanel from "../components/RetrofitPriorityPanel";
 import ModelScopeNotice from "../components/ModelScopeNotice";
 import { buildingUseLabel, buildingUseShort } from "../utils/useLabels";
 import { readTextFile } from "../utils/buildingCsv";
+import { entranceLabel } from "../utils/entranceLabel";
+import { renovatedU } from "../utils/renovationRecommendations";
 import { makeBuildingKeys, type PriorityInput } from "../utils/retrofitPriority";
 import { useT, translate } from "../i18n";
 import {
@@ -23,6 +27,10 @@ import {
  *  on their headers. Field names are Boverket's register columns. */
 const SE_EPC_ENERGY_INFO =
   "From the energy declaration's “Specifik energianvändning” (Boverket field EgiSpecifikEnergianvandning): the energy bought per m² of heated floor area (Atemp) per year for space heating, hot water, comfort cooling and the building's own electricity (fans, pumps, lifts). Household electricity is not included. It is bought energy, not the heat the building needs: with a heat pump it counts the electricity the pump uses, so it reads far below the heat demand. Newest declaration for the building.";
+/* "Certificate heating" (2026-12-01, user: heating only, to compare with the
+   simulated heating). From /api/epc/heating: the *UPPV per-carrier columns. */
+const SE_EPC_HEAT_INFO =
+  "Space heating from the energy declaration: “Energianvändning för uppvärmning” per energy carrier (Boverket fields EgiFjarrvarmeUPPV, EgiPumpMarkUPPV, EgiElDirektUPPV, …) summed and divided by Atemp. Hot water, comfort cooling and the building's own electricity are left out. Energy bought: with a heat pump it is the pump's electricity, not the heat delivered (marked “el”). Only declarations from 2019 on split heating out; for older ones the cell is blank and the total is in the tooltip. Newest declaration for the address.";
 const SE_EPC_HEATING_INFO =
   "Inferred from the energy declaration's energy use per energy carrier: the carrier with the most energy wins. Declarations from 2019 on give space heating per carrier under “Energianvändning för uppvärmning” (Boverket fields EgiFjarrvarmeUPPV, EgiPumpMarkUPPV, EgiPumpFranluftUPPV, EgiElDirektUPPV, …); older declarations give the total per carrier (EgiFjarrvarme, EgiPumpMark, …). If the address has several declarations, the one with the most heating energy is used. Blank when the declaration lists no heating energy or the address is not in the register.";
 
@@ -759,6 +767,17 @@ const BBOX_CSV_COLS: { key: keyof BuildingRecord; label: string }[] = [
 /* Table cells the energy model reads (backend _EDITABLE_MODEL_FIELDS + footprint).
    Editing any other column (year, certificate energy, class, era) changes what
    the table shows, not the simulation. */
+/* Buildings hidden from the Step 2 table by default (2026-12-01, user request)
+   and never carried to Steps 3-4 unless ticked: outbuildings (garages, sheds,
+   waste rooms, parking garages - no certificate, never simulated) and very small
+   unclassified buildings (kiosks, substations). Larger "Other" buildings stay:
+   some are heated buildings the data could not classify. */
+const MINOR_OTHER_MAX_M2 = 15;
+export const isMinorBuilding = (r: BuildingRecord) =>
+  r.building_use === "komplement"
+  || (r.building_use === "ovrigt" && r.footprint_m2 != null && r.footprint_m2 < MINOR_OTHER_MAX_M2)
+  // entrance / stair fragments whose certificate moved to the real building (2026-12-01)
+  || r.fragment_of_certificate != null;
 const MODEL_INPUT_COLS = new Set<keyof BuildingRecord>(["building_use", "height_m", "floors", "footprint_m2", "u_wall", "u_window", "u_roof"]);
 // On screen the cadastral id gives way to Owner + Past renovations (it stays in
 // the CSV export, where it is the join key people need).
@@ -774,7 +793,8 @@ const COMPACT_LABEL: Partial<Record<keyof BuildingRecord, string>> = {
 
 /** What the per-address EPC lookup returns: current heating plus the newest
  *  certificate's issue date and its expiry (issue + 10 years). */
-type EpcInfo = { system: string | null; issued?: string | null; expires?: string | null };
+type EpcInfo = { system: string | null; issued?: string | null; expires?: string | null;
+  heating_kwh_m2?: number | null; heating_is_heat_pump_el?: boolean | null };
 
 /** YYYY-MM-DD + 10 years - both Swedish energideklarationer and UK EPCs are valid 10 years. */
 function plus10Years(d: string | null | undefined): string | null {
@@ -1138,16 +1158,65 @@ function BboxDataBanner({
   const [showPaste, setShowPaste]     = useState(false);
   const [pasteText, setPasteText]     = useState("");
   const [editing, setEditing]         = useState(false);   // inline table cell editing
+  const [showMinor, setShowMinor]     = useState(false);   // show outbuildings / tiny "Other" (isMinorBuilding)
   const [editDraftRows, setEditDraftRows] = useState<BuildingRecord[] | null>(null);
   // Current heating system per building (from the Boverket EPC), keyed by address.
   const [heating, setHeating]         = useState<Record<string, EpcInfo | null>>({});
   const country = useWizardStore(s => s.project.country);
 
-  /* Simulated energy is shown in Step 3 only (removed from this table
-     2026-11-24, user request); here the energy column is the certificate's. */
   const isSweden = country === "Sweden" || country == null;
   const projectCity = useWizardStore(s => s.project.city);
   const PAGE_SIZE = 50;
+
+  /* The simulation runs in Step 3 only (2026-12-01, user: removed from this table
+     again; Step 3 shows each building's model inputs, viewable and editable). */
+  /* Certificate vs outline (2026-12-01, user request): the model simulates the
+     OUTLINE (footprint × floors; for Sweden the certificate's Atemp is not used),
+     so when the certificate's heated area is far from what the outline can hold,
+     the certificate belongs to a bigger building (or several, or the wrong piece)
+     and the two heating figures can't be compared. 4,516 of Gothenburg's 27,561
+     certified buildings are over 3×. */
+  const MISMATCH_RATIO = 3;
+  const areaMismatch = (r: BuildingRecord): { atemp: number; outline: number; ratio: number } | null => {
+    const fl = r.floors ?? (r.height_m ? Math.max(1, Math.round(r.height_m / 3)) : null);
+    if (!r.atemp || !r.footprint_m2 || !fl) return null;
+    const outline = r.footprint_m2 * fl;
+    const ratio = r.atemp / outline;
+    return ratio > MISMATCH_RATIO || ratio < 1 / MISMATCH_RATIO ? { atemp: r.atemp, outline: Math.round(outline), ratio } : null;
+  };
+  const mismatchNote = (m: { atemp: number; outline: number; ratio: number }, r: BuildingRecord) =>
+    t("Not comparable: the certificate covers {a} m² heated floor area, but this outline holds only about {o} m² ({fp} m² × {fl} floors) — {x}× different. The certificate belongs to a larger building, several buildings, or another piece of this one, while the simulation models this outline.",
+      { a: Math.round(m.atemp).toLocaleString(), o: m.outline.toLocaleString(), fp: Math.round(r.footprint_m2 ?? 0), fl: r.floors ?? "≈" + Math.max(1, Math.round((r.height_m ?? 3) / 3)),
+        x: m.ratio >= 1 ? m.ratio.toFixed(0) : (1 / m.ratio).toFixed(0) });
+  /** Declared space heating (kWh/m²) for the row, from the address lookup. */
+  const certHeatOf = (r: BuildingRecord): { v: number; hp: boolean } | null => {
+    // Only a row that carries the certificate shows its heating: the lookup is by
+    // address, and fragments / outbuildings share the address of the building.
+    if (r.building_use === "komplement" || !r.address || r.energy_kwh_m2 == null || r.fragment_of_certificate != null) return null;
+    const e = heating[r.address];
+    return e?.heating_kwh_m2 != null ? { v: e.heating_kwh_m2, hp: !!e.heating_is_heat_pump_el } : null;
+  };
+
+  /* Shared renovation records (backend accounts.py): fetched for the loaded
+     buildings when signed in, merged into project.buildingHistory as records
+     marked `shared`, so the table, Step 4 and every simulation use them like the
+     user's own. Re-run when the rows or the sign-in change. */
+  const authEmail = useAuth((s) => s.email);
+  useEffect(() => {
+    if (!rows?.length || !isSweden || !authEmail) return;
+    let alive = true;
+    const keys = rows.map((r, i) => ({ key: historyKeys[i] ?? `bldg-${i}`, lat: r.lat, lon: r.lon, label: r.address || `Building ${i + 1}` }))
+      .filter((p) => typeof p.lat === "number" && typeof p.lon === "number");
+    accounts.sharedRenovations(seCityId(projectCity), keys.map(({ key, lat, lon }) => ({ key, lat, lon })))
+      .then((res) => {
+        if (!alive || !res.signed_in) return;
+        const merged = mergeSharedRenovations(useWizardStore.getState().project.buildingHistory ?? {}, res.results, keys);
+        if (merged) useWizardStore.getState().setProject({ buildingHistory: merged });
+      })
+      .catch(() => { /* shared data is a bonus; the table works without it */ });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, historyKeys, authEmail, isSweden, projectCity]);
 
   // Look up the current heating system for the loaded buildings (Gothenburg EPC).
   // UK rows already carry it from their EPC certificates.
@@ -1247,7 +1316,8 @@ function BboxDataBanner({
       setRows(data);
       // Auto-select the whole selection (district or drawn shape) so Steps 3-4
       // simulate all of it (the user can still uncheck buildings to narrow).
-      if (district || polygon || points?.length) setSelected(new Set(data.map((_, i) => i)));
+      // Hidden minor buildings (outbuildings etc.) are left out.
+      if (district || polygon || points?.length) setSelected(new Set(data.flatMap((r, i) => (isMinorBuilding(r) ? [] : [i]))));
     } finally {
       setLoading(false);
     }
@@ -1427,17 +1497,29 @@ function BboxDataBanner({
   const orderedRows: { r: BuildingRecord; idx: number }[] = rows
     ? (() => {
         const srcRows = editing ? (editDraftRows ?? rows) : rows;
-        const withIdx = srcRows.map((r, idx) => ({ r, idx }));
-        if (tableSort) withIdx.sort((a, b) => sortByCol(a.r, b.r, tableSort.key, tableSort.asc));
+        const withIdx = srcRows.map((r, idx) => ({ r, idx }))
+          // Minor buildings are hidden unless switched on - or already ticked.
+          .filter(({ r, idx }) => showMinor || !isMinorBuilding(r) || selected.has(idx));
+        // The Swedish certificate column shows declared heating, so it sorts by that
+        // (buildings without the split last).
+        if (tableSort && tableSort.key === "energy_kwh_m2" && isSweden && !editing) {
+          const v = (r: BuildingRecord) => certHeatOf(r)?.v ?? null;
+          withIdx.sort((a, b) => {
+            const x = v(a.r), y = v(b.r);
+            if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+            return tableSort.asc ? x - y : y - x;
+          });
+        } else if (tableSort) withIdx.sort((a, b) => sortByCol(a.r, b.r, tableSort.key, tableSort.asc));
         return withIdx;
       })()
     : [];
+  const minorCount     = rows ? rows.filter(isMinorBuilding).length : 0;
   const pagedRows      = orderedRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const totalPages     = rows ? Math.ceil(rows.length / PAGE_SIZE) : 0;
+  const totalPages     = Math.ceil(orderedRows.length / PAGE_SIZE);
   const pageIdxs       = pagedRows.map(p => p.idx);
   const pageAllChecked = pageIdxs.length > 0 && pageIdxs.every(i => selected.has(i));
   const pagePartial    = !pageAllChecked && pageIdxs.some(i => selected.has(i));
-  const allRowIdxs     = rows?.map((_, idx) => idx) ?? [];
+  const allRowIdxs     = orderedRows.map(p => p.idx);   // "Select all" = the buildings shown
   const allRowsChecked = allRowIdxs.length > 0 && allRowIdxs.every(i => selected.has(i));
 
   // Click a header to sort by it; click the same header again to flip asc/desc.
@@ -1503,6 +1585,9 @@ function BboxDataBanner({
           <div>
             <span className="text-sm font-semibold text-white/85">{t("{n} buildings", { n: bboxStats.count.toLocaleString() })}</span>
             <span className="text-xs text-white/35 ml-2">{t(points?.length ? "From your address list" : district ? "Neighbourhood" : "Bounding box")}</span>
+            {minorCount > 0 && !showMinor && (
+              <span className="text-xs text-white/35 ml-2">· {t("{n} outbuildings hidden", { n: minorCount })}</span>
+            )}
             {addrProgress && addrProgress.done < addrProgress.total && (
               <span className="text-[12px] text-white/45 ml-3">
                 {t("Looking up addresses from OpenStreetMap…")} {addrProgress.done}/{addrProgress.total}
@@ -1731,8 +1816,16 @@ function BboxDataBanner({
             <span className="text-white/45">{editing
               ? <>{t("Columns marked")} <span style={{ color: "#8B6EAD" }}>⚙</span> {t("are simulation inputs: after Save, Steps 3–4 simulate with your values. Year, certificate energy, energy class and era are for reference only.")}</>
               : t("↕ Tip: click a column header to sort — click again to flip high ↔ low.")}</span>
-            <span className="ml-auto text-gray-400">
-              {t("Showing {a}–{b} of {n}", { a: page * PAGE_SIZE + 1, b: Math.min((page + 1) * PAGE_SIZE, rows.length), n: rows.length })}
+            {minorCount > 0 && (
+              <label className="ml-auto flex items-center gap-1.5 cursor-pointer select-none text-white/55"
+                     title={t("Outbuildings (garages, sheds, waste rooms, parking garages) and unclassified buildings under {m} m². They have no energy certificate, are not simulated, and are not carried to Steps 3–4 unless you tick them.", { m: MINOR_OTHER_MAX_M2 })}>
+                <input type="checkbox" checked={showMinor} className="w-3 h-3 accent-violet-600"
+                       onChange={(e) => { setShowMinor(e.target.checked); setPage(0); }} />
+                {t("Show outbuildings ({n})", { n: minorCount })}
+              </label>
+            )}
+            <span className={`${minorCount > 0 ? "ml-3" : "ml-auto"} text-gray-400`}>
+              {t("Showing {a}–{b} of {n}", { a: orderedRows.length ? page * PAGE_SIZE + 1 : 0, b: Math.min((page + 1) * PAGE_SIZE, orderedRows.length), n: orderedRows.length })}
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -1762,9 +1855,9 @@ function BboxDataBanner({
                             : t("Sort by this column (click again to flip high ↔ low)")}
                           className={`px-1.5 py-1 text-left font-semibold border-b border-white/10 cursor-pointer select-none transition-colors hover:bg-white/10 hover:text-white ${editing ? "whitespace-nowrap" : ""} ${active ? "text-white" : "text-white/60"}`}>
                         {c.key === "energy_kwh_m2" && isSweden
-                          ? (editing ? t("Certificate energy (kWh/m²)") : <>{t("Certificate energy")}<span className="block text-[10.5px] font-normal text-white/40">kWh/m²</span></>)
+                          ? (editing ? t("Certificate energy (kWh/m²)") : <>{t("Certificate heating")}<span className="block text-[10.5px] font-normal text-white/40">kWh/m²</span></>)
                           : !editing && COMPACT_LABEL[c.key] ? t(COMPACT_LABEL[c.key]!) : t(c.label)}
-                        {c.key === "energy_kwh_m2" && isSweden && <HeaderInfo text={t(SE_EPC_ENERGY_INFO)} />}
+                        {c.key === "energy_kwh_m2" && isSweden && <HeaderInfo text={t(editing ? SE_EPC_ENERGY_INFO : SE_EPC_HEAT_INFO)} />}
                         {editing && MODEL_INPUT_COLS.has(c.key) && <span className="ml-1 text-[11px]" style={{ color: "#8B6EAD" }} aria-label={t("Simulation input")}>⚙</span>}
                         <span className="ml-1 text-[11px]" style={{ opacity: active ? 1 : 0.55 }}>
                           {active ? (tableSort!.asc ? "▲" : "▼") : "↕"}
@@ -1822,18 +1915,60 @@ function BboxDataBanner({
                         // Estimates must never read as measured data: a TABULA archetype
                         // energy (no certificate) and, in Belgium, a Statbel-sampled year
                         // (and the era/U-values that follow from it) are marked "≈".
-                        const yearEstimated = r.year_source === "statbel_prior";
+                        // An edited year is the user's own, not an estimate any more.
+                        const yearEdited = r.user_edits && "year_built" in r.user_edits;
+                        const yearFromNeighbour = r.year_source === "neighbour" && !yearEdited;
+                        const yearEstimated = r.year_source === "statbel_prior" || yearFromNeighbour;
                         const estimateNote =
                           c.key === "energy_kwh_m2" && r.energy_source === "tabula_estimate"
                             ? t("No energy certificate for this building — typical value of its TABULA archetype (type × era), not a measurement.")
+                          : c.key === "year_built" && yearFromNeighbour
+                            ? t("No recorded construction year for this building — copied from the nearest home with one: {from}. An estimate; correct it in Edit Table if you know the year.", { from: r.year_from ?? "—" })
                           : c.key === "year_built" && yearEstimated
                             ? t("No recorded construction year — drawn from Statbel's construction-period mix for this commune and building type. Indicative only.")
+                          : (c.key === "tabula_period" || c.key === "u_wall" || c.key === "u_window" || c.key === "u_roof") && yearFromNeighbour
+                            ? t("Follows from a construction year copied from a neighbouring home ({from}), not recorded for this building.", { from: r.year_from ?? "—" })
                           : (c.key === "tabula_period" || c.key === "u_wall" || c.key === "u_window" || c.key === "u_roof") && yearEstimated
                             ? t("TABULA archetype value for an ESTIMATED construction era (the year is sampled from Statbel), not measured for this building.")
                           : null;
                         const estimated = present && !!estimateNote;
+                        // Sweden, outside Edit Table: the certificate column shows declared
+                        // SPACE HEATING (the row's own energy_kwh_m2 is the total).
+                        const certHeatCol = c.key === "energy_kwh_m2" && isSweden && !editing;
+                        const ch = certHeatCol ? certHeatOf(r) : null;
+                        const mm = certHeatCol && ch ? areaMismatch(r) : null;
+                        const certHeatNote = certHeatCol
+                          ? [mm ? mismatchNote(mm, r) : null,
+                             ch?.hp ? t("Heat-pump electricity, not heat: the heat delivered is roughly 2–4 times this.") : null,
+                             present ? t("Total declared energy use (heating, hot water, building electricity): {v} kWh/m².", { v: String(val) }) : null,
+                             !ch && present ? t("This declaration does not split heating out (declarations before 2019).") : null,
+                            ].filter(Boolean).join("\n") || null
+                          : null;
+                        // U-values after the renovations recorded under "Past renovations":
+                        // the user's own U (violet), or one estimated from the year (amber ≈).
+                        // Derived, never stored on the row - deleting the record brings the
+                        // data's value back.
+                        const uParts = [["u_wall", "Walls"], ["u_window", "Windows"], ["u_roof", "Roof"]] as const;
+                        // (Edit Table edits the data's own value, so it shows that one.)
+                        const renov = c.key === "u_wall" && !editing
+                          ? uParts.map(([k, comp]) => ({ k, comp, r: renovatedU(buildingHistory[historyKeys[globalIdx] ?? ""], comp, r.building_use) }))
+                          : [];
+                        const renovHit = renov.filter((x) => x.r);
+                        const renovEstimated = renovHit.some((x) => x.r!.source === "estimated");
+                        const renovNote = renovHit.length
+                          ? renovHit.map((x) => x.r!.source === "recorded"
+                              ? t("{part}: U {u} recorded for the {year} renovation.", { part: t(x.comp), u: x.r!.u, year: x.r!.year })
+                              : t("{part}: ≈ U {u}, estimated from the {year} renovation — {basis}. Add the U-value to the renovation if you know it.", { part: t(x.comp), u: x.r!.u, year: x.r!.year, basis: x.r!.basis ?? "" })).join("\n")
+                            + "\n" + t("Remove the renovation to go back to the data's value.")
+                          : null;
                         const cell = isSelected
-                          ? ""
+                          // Ticked rows drop the cell tints, but a renovated U keeps its
+                          // text colour - most rows are ticked when the table loads.
+                          ? (renovHit.length ? (renovEstimated ? "text-amber-300 font-semibold" : "text-violet-200 font-semibold") : "")
+                          : renovHit.length
+                            ? renovEstimated ? "bg-amber-900/20 text-amber-300" : "bg-violet-900/25 text-violet-200"
+                          : certHeatCol
+                            ? ch ? (mm ? "bg-white/[0.04] text-white/40 line-through decoration-white/30" : ch.hp ? "bg-amber-900/20 text-amber-300" : "bg-emerald-900/15 text-white/70") : "bg-red-900/15 text-white/25"
                           : present
                             ? isBoplats || estimated ? "bg-amber-900/20 text-amber-300" : "bg-emerald-900/15 text-white/70"
                             : "bg-red-900/15 text-white/25";
@@ -1841,8 +1976,10 @@ function BboxDataBanner({
                         // labels outside Sweden, where the Swedish words mean nothing.
                         const nonSE = useWizardStore.getState().project.country !== "Sweden";
                         const fmtV = (v: unknown) => (v === null || v === undefined ? "—" : String(v));
-                        const display = c.key === "address"
-                          ? (isCadastralId(val as string, r.cadastral_id) ? "—" : formatAddress(val as string))
+                        const display = certHeatCol
+                          ? (ch ? `${mm ? "≠ " : ""}${ch.v}${ch.hp ? " el" : ""}` : "—")
+                          : c.key === "address"
+                          ? (isCadastralId(val as string, r.cadastral_id) ? "—" : formatAddress(entranceLabel(val as string, r.all_addresses)))
                           : c.key === "building_use" && !editing && present
                             ? t(buildingUseShort(val as string))
                           : c.key === "building_use" && nonSE && present
@@ -1851,12 +1988,18 @@ function BboxDataBanner({
                           : c.key === "height_m" && !editing
                             ? `${fmtV(r.height_m)}${r.floors != null ? ` · ${r.floors} ${t("fl.")}` : ""}`
                           : c.key === "u_wall" && !editing
-                            ? (r.u_wall == null && r.u_window == null && r.u_roof == null ? "—"
-                              : `${estimated ? "≈ " : ""}${fmtV(r.u_wall)} · ${fmtV(r.u_window)} · ${fmtV(r.u_roof)}`)
+                            ? (() => {
+                                const v = (k: "u_wall" | "u_window" | "u_roof") => {
+                                  const hit = renov.find((x) => x.k === k)?.r;
+                                  return hit ? `${hit.source === "estimated" ? "≈" : ""}${hit.u}` : fmtV(r[k]);
+                                };
+                                if (!renovHit.length && r.u_wall == null && r.u_window == null && r.u_roof == null) return "—";
+                                return `${estimated && !renovHit.length ? "≈ " : ""}${v("u_wall")} · ${v("u_window")} · ${v("u_roof")}`;
+                              })()
                           : present ? `${estimated ? "≈ " : ""}${String(val)}` : "—";
                         return (
                           <Fragment key={c.key}>
-                          <td title={estimated ? estimateNote! : c.key === "building_use" && present && !editing ? buildingUseLabel(val as string) : undefined}
+                          <td title={renovNote ?? certHeatNote ?? (estimated ? estimateNote! : c.key === "building_use" && present && !editing ? buildingUseLabel(val as string) : undefined)}
                               className={`px-1.5 py-1 ${editing ? "" : cell} whitespace-nowrap`}
                               onClick={editing ? (e => e.stopPropagation()) : undefined}>
                             {editing ? (
@@ -1871,7 +2014,10 @@ function BboxDataBanner({
                         );
                       })}
                       {(editing ? EPC_DATE_COLS : EPC_DATE_COLS.filter((c) => c.key === "expires")).map(col => {
-                        const e = r.address ? heating[r.address] : null;
+                        // Looked up by address text, and an outbuilding shares its street
+                        // address with the house, so it would show the house's certificate.
+                        // Outbuildings never have one of their own.
+                        const e = r.address && r.building_use !== "komplement" ? heating[r.address] : null;
                         const val = col.key === "issued" ? e?.issued : e?.expires;
                         // Expiry status: expired / within 12 months / valid.
                         const today = new Date().toISOString().slice(0, 10);
@@ -1898,7 +2044,7 @@ function BboxDataBanner({
                         );
                       })}
                       {(() => {
-                        const h = r.address ? heating[r.address] : null;
+                        const h = r.address && r.building_use !== "komplement" ? heating[r.address] : null;   // see above
                         const sys = h?.system ?? null;
                         return (
                           <td className={`px-1.5 py-1 whitespace-nowrap ${isSelected ? "" : sys ? "bg-sky-900/15 text-sky-300" : "bg-white/[0.02] text-white/25"}`}
@@ -1908,8 +2054,9 @@ function BboxDataBanner({
                         );
                       })()}
                       {(() => {
-                        const addr = r.address && !isCadastralId(r.address, r.cadastral_id) ? formatAddress(r.address) : null;
-                        const hb = { key: historyKeys[globalIdx] ?? `bldg-${globalIdx}`, label: addr || t("Building {n}", { n: globalIdx + 1 }), yearBuilt: r.year_built };
+                        const addr = r.address && !isCadastralId(r.address, r.cadastral_id) ? formatAddress(entranceLabel(r.address, r.all_addresses)) : null;
+                        const hb = { key: historyKeys[globalIdx] ?? `bldg-${globalIdx}`, label: addr || t("Building {n}", { n: globalIdx + 1 }), yearBuilt: r.year_built, useCat: r.building_use,
+                          ...(isSweden ? { lat: r.lat, lon: r.lon, address: r.address, cityId: seCityId(projectCity) } : {}) };
                         return (<>
                           {/* Typing here must not toggle the row's selection. */}
                           <td className="px-2 py-1" onClick={e => e.stopPropagation()}>
@@ -2030,16 +2177,12 @@ function BboxDataBanner({
                   return (
                     <tr key={i} className={`border-b border-white/6 ${rowBg}`}>
                       {(() => {
-                        const entrances = (r.all_addresses ?? "").split("|").map(s => s.trim()).filter(Boolean);
-                        const extra = entrances.length - 1;
-                        const fullTitle = entrances.length > 1
-                          ? entrances.join(", ")
-                          : (isCadastralId(r.address, r.cadastral_id) ? (r.cadastral_id ?? "—") : formatAddress(r.address));
+                        const cad = isCadastralId(r.address, r.cadastral_id);
+                        const label = cad ? "—" : formatAddress(entranceLabel(r.address, r.all_addresses));
                         return (
-                          <td className="px-2 py-1.5 font-medium whitespace-nowrap max-w-[220px] text-white/75" title={fullTitle}>
+                          <td className="px-2 py-1.5 font-medium whitespace-nowrap max-w-[220px] text-white/75" title={cad ? (r.cadastral_id ?? "—") : label}>
                             <span className="mr-1.5 text-xs text-white/30">{rank + 1}</span>
-                            <span className="truncate">{isCadastralId(r.address, r.cadastral_id) ? "—" : formatAddress(r.address)}</span>
-                            {extra > 0 && <span className="ml-1 text-[11px] text-teal/70" title={entrances.join(", ")}>+{extra}</span>}
+                            <span className="truncate">{label}</span>
                           </td>
                         );
                       })()}
@@ -2163,7 +2306,8 @@ function BuildingDataBanner({
     if (isUK) { setHeating(building.heating_system ? { system: building.heating_system } : null); return; }
     if (isBE) { setHeating(null); return; }
     const addr = building.address;
-    if (!addr || isCadastralId(addr)) { setHeating(null); return; }
+    // An outbuilding shares the house's address but never has its own certificate.
+    if (!addr || isCadastralId(addr) || building.use_cat === "komplement") { setHeating(null); return; }
     let alive = true;
     api.epcHeating([addr], seCityId(useWizardStore.getState().project.city))
       .then(res => { if (alive) setHeating(res.results?.[addr] ?? null); })
@@ -2515,7 +2659,7 @@ function MultiBuildingDataBanner({
                 {b.floors     && <span>{t("{n} floors", { n: b.floors })}</span>}
                 {b.eclass     && <span>{t("Class {c}", { c: b.eclass })}</span>}
                 {b.tabula_u_wall && <span>{t("U-wall")} {b.tabula_u_wall} W/m²K</span>}
-                {b.address && heating[b.address]?.system && (
+                {b.address && b.use_cat !== "komplement" && heating[b.address]?.system && (
                   <span className="text-sky-300">🔥 {heating[b.address]!.system}</span>
                 )}
               </div>
@@ -2631,7 +2775,8 @@ export default function DataCoverage() {
   const activeCovRows = useMemo<BuildingRecord[]>(() => {
     if (!bboxRows.length) return [];
     if (bboxSelectedIdx.size > 0) return bboxRows.filter((_, i) => bboxSelectedIdx.has(i));
-    return bboxRows;
+    // Nothing ticked: every building except the hidden minor ones.
+    return bboxRows.filter((r) => !isMinorBuilding(r));
   }, [bboxRows, bboxSelectedIdx]);
 
   // Persist the SELECTED buildings downstream (Steps 3-4 read project.bboxRows),

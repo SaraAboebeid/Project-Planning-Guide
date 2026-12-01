@@ -62,6 +62,44 @@ def archetype_for(building: dict) -> Optional[tuple[str, str, dict]]:
     return cat, era, (a["states"].get("existing") or a["states"]["default"]) | {"key": key}
 
 
+def declared_air(building: dict, storey_height_m: float, topology: str) -> dict:
+    """Air inputs for the ventilation system the building's ENERGY DECLARATION
+    states (VentTyp* fields: "FTX", "FT", "F" or "S"), on this table's own
+    templates and flows - the archetype's era default is replaced by what the
+    building actually has. Infiltration: the archetype state of the building's
+    era (0.2 ACH without one). FTX recovery: FTX_080 from era SE.07, else FTX_075."""
+    t = table()
+    v = t["ventilation"]
+    cat = t["category_by_use"].get(building.get("use_cat") or "") or "generic"
+    era = era_for_year(building.get("year"))
+    h = max(2.2, storey_height_m)
+    found = archetype_for(building)
+    s = found[2] if found else {}
+    if s.get("infiltration_ach") is not None:
+        infil = float(s["infiltration_ach"])
+    elif s.get("infiltration_l_s_m2") is not None:
+        infil = float(s["infiltration_l_s_m2"]) * 3.6 / h
+    else:
+        infil = 0.2
+    tmpl_key = {"FTX": "FTX_080" if era == "SE.07" else "FTX_075"}.get(topology, topology)
+    tmpl = v["templates"].get(tmpl_key) or v["templates"]["S"]
+    if tmpl["topology"] == "S":
+        # Natural draught IS the building's leakage: the template's rate is the total
+        # air change, so infiltration is taken out of it - for every category, as the
+        # table does for multi-family. (Adding the 0.5 ACH on top of the archetype's
+        # 0.4 ACH infiltration gave houses 0.9 ACH: validation 2026-12-01, terraced
+        # houses 1.33 → 2.04x declared.)
+        total = v["mf_self_draught_total_ach"] if cat == "multi_family" else float(tmpl["natural_exchange_ach"])
+        vent_ach = max(0.05, total - infil)
+        recovery = 0.0
+    else:
+        f = v["flow"][cat]
+        vent_ach = float(f["l_s_m2"]) * 3.6 / h * (f["hours"] / 24) * (f["days"] / 365)
+        recovery = float(tmpl.get("sensible_recovery_effectiveness") or 0.0)
+    return {"infiltration_ach": round(infil, 3), "ventilation_ach": round(vent_ach, 3),
+            "heat_recovery": recovery, "ventilation": tmpl_key}
+
+
 def iso13370_floor_u(floor_u_nominal: float, area_m2: float, exposed_perimeter_m: float) -> float:
     """Slab-on-ground U (EN ISO 13370 §9.1) from the floor's own construction."""
     if area_m2 <= 0 or exposed_perimeter_m <= 0:

@@ -373,6 +373,15 @@ const EMPTY_CONFIGS: ComponentConfig[] = [];
  *  guessable — "EW" (exterior wall), "CLT" (cross-laminated timber) and the
  *  M-number, which materialProperties.ts already decodes as the nominal
  *  insulation thickness in mm. The original string stays in the tooltip. */
+/** The building type (use_cat) of the building at lat/lon, from the stored
+ *  Step 2 rows or lookups - picks house vs multi-family values for a
+ *  renovation U estimated from its year (config/renovationUEstimate). */
+function useCatAt(p: { bboxRows: { lat: number; lon: number; building_use: string | null }[]; lookedUpBuildings: { lat: number; lon: number; use_cat?: string | null }[] },
+                  lat: number, lon: number): string | null {
+  const near = (a: { lat: number; lon: number }) => Math.abs(a.lat - lat) < 1e-5 && Math.abs(a.lon - lon) < 1e-5;
+  return p.bboxRows.find(near)?.building_use ?? p.lookedUpBuildings.find(near)?.use_cat ?? null;
+}
+
 function readableAssembly(description: string): string {
   return description
     .replace(/^EW/, translate("Exterior wall:"))
@@ -624,8 +633,30 @@ function LineItemPicker({
     </div>
   );
 
+  // Column names, on the same grid as Row. Outside the scrolling list (so they
+  // stay put without an opaque background); the same scrollbar gutter on both
+  // keeps the right-hand columns aligned.
+  const unit = item.quantityKind === "area" ? "m²" : t("unit");
+  const ColumnHeader = (
+    <div style={{
+      display: "grid", overflowY: "hidden", scrollbarGutter: "stable",
+      gridTemplateColumns: "18px 34px minmax(0,1fr) 96px 58px 74px", gap: 8, alignItems: "end",
+      padding: "4px 10px 5px", borderBottom: "1px solid rgba(255,255,255,0.1)",
+      fontSize: 10, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase", color: "rgba(255,255,255,0.4)",
+    }}>
+      <span title={t("Tick to save as one of your configurations")}>✓</span>
+      <span title={t("Code in the materials catalogue")}>{t("Code")}</span>
+      <span>{t("Construction")}</span>
+      <span style={{ textAlign: "right" }} title={t("Material price per {unit}, after your supplier discount", { unit })}>{t("Price")} / {unit}</span>
+      <span style={{ textAlign: "right" }} title={t("Thermal transmittance of the whole construction, W/m²K — lower is better")}>{t("U-value")}</span>
+      <span style={{ textAlign: "right" }} title={t("Embodied carbon per {unit}, kg CO₂e. Sweden: production, transport and installation (A1–A5); elsewhere production only (A1–A3).", { unit })}>{t("Carbon")} / {unit}</span>
+    </div>
+  );
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", maxHeight: 320, overflowY: "auto", overflowX: "hidden" }}>
+    <div>
+    {ColumnHeader}
+    <div style={{ display: "flex", flexDirection: "column", maxHeight: 320, overflowY: "auto", overflowX: "hidden", scrollbarGutter: "stable" }}>
       {baselineU != null && (
         <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", margin: "0 2px 4px", lineHeight: 1.5 }}>
           {t("This building's current {part} ≈", { part: t(item.label).toLowerCase() })} <strong style={{ color: "#fff" }}>U {baselineU.toFixed(2)}</strong>.
@@ -641,6 +672,7 @@ function LineItemPicker({
       )}
       <SectionLabel>{t("All materials ({n})", { n: items.length })}</SectionLabel>
       <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>{rest.map(Row)}</div>
+    </div>
     </div>
   );
 }
@@ -896,10 +928,13 @@ export default function RenovationSimulator() {
 
   const editsByLatLon = useMemo(
     () => new Map(shortlisted.flatMap((b) => {
-      const e = (b as BuildingRecord).user_edits;
+      // Table rows carry their edits; buildings from the Step 1 lookups keep the
+      // Step 3 inputs-panel edits under their key in project.buildingEdits.
+      const e = (b as BuildingRecord).user_edits
+        ?? project.buildingEdits?.[recKeyByLatLon.get(`${b.lat},${b.lon}`) ?? ""];
       return e ? [[`${b.lat},${b.lon}`, e] as const] : [];
     })),
-    [shortlisted],
+    [shortlisted, project.buildingEdits, recKeyByLatLon],
   );
 
   const componentRecs = useMemo(
@@ -938,7 +973,7 @@ export default function RenovationSimulator() {
       const g = resolveBuildingGeometry(b);
       if (!g) return null;
       const key = recKeyByLatLon.get(`${b.lat},${b.lon}`);
-      const rec = key ? recordedUForSimulation(project.buildingHistory?.[key]) : undefined;
+      const rec = key ? recordedUForSimulation(project.buildingHistory?.[key], "use_cat" in b ? b.use_cat : b.building_use) : undefined;
       if (!rec) return g;
       const cur = g.currentU ?? { wall: null, roof: null, win: null, floor: null };
       return {
@@ -1197,7 +1232,8 @@ export default function RenovationSimulator() {
         // simulated on top of them (the backend applies a package's own U last).
         buildings: entries.map(({ g }) => {
           const key = recKeyByLatLon.get(`${g.lat},${g.lon}`);
-          const recorded = key ? recordedUForSimulation(useWizardStore.getState().project.buildingHistory?.[key]) : undefined;
+          const st = useWizardStore.getState().project;
+          const recorded = key ? recordedUForSimulation(st.buildingHistory?.[key], useCatAt(st, g.lat, g.lon)) : undefined;
           // Step 2 table corrections (floors, height, U-values …) for this building.
           const edits = editsByLatLon.get(`${g.lat},${g.lon}`);
           return { lat: g.lat, lon: g.lon, address: g.address,

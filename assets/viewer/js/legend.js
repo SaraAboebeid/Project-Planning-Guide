@@ -96,8 +96,10 @@ for (let i = 0; i < DATA.length; i++) {
 }
 const _noEclass = DATA.length - _epcExcluded - _sumCounts(_eclassCounts);
 const _noPeriod = DATA.length - _epcExcluded - _sumCounts(_periodCounts);
-const _OUTBUILDING_NOTE = () => 'Outbuildings (garages, sheds, waste rooms) are greyed out and not counted: '
-  + _epcExcluded.toLocaleString() + ' buildings. They never need a certificate.';
+const _OUT_CSS = 'rgb(175,175,185)';   // cesium.js EPC_EXCLUDED_COLOR
+const _OUTBUILDING_ROW = () => ({ key: '_out', lbl: 'Outbuilding – no certificate needed', color: _OUT_CSS, cnt: _epcExcluded, hasCards: false });
+const _OUTBUILDING_NOTE = () => 'Outbuildings are garages, sheds, waste rooms and parking garages (Lantmäteriet: komplementbyggnad). '
+  + 'They never need an energy certificate, so they are left out of the other counts and percentages.';
 
 // Header stats for the city actually loaded. The page ships Gothenburg's figures
 // (92,973 buildings · 85,670 EPC matched · 26,263 TABULA matched) and nothing
@@ -152,6 +154,7 @@ function updateLegend(mode) {
     rows = [
       { key: 'has',  lbl: 'Has an energy certificate' + pct(_epcHas),  color: 'rgb(50,130,220)', cnt: _epcHas,  hasCards: false },
       { key: 'none', lbl: 'No energy certificate' + pct(_epcNone),     color: 'rgb(240,140,30)', cnt: _epcNone, hasCards: false },
+      _OUTBUILDING_ROW(),
     ];
     note = _OUTBUILDING_NOTE();
     container.innerHTML = '<div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Energy certificate</div>';
@@ -171,6 +174,7 @@ function updateLegend(mode) {
       return { key, lbl, color: ECLASS_CSS[key], cnt, hasCards: cards && (cards.best.length || cards.worst.length) };
     });
     if (_noEclass > 0) rows.push({ key: '_none', lbl: 'Unknown – no energy class', color: _NONE_CSS, cnt: _noEclass, hasCards: false });
+    rows.push(_OUTBUILDING_ROW());
     note = _OUTBUILDING_NOTE();
     container.innerHTML = '<div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Energy class (A–G)</div>';
 
@@ -183,6 +187,7 @@ function updateLegend(mode) {
       return { key, lbl: PERIOD_LABELS_JS[key] + sub, color: PERIOD_CSS[key], cnt, hasCards: cards && (cards.best.length || cards.worst.length) };
     });
     if (_noPeriod > 0) rows.push({ key: '_none', lbl: 'Unknown – no construction year', color: _NONE_CSS, cnt: _noPeriod, hasCards: false });
+    rows.push(_OUTBUILDING_ROW());
     note = _OUTBUILDING_NOTE();
     container.innerHTML = '<div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Construction era</div>';
   }

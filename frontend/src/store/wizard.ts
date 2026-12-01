@@ -396,12 +396,17 @@ export interface RenovationRecord {
    *  era-typical value in the recommendations and in every simulation. */
   uValue?: number;
   note?: string;
+  /** From the shared database (backend accounts.py shared_renovations): who
+   *  added it and whether that is the signed-in user (only they can delete it). */
+  shared?: { id: string; by: string; at: string; mine: boolean };
 }
 
 export interface BuildingHistory {
   label?: string;      // building name, saved for the report (as in FacadeDefectSummary)
   owner?: string;
   renovations: RenovationRecord[];
+  /** Shared-database entries hidden in THIS project (× on someone's entry). */
+  hiddenShared?: string[];
 }
 
 export interface FacadeDefectSummary {

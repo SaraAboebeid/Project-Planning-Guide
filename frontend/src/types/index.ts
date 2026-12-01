@@ -105,8 +105,17 @@ export interface BuildingRecord {
   boplats_avg_rent_per_m2_sek: number | null;
   // UK only (country=gb): see backend _uk_bbox_row.
   energy_source?: "epc" | "tabula_estimate" | null;
-  /** Belgium: "statbel_prior" = year sampled from Statbel, not recorded. */
-  year_source?: "epc_age_band" | "eubucco_osm" | "osm" | "statbel_prior" | null;
+  /** Belgium: "statbel_prior" = year sampled from Statbel, not recorded.
+   *  Sweden: "neighbour" = no year of its own; copied from the nearest home
+   *  with one (backend spatial sibling pass), named in `year_from`. */
+  year_source?: "epc_age_band" | "eubucco_osm" | "osm" | "statbel_prior" | "neighbour" | null;
+  /** Where a "neighbour" year came from: "Norra Dragspelsgatan 41A (76 m)". */
+  year_from?: string | null;
+  /** An entrance/stair fragment whose certificate moved to the real building's
+   *  Lantmäteriet outline (tools/se/split_merged_outlines.py): that certificate's id. */
+  fragment_of_certificate?: number | null;
+  /** A building split out of a merged outline: that outline's address. */
+  split_from?: string | null;
   epc_source?: string | null;
   sap?: number | null;
   u_floor?: number | null;
