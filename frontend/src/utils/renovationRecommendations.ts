@@ -14,6 +14,7 @@
    Height adds a note, not a verdict: tall façades cost more per m² to work on. */
 
 import { COMPONENT_LIFE, BBR_RENOVATION_U, type ComponentLife } from "../config/serviceLifeSE";
+import { estimateRenovationU } from "../config/renovationUEstimate";
 import type { BuildingHistory, FacadeDefectSummary } from "../store/wizard";
 
 /** The components Step 4 assesses. Vertical extension is a strategy, not a
@@ -79,16 +80,29 @@ export function lastRenovationU(history: BuildingHistory | undefined, component:
   return { year: r.year, u: r.uValue! };
 }
 
-/** What the simulation should take as today's U-values: the user's recorded
- *  renovations, in the backend's part names (BatchBuildingSpec.recorded_u). */
-export function recordedUForSimulation(history: BuildingHistory | undefined): Record<string, number> | undefined {
+/** Today's U of each part after the recorded renovations: the latest
+ *  renovation's own U-value, or - when it was recorded with a year only - an
+ *  estimate from that year (config/renovationUEstimate). Null for parts with no
+ *  renovation, so removing the record brings the table's value back. */
+export function renovatedU(history: BuildingHistory | undefined, component: string, useCat?: string | null):
+  { u: number; year: number; source: "recorded" | "estimated"; basis?: string } | null {
+  const year = lastRenovationYear(history, component);
+  if (year == null) return null;
+  const r = lastRenovationU(history, component);
+  if (r && r.year === year) return { u: r.u, year, source: "recorded" };
+  const est = estimateRenovationU(component, year, useCat);
+  return est ? { u: est.u, year, source: "estimated", basis: est.basis } : null;
+}
+
+/** What the simulation should take as today's U-values after the recorded
+ *  renovations (recorded, or estimated from the year - see renovatedU), in the
+ *  backend's part names (BatchBuildingSpec.recorded_u). */
+export function recordedUForSimulation(history: BuildingHistory | undefined, useCat?: string | null): Record<string, number> | undefined {
   const parts: [string, string][] = [["Walls", "wall"], ["Roof", "roof"], ["Windows", "win"], ["Floor", "floor"]];
   const out: Record<string, number> = {};
   for (const [component, part] of parts) {
-    const r = lastRenovationU(history, component);
-    // Only when the U-valued renovation is also the latest one: a later
-    // renovation without a U leaves today's value unknown, not the old one.
-    if (r && r.year === lastRenovationYear(history, component)) out[part] = r.u;
+    const r = renovatedU(history, component, useCat);
+    if (r) out[part] = r.u;
   }
   return Object.keys(out).length ? out : undefined;
 }

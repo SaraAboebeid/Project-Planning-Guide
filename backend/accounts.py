@@ -75,6 +75,20 @@ CREATE TABLE IF NOT EXISTS projects (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_projects_email ON projects(email, updated_at);
+CREATE TABLE IF NOT EXISTS shared_renovations (
+    id TEXT PRIMARY KEY,
+    city_id TEXT NOT NULL,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    address TEXT,
+    component TEXT NOT NULL,
+    year INTEGER NOT NULL,
+    u_value REAL,
+    note TEXT,
+    email TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shared_renov_pos ON shared_renovations(city_id, lat, lon);
 """
 
 
@@ -404,6 +418,118 @@ async def delete_project(pid: str, request: Request):
     try:
         _owned(con, pid, email)
         con.execute("DELETE FROM projects WHERE id = ?", (pid,))
+        con.commit()
+    finally:
+        con.close()
+    return {"ok": True}
+
+
+# ── Shared renovation records (2026-12-01) ────────────────────────────────────
+# Renovations a user knows about a specific building (part, year, optional
+# U-value, source note), shared with every signed-in user: they show up in the
+# Step 2 table of anyone whose selection includes that building, marked with who
+# added them and when. Only the author can delete an entry; others can hide it
+# in their own project. Buildings are matched by position (the building
+# centroid the table rows carry), within ~3 m, per city.
+
+SHARED_COMPONENTS = {"Walls", "Windows", "Roof", "Floor", "Heating system"}
+_U_RANGE = {"Windows": (0.5, 6.0), "Walls": (0.05, 3.0), "Roof": (0.05, 3.0), "Floor": (0.05, 3.0)}
+_POS_TOL = (3e-5, 5e-5)   # deg lat, deg lon ≈ 3 m in Sweden
+
+
+def _shared_row(r: sqlite3.Row, me: Optional[str]) -> dict:
+    return {"id": r["id"], "component": r["component"], "year": r["year"], "u_value": r["u_value"],
+            "note": r["note"], "address": r["address"], "by": r["email"], "at": r["created_at"],
+            "mine": r["email"] == me}
+
+
+class SharedPoint(BaseModel):
+    key: str
+    lat: float
+    lon: float
+
+
+class SharedQuery(BaseModel):
+    city_id: str
+    points: list[SharedPoint]
+
+
+@router.post("/shared-renovations/query")
+async def query_shared_renovations(body: SharedQuery, request: Request):
+    """Shared records for each building position. Not signed in → nothing (the
+    table still works; shared data is for signed-in users only)."""
+    email = current_email(request)
+    if not email:
+        return {"signed_in": False, "results": {}}
+    if len(body.points) > 5000:
+        raise HTTPException(413, "At most 5000 buildings per request.")
+    out: dict[str, list[dict]] = {}
+    con = _connect()
+    try:
+        for p in body.points:
+            rows = con.execute(
+                "SELECT * FROM shared_renovations WHERE city_id = ? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? "
+                "ORDER BY year", (body.city_id, p.lat - _POS_TOL[0], p.lat + _POS_TOL[0],
+                                  p.lon - _POS_TOL[1], p.lon + _POS_TOL[1])).fetchall()
+            if rows:
+                out[p.key] = [_shared_row(r, email) for r in rows]
+    finally:
+        con.close()
+    return {"signed_in": True, "results": out}
+
+
+class SharedRenovation(BaseModel):
+    city_id: str
+    lat: float
+    lon: float
+    address: Optional[str] = None
+    component: str
+    year: int
+    u_value: Optional[float] = None
+    note: Optional[str] = None
+
+
+@router.post("/shared-renovations")
+async def add_shared_renovation(body: SharedRenovation, request: Request):
+    email = current_email(request)
+    if not email:
+        raise HTTPException(401, "Sign in to share renovation data.")
+    if body.component not in SHARED_COMPONENTS:
+        raise HTTPException(400, f"Unknown part: {body.component}")
+    if not (1800 <= body.year <= _dt.date.today().year):
+        raise HTTPException(400, "The year must be between 1800 and this year.")
+    u = body.u_value
+    if u is not None:
+        lo, hi = _U_RANGE.get(body.component, (None, None))
+        if lo is None or not (lo <= u <= hi):
+            raise HTTPException(400, f"U-value out of range for {body.component}.")
+    rid, now = secrets.token_hex(8), _now_iso()
+    con = _connect()
+    try:
+        con.execute("INSERT INTO shared_renovations (id, city_id, lat, lon, address, component, year, u_value, note, email, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (rid, body.city_id, body.lat, body.lon, (body.address or "")[:200] or None, body.component,
+                     body.year, u, (body.note or "").strip()[:500] or None, email, now))
+        con.commit()
+        row = con.execute("SELECT * FROM shared_renovations WHERE id = ?", (rid,)).fetchone()
+    finally:
+        con.close()
+    return _shared_row(row, email)
+
+
+@router.delete("/shared-renovations/{rid}")
+async def delete_shared_renovation(rid: str, request: Request):
+    email = current_email(request)
+    if not email:
+        raise HTTPException(401, "Sign in to delete shared renovation data.")
+    con = _connect()
+    try:
+        row = con.execute("SELECT email FROM shared_renovations WHERE id = ?", (rid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Not found.")
+        if row["email"] != email:
+            raise HTTPException(403, "Only the person who added this entry can delete it.")
+        con.execute("DELETE FROM shared_renovations WHERE id = ?", (rid,))
         con.commit()
     finally:
         con.close()

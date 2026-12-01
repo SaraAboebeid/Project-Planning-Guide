@@ -23,7 +23,7 @@ import { useWizardStepNav, setWizardNextInfo } from "../components/wizardNav";
 import OptimizerPanel from "../components/OptimizerPanel";
 import ComponentValuePanel from "../components/ComponentValuePanel";
 import AssemblyBuilder from "../components/AssemblyBuilder";
-import RecommendedMeasuresPanel from "../components/RecommendedMeasuresPanel";
+import RecommendedMeasuresPanel, { ComponentScopeList } from "../components/RecommendedMeasuresPanel";
 import PvOptimizerPanel from "../components/PvOptimizerPanel";
 import PeakDemandPanel from "../components/PeakDemandPanel";
 import { recommendComponents, effectiveScope, recordedUForSimulation, type RecBuilding } from "../utils/renovationRecommendations";
@@ -40,11 +40,13 @@ import {
   EXISTING_LAYER_ID,
 } from "../config/materialCatalogue";
 import type { BoverketResource, WWRRecord } from "../types";
-import { useT, translate } from "../i18n";
+import { translate } from "../i18n";
+import { useEngineT } from "../utils/engineName";
 import {
   Loader2, CheckCircle2, XCircle, Plus, RefreshCw, ChevronDown, ChevronRight, Play, Layers, Settings,
-  ScatterChart, BarChart3, SlidersHorizontal, Info,
+  ScatterChart, BarChart3, SlidersHorizontal, Info, CalendarClock,
 } from "lucide-react";
+import StagedPlan from "./StagedPlan";
 
 /* Sweden/Gothenburg is the only geometry+cost+carbon-complete dataset - UK
  * buildings resolve via /api/uk/building and get real EPSM energy
@@ -61,8 +63,8 @@ import {
 const UK_TIER_SELECTIONS_KEY = "UK::RefurbTier";
 
 const COMPONENT_COLORS: Record<string, string> = {
-  "Walls": "var(--brand)", "Windows": "#E8880C", "Doors": "#4ECDC4", "Floor": "#4A90E2",
-  "Roof": "#4ECDC4", "Balcony": "#2FB477", "Vertical Extension (New Floor)": "#F97316",
+  "Walls": "var(--brand)", "Windows": "#E8880C", "Doors": "#8B6EAD", "Floor": "#4A90E2",
+  "Roof": "#8B6EAD", "Balcony": "#2FB477", "Vertical Extension (New Floor)": "#F97316",
 };
 
 /* Package totals run to millions, where every digit past the first few is false
@@ -91,8 +93,16 @@ function fmtSEK(n: number): string {
    shoebox never reaches the 25 °C setpoint, so it always reports 0 and a column
    of zeros just reads as a broken number. */
 // expand · package · cost · carbon · 50-yr cost · 50-yr carbon · heating · total · status
-const TABLE_COLS     = "24px 1.5fr 92px 92px 96px 96px 84px 110px 118px";
-const BREAKDOWN_COLS = "1.5fr 92px 92px 96px 96px 84px 110px 118px";
+/** Package names are build-up names joined with " + "; build-ups ADDED to the
+ *  existing construction are themselves named "+ …", which gave "+ a + + b".
+ *  Also drops the " · address" suffix when the view is already that building. */
+function cleanPkgName(name: string, address?: string): string {
+  let s = name.replace(/(^|\s)\+\s+\+\s/g, "$1+ ").replace(/^\+\s*/, "").replace(/\s\+\s\+\s/g, " + ");
+  if (address) s = s.replace(` · ${address}`, "");
+  return s;
+}
+const TABLE_COLS     = "24px minmax(240px, 2.6fr) 96px 96px 104px 108px 88px 116px 84px 92px";
+const BREAKDOWN_COLS = "minmax(240px, 2.6fr) 96px 96px 104px 108px 88px 116px 84px 92px";
 
 /** A designed package not simulated yet: the optimizer's estimate. */
 type EstRow = {
@@ -106,24 +116,24 @@ type EstRow = {
 
 const ROW_TAG_STYLE: Record<string, { bg: string; fg: string }> = {
   "Cheapest":          { bg: "rgba(47,180,119,0.16)", fg: "#2FB477" },
-  "Lowest 50-yr cost": { bg: "rgba(185,139,232,0.18)", fg: "#9B6BD6" },
-  "Lowest carbon":     { bg: "rgba(78,205,196,0.16)", fg: "#2BA59C" },
+  "Lowest 50-yr cost": { bg: "rgba(184,163,208,0.18)", fg: "#9F86BB" },
+  "Lowest carbon":     { bg: "rgba(139,110,173,0.16)", fg: "#664A86" },
   "Lowest energy":     { bg: "rgba(74,144,226,0.16)", fg: "#4A90E2" },
 };
 
 /** Change against the baseline, shown under a value. Down = less energy = good. */
 function vsBaseline(value: number | null, base: number | null, isBaseline: boolean) {
   if (isBaseline) {
-    return <span style={{ display: "block", fontSize: 9.5, color: "rgba(255,255,255,0.3)", marginTop: 2 }}>{translate("baseline")}</span>;
+    return <span style={{ display: "block", fontSize: 11, color: "rgba(255,255,255,0.3)", marginTop: 2 }}>{translate("baseline")}</span>;
   }
   if (value == null || base == null || base === 0) return null;
   const pct = Math.round(((value - base) / base) * 100);
   if (pct === 0) {
-    return <span style={{ display: "block", fontSize: 9.5, color: "rgba(255,255,255,0.35)", marginTop: 2 }}>{translate("±0% vs baseline")}</span>;
+    return <span style={{ display: "block", fontSize: 11, color: "rgba(255,255,255,0.35)", marginTop: 2 }}>{translate("±0% vs baseline")}</span>;
   }
   const better = pct < 0;
   return (
-    <span style={{ display: "block", fontSize: 9.5, fontWeight: 700, marginTop: 2, color: better ? "#2FB477" : "#E2483B" }}>
+    <span style={{ display: "block", fontSize: 11, fontWeight: 600, marginTop: 2, color: better ? "#2FB477" : "#E2483B" }}>
       {better ? "▼" : "▲"} {translate("{pct}% vs baseline", { pct: Math.abs(pct) })}
     </span>
   );
@@ -166,19 +176,21 @@ const STEP_NUMBER = 4;
 interface Step4View {
   n: number; title: string; desc: string; icon: React.ReactNode;
   status: string; disabled?: boolean;
+  /** Not finished: tagged "Coming soon" (greyed out too when also disabled). */
+  soon?: boolean;
 }
 function Step4Hub({ views, active, onSelect }: {
   views: Step4View[]; active: number | null; onSelect: (n: number | null) => void;
 }) {
   // Always a slim bar (the 2×2 card overview read as a separate page). Each
   // view's status is its tooltip; the active view's status shows under the bar.
-  const TEAL = "#4ECDC4";
+  const TEAL = "#8B6EAD";
   const current = views.find((v) => v.n === active);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
     <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", padding: 4, borderRadius: 12,
       background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
-      {views.map((v) => {
+      {views.map((v, pos) => {
         const on = v.n === active;
         return (
           <button key={v.n} type="button" onClick={() => !v.disabled && onSelect(v.n)} title={v.status}
@@ -188,14 +200,20 @@ function Step4Hub({ views, active, onSelect }: {
               background: on ? `${TEAL}1c` : "transparent",
               color: on ? "#fff" : "rgba(255,255,255,0.6)", fontSize: 12, fontWeight: on ? 800 : 600 }}>
             <span style={{ color: on ? TEAL : "rgba(255,255,255,0.45)", display: "flex" }}>{v.icon}</span>
-            <span style={{ fontSize: 10, fontWeight: 700, color: "rgba(255,255,255,0.4)" }}>{`${STEP_NUMBER}.${v.n}`}</span>
+            <span style={{ fontSize: 11, fontWeight: 600, color: "rgba(255,255,255,0.4)" }}>{`${STEP_NUMBER}.${pos + 1}`}</span>
             {v.title}
+            {v.soon && (
+              <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 99, marginLeft: 2,
+                color: "rgba(255,255,255,0.5)", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.12)" }}>
+                {translate("Coming soon")}
+              </span>
+            )}
           </button>
         );
       })}
     </div>
     {current && (
-      <div style={{ fontSize: 11, color: "rgba(255,255,255,0.45)", padding: "0 6px" }}>
+      <div style={{ fontSize: 12, color: "rgba(255,255,255,0.45)", padding: "0 6px" }}>
         {current.desc} · <span style={{ color: TEAL, fontWeight: 600 }}>{current.status}</span>
       </div>
     )}
@@ -223,7 +241,7 @@ function uAddedToExisting(existingU: number | null, addedU: number | null | unde
 function uLabel(u?: number) {
   if (!u) return null;
   if (u <= 0.13) return { label: translate("Excellent"), color: "#2FB477" };
-  if (u <= 0.20) return { label: translate("Good"), color: "#4ECDC4" };
+  if (u <= 0.20) return { label: translate("Good"), color: "#8B6EAD" };
   if (u <= 0.30) return { label: translate("Standard"), color: "#E8880C" };
   return { label: translate("Basic"), color: "#E2483B" };
 }
@@ -355,6 +373,15 @@ const EMPTY_CONFIGS: ComponentConfig[] = [];
  *  guessable — "EW" (exterior wall), "CLT" (cross-laminated timber) and the
  *  M-number, which materialProperties.ts already decodes as the nominal
  *  insulation thickness in mm. The original string stays in the tooltip. */
+/** The building type (use_cat) of the building at lat/lon, from the stored
+ *  Step 2 rows or lookups - picks house vs multi-family values for a
+ *  renovation U estimated from its year (config/renovationUEstimate). */
+function useCatAt(p: { bboxRows: { lat: number; lon: number; building_use: string | null }[]; lookedUpBuildings: { lat: number; lon: number; use_cat?: string | null }[] },
+                  lat: number, lon: number): string | null {
+  const near = (a: { lat: number; lon: number }) => Math.abs(a.lat - lat) < 1e-5 && Math.abs(a.lon - lon) < 1e-5;
+  return p.bboxRows.find(near)?.building_use ?? p.lookedUpBuildings.find(near)?.use_cat ?? null;
+}
+
 function readableAssembly(description: string): string {
   return description
     .replace(/^EW/, translate("Exterior wall:"))
@@ -397,6 +424,16 @@ function assumptionValue(country: "SE" | "UK" | "BE", key: string): number | nul
 }
 
 /** Is this row still in flight - i.e. is a batch actively working on it? */
+/** Batches sent to the backend at the same time (see submitSlots). */
+const MAX_PARALLEL_SUBMITS = 2;
+/** Status checks kept failing although the batch may well have finished. */
+const LOST_CONTACT_MSG = "Could not reach the server to check this run - press retry to pick up its results.";
+/** The server no longer has the batch (404): retry has to simulate again. */
+const BATCH_GONE_MSG = "This run is no longer on the server - press retry to run it again.";
+/** Before 2026-11-27 every polling failure got this text, mostly with the batch
+ *  finished on the server - retry reconnects those too. */
+const LEGACY_LOST_MSG = "Lost contact with this simulation batch - re-run it.";
+
 function isBuildingRunning(b: RenovationCalcBuildingResult) {
   return b.status === "queued" || b.status === "running";
 }
@@ -465,9 +502,9 @@ function LineItemPicker({
 }) {
   const color = COMPONENT_COLORS[item.parentComponent] ?? "var(--brand)";
   const [hoveredCode, setHoveredCode] = useState<string | null>(null);
-  const t = useT();
+  const t = useEngineT();
   if (items.length === 0) {
-    return <p style={{ fontSize: 11, color: "rgba(255,255,255,0.3)" }}>{t("No catalogue materials found for this item.")}</p>;
+    return <p style={{ fontSize: 12, color: "rgba(255,255,255,0.3)" }}>{t("No catalogue materials found for this item.")}</p>;
   }
 
   // Recommended shortlist: whatever the KPI logic tagged (already filtered to
@@ -502,7 +539,7 @@ function LineItemPicker({
     if (p.insulationMm != null) {
       chips.push(p.insulationMm === 0
         ? { label: t("no insulation"), color: "#E2483B" }
-        : { label: `${p.insulationMm} mm ${p.insulationType ?? t("insulation")}`, color: "#4ECDC4" });
+        : { label: `${p.insulationMm} mm ${p.insulationType ?? t("insulation")}`, color: "#8B6EAD" });
     }
     if (p.cladding) chips.push({ label: p.cladding, color: "#4A90E2" });
     const hovered = hoveredCode === it.code;
@@ -527,20 +564,20 @@ function LineItemPicker({
           gridTemplateColumns: "18px 34px minmax(0,1fr) 96px 58px 74px",
           gap: 8, alignItems: "center", textAlign: "left",
           padding: "6px 9px", borderRadius: 8, cursor: "pointer",
-          border: `1px solid ${checked ? "rgba(78,205,196,0.45)" : worsens ? "rgba(226,72,59,0.32)" : isRec ? "rgba(47,180,119,0.4)" : hovered ? `${color}55` : "transparent"}`,
-          background: checked ? "rgba(78,205,196,0.12)" : hovered ? `${color}18` : worsens ? "rgba(226,72,59,0.06)" : isRec ? "rgba(47,180,119,0.07)" : "rgba(255,255,255,0.02)",
+          border: `1px solid ${checked ? "rgba(139,110,173,0.45)" : worsens ? "rgba(226,72,59,0.32)" : isRec ? "rgba(47,180,119,0.4)" : hovered ? `${color}55` : "transparent"}`,
+          background: checked ? "rgba(139,110,173,0.12)" : hovered ? `${color}18` : worsens ? "rgba(226,72,59,0.06)" : isRec ? "rgba(47,180,119,0.07)" : "rgba(255,255,255,0.02)",
         }}
       >
         <span style={{
           width: 15, height: 15, borderRadius: 4, display: "flex", alignItems: "center",
-          justifyContent: "center", fontSize: 10, fontWeight: 900, color: "#0b1220",
-          border: `2px solid ${checked ? "#4ECDC4" : hovered ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.2)"}`,
-          background: checked ? "#4ECDC4" : "transparent",
+          justifyContent: "center", fontSize: 11, fontWeight: 900, color: "#0b1220",
+          border: `2px solid ${checked ? "#8B6EAD" : hovered ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.2)"}`,
+          background: checked ? "#8B6EAD" : "transparent",
         }}>{checked ? "✓" : ""}</span>
-        <span style={{ fontSize: 9.5, fontFamily: "monospace", color: "rgba(255,255,255,0.3)", overflow: "hidden" }}>{it.code.replace(/^(gb|be):/, "")}</span>
+        <span style={{ fontSize: 11, fontFamily: "monospace", color: "rgba(255,255,255,0.3)", overflow: "hidden" }}>{it.code.replace(/^(gb|be):/, "")}</span>
 
         <span style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-          <span style={{ fontSize: 11, color: hovered ? "#fff" : "rgba(255,255,255,0.7)", lineHeight: 1.25,
+          <span style={{ fontSize: 12, color: hovered ? "#fff" : "rgba(255,255,255,0.7)", lineHeight: 1.25,
             overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
             title={it.description}>{readableAssembly(it.description)}</span>
           <span style={{ display: "flex", gap: 3, overflow: "hidden", whiteSpace: "nowrap", alignItems: "center" }}>
@@ -548,39 +585,39 @@ function LineItemPicker({
               const bal = tag === "Balanced";
               const c = bal ? "#E9B949" : "#2FB477";
               return (
-                <span key={tag} style={{ fontSize: 8.5, fontWeight: 800, color: c, background: `${c}24`,
+                <span key={tag} style={{ fontSize: 8.5, fontWeight: 700, color: c, background: `${c}24`,
                   border: `1px solid ${c}66`, borderRadius: 6, padding: "0 4px", flexShrink: 0 }}>★ {t(tag)}</span>
               );
             })}
             {worsens && (
-              <span style={{ fontSize: 8.5, fontWeight: 800, color: "#E2483B", background: "rgba(226,72,59,0.14)",
+              <span style={{ fontSize: 8.5, fontWeight: 700, color: "#E2483B", background: "rgba(226,72,59,0.14)",
                 border: "1px solid rgba(226,72,59,0.4)", borderRadius: 6, padding: "0 4px", flexShrink: 0 }}>▲ {t("raises energy")}</span>
             )}
             {improves && !tags.length && (
-              <span style={{ fontSize: 8.5, fontWeight: 700, color: "#4ECDC4", flexShrink: 0 }}>{t("improves")}</span>
+              <span style={{ fontSize: 8.5, fontWeight: 600, color: "#8B6EAD", flexShrink: 0 }}>{t("improves")}</span>
             )}
             {chips.map((c) => (
               <span key={c.label} style={{
-                fontSize: 8.5, fontWeight: 700, color: c.color, background: `${c.color}1e`,
+                fontSize: 8.5, fontWeight: 600, color: c.color, background: `${c.color}1e`,
                 border: `1px solid ${c.color}44`, borderRadius: 6, padding: "0 4px", flexShrink: 0,
               }}>{c.label}</span>
             ))}
           </span>
         </span>
 
-        <span style={{ fontSize: 10.5, fontWeight: 700, color: "rgba(255,255,255,0.5)", textAlign: "right" }}>
+        <span style={{ fontSize: 11.5, fontWeight: 600, color: "rgba(255,255,255,0.5)", textAlign: "right" }}>
           {(it as CatalogueAssembly).costMissing
             ? <span style={{ color: "rgba(255,255,255,0.3)", fontWeight: 600 }} title={t("No price in the materials catalogue")}>{t("price n/a")}</span>
             : `${fmtSEK(it.costSEK)}/${item.quantityKind === "area" ? "m²" : "st"}`}
         </span>
         <span style={{ textAlign: "right" }}>
           {ul && (
-            <span style={{ fontSize: 9, fontWeight: 700, color: worsens ? "#E2483B" : ul.color, background: `${worsens ? "#E2483B" : ul.color}22`, borderRadius: 7, padding: "1px 5px" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, color: worsens ? "#E2483B" : ul.color, background: `${worsens ? "#E2483B" : ul.color}22`, borderRadius: 7, padding: "1px 5px" }}>
               U {it.uValue}
             </span>
           )}
         </span>
-        <span style={{ fontSize: 9, fontWeight: 700, color: "#4A90E2", textAlign: "right" }}
+        <span style={{ fontSize: 11, fontWeight: 600, color: "#4A90E2", textAlign: "right" }}
           title={carbon.a1a3 != null
             ? `${t("{v} kg CO₂e/m² (A1–A5) = {a13} production (A1–A3) + {a45} transport & installation incl. waste (A4–A5).", { v: carbon.value, a13: carbon.a1a3, a45: String(carbon.a4a5) })} ${carbon.basis ?? ""}`
             : t("{v} kg CO₂e per unit (A1–A3, materials catalogue)", { v: carbon.value })}>
@@ -591,17 +628,39 @@ function LineItemPicker({
   };
 
   const SectionLabel = ({ children }: { children: ReactNode }) => (
-    <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", color: "rgba(255,255,255,0.35)", margin: "8px 2px 4px" }}>
+    <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase", color: "rgba(255,255,255,0.35)", margin: "8px 2px 4px" }}>
       {children}
     </div>
   );
 
+  // Column names, on the same grid as Row. Outside the scrolling list (so they
+  // stay put without an opaque background); the same scrollbar gutter on both
+  // keeps the right-hand columns aligned.
+  const unit = item.quantityKind === "area" ? "m²" : t("unit");
+  const ColumnHeader = (
+    <div style={{
+      display: "grid", overflowY: "hidden", scrollbarGutter: "stable",
+      gridTemplateColumns: "18px 34px minmax(0,1fr) 96px 58px 74px", gap: 8, alignItems: "end",
+      padding: "4px 10px 5px", borderBottom: "1px solid rgba(255,255,255,0.1)",
+      fontSize: 10, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase", color: "rgba(255,255,255,0.4)",
+    }}>
+      <span title={t("Tick to save as one of your configurations")}>✓</span>
+      <span title={t("Code in the materials catalogue")}>{t("Code")}</span>
+      <span>{t("Construction")}</span>
+      <span style={{ textAlign: "right" }} title={t("Material price per {unit}, after your supplier discount", { unit })}>{t("Price")} / {unit}</span>
+      <span style={{ textAlign: "right" }} title={t("Thermal transmittance of the whole construction, W/m²K — lower is better")}>{t("U-value")}</span>
+      <span style={{ textAlign: "right" }} title={t("Embodied carbon per {unit}, kg CO₂e. Sweden: production, transport and installation (A1–A5); elsewhere production only (A1–A3).", { unit })}>{t("Carbon")} / {unit}</span>
+    </div>
+  );
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", maxHeight: 320, overflowY: "auto", overflowX: "hidden" }}>
+    <div>
+    {ColumnHeader}
+    <div style={{ display: "flex", flexDirection: "column", maxHeight: 320, overflowY: "auto", overflowX: "hidden", scrollbarGutter: "stable" }}>
       {baselineU != null && (
-        <div style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", margin: "0 2px 4px", lineHeight: 1.5 }}>
+        <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", margin: "0 2px 4px", lineHeight: 1.5 }}>
           {t("This building's current {part} ≈", { part: t(item.label).toLowerCase() })} <strong style={{ color: "#fff" }}>U {baselineU.toFixed(2)}</strong>.
-          {" "}<span style={{ color: "#4ECDC4" }}>{t("Lower U = better.")}</span>{" "}
+          {" "}<span style={{ color: "#8B6EAD" }}>{t("Lower U = better.")}</span>{" "}
           <span style={{ color: "#E2483B" }}>{t("Red rows are worse than what's already there.")}</span>
         </div>
       )}
@@ -613,6 +672,7 @@ function LineItemPicker({
       )}
       <SectionLabel>{t("All materials ({n})", { n: items.length })}</SectionLabel>
       <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>{rest.map(Row)}</div>
+    </div>
     </div>
   );
 }
@@ -668,7 +728,7 @@ function UkTierPicker({
   country?: "gb" | "be";
 }) {
   const isBE = country === "be";
-  const t = useT();
+  const t = useEngineT();
   if (!archetype && isBE) {
     return (
       <div style={{ borderRadius: 12, padding: "14px 16px", background: "rgba(232,136,12,0.1)", border: "1px solid rgba(232,136,12,0.25)" }}>
@@ -693,21 +753,21 @@ function UkTierPicker({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ borderRadius: 10, padding: "10px 14px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
-        <div style={{ fontSize: 10, fontWeight: 700, color: "rgba(255,255,255,0.35)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ fontSize: 11, fontWeight: 600, color: "rgba(255,255,255,0.35)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}>
           <span>{t("As-built (TABULA {type}, {period}) - matched from building 1", { type: archetype.type_label, period: archetype.period_label })}{buildingCount > 1 ? ` ${t("of {n}", { n: buildingCount })}` : ""}</span>
-          <span style={{ color: eraColor, background: `${eraColor}22`, padding: "1px 7px", borderRadius: 8, fontWeight: 700, textTransform: "none", letterSpacing: 0 }}>
+          <span style={{ color: eraColor, background: `${eraColor}22`, padding: "1px 7px", borderRadius: 8, fontWeight: 600, textTransform: "none", letterSpacing: 0 }}>
             {eraLabel}
           </span>
         </div>
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
           {(["u_wall", "u_roof", "u_window", "u_floor"] as const).map((k) => (
             archetype.as_built[k] != null && (
-              <span key={k} style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>
+              <span key={k} style={{ fontSize: 12, color: "rgba(255,255,255,0.5)" }}>
                 {k.replace("u_", "U-")}: <b style={{ color: "rgba(255,255,255,0.8)" }}>{archetype.as_built[k]}</b>
               </span>
             )
           ))}
-          <span style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>
+          <span style={{ fontSize: 12, color: "rgba(255,255,255,0.5)" }}>
             {t("TABULA estimate:")} <b style={{ color: "rgba(255,255,255,0.8)" }}>{archetype.as_built.kwh_m2_yr} kWh/m²/yr</b>
           </span>
         </div>
@@ -737,21 +797,21 @@ function UkTierPicker({
                 border: `2px solid ${checked ? color : "rgba(255,255,255,0.2)"}`,
                 background: checked ? color : "transparent",
               }} />
-              <span style={{ fontSize: 13, fontWeight: 700, color: checked ? "#fff" : "rgba(255,255,255,0.75)" }}>{t(label)}</span>
+              <span style={{ fontSize: 13, fontWeight: 600, color: checked ? "#fff" : "rgba(255,255,255,0.75)" }}>{t(label)}</span>
             </div>
             <div style={{ display: "flex", gap: 14, flexWrap: "wrap", paddingLeft: 23 }}>
               {(["u_wall", "u_roof", "u_window", "u_door"] as const).map((k) => (
                 tier[k] != null && (
-                  <span key={k} style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>
+                  <span key={k} style={{ fontSize: 12, color: "rgba(255,255,255,0.5)" }}>
                     {k.replace("u_", "U-")}: <b style={{ color: "rgba(255,255,255,0.8)" }}>{tier[k]}</b>
                   </span>
                 )
               ))}
-              <span style={{ fontSize: 11, color: "#4A90E2" }}>
+              <span style={{ fontSize: 12, color: "#4A90E2" }}>
                 {t("TABULA estimate:")} <b>{tier.kwh_m2_yr} kWh/m²/yr</b>
               </span>
               {estCost != null && estCarbon != null && (
-                <span style={{ fontSize: 11, color: "#E8880C" }}>
+                <span style={{ fontSize: 12, color: "#E8880C" }}>
                   ~{fmtGBP(estCost)} · ~{estCarbon.toLocaleString("en-GB")} kg CO₂e <i>({t("building 1")}, {UK_COST_PRICE_BASIS})</i>
                 </span>
               )}
@@ -759,7 +819,7 @@ function UkTierPicker({
             {est && est.lines.length > 0 && (
               <div style={{ paddingLeft: 23, marginTop: 5, display: "flex", flexDirection: "column", gap: 1 }}>
                 {est.lines.map((l) => (
-                  <span key={l.element} style={{ fontSize: 10, color: "rgba(255,255,255,0.4)" }}>
+                  <span key={l.element} style={{ fontSize: 11, color: "rgba(255,255,255,0.4)" }}>
                     {l.element}: {l.measure}
                     {l.quantityM2 != null ? ` · ${Math.round(l.quantityM2).toLocaleString("en-GB")} m²` : ""}
                     {l.costGbp != null ? ` · ${fmtGBP(l.costGbp)}` : ""}
@@ -773,12 +833,12 @@ function UkTierPicker({
         );
       })}
       {isBE ? (
-      <p style={{ fontSize: 10, color: "rgba(255,255,255,0.3)", margin: 0 }}>
+      <p style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", margin: 0 }}>
         {t("TABULA Belgium (VITO): standard = upgrade towards EPBD new-build requirements, ambitious = towards a low-energy standard. No open Belgian retrofit cost dataset is wired in yet, so packages show no cost.")}
         {" "}{t("The energy columns below come from an EnergyPlus simulation using this tier's U-values, applied to every selected building.")}
       </p>
       ) : (
-      <p style={{ fontSize: 10, color: "rgba(255,255,255,0.3)", margin: 0 }}>
+      <p style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", margin: 0 }}>
         {UK_COST_CARBON_SOURCE_NOTE} {t("Quantities come from the building's footprint, wall area and window-to-wall ratio.")}
         {" "}{t("The energy columns below come from an EnergyPlus simulation using this tier's U-values, applied to every selected building.")}
       </p>
@@ -791,7 +851,7 @@ function UkTierPicker({
 export default function RenovationSimulator() {
   const navigate = useNavigate();
   const { project, setProject } = useWizardStore();
-  const t = useT();
+  const t = useEngineT();
 
   const isUK = project.country === "United Kingdom";
   // Belgium reuses the UK's TABULA-tier flow; UK-only parts (DESNZ £, tariffs,
@@ -805,9 +865,10 @@ export default function RenovationSimulator() {
      façade condition + characteristics + potential) so EPSM runs — and results
      list — the highest-priority buildings first. */
   const buildings = useMemo(() => {
-    if (project.lookedUpBuildings.length > 0) return project.lookedUpBuildings;
-    if (project.lookedUpBuilding) return [project.lookedUpBuilding];
+    // The Step 2 table wins (it holds the selection and edits), as in Step 3.
     const rows = project.bboxRows;
+    if (!rows.length && project.lookedUpBuildings.length > 0) return project.lookedUpBuildings;
+    if (!rows.length && project.lookedUpBuilding) return [project.lookedUpBuilding];
     if (rows.length <= 1) return rows;
     const keys = makeBuildingKeys(rows);
     const items = rows.map((row, i) => ({ row, key: keys[i]!, label: row.address || `Building ${i + 1}` }));
@@ -834,7 +895,8 @@ export default function RenovationSimulator() {
      ones Step 2 stored facadeDefects / buildingHistory under, so they are made
      over the same list in the same order (bboxRows, else the address lookups). */
   const recBuildings = useMemo<RecBuilding[]>(() => {
-    const lookups = project.lookedUpBuildings.length > 0 ? project.lookedUpBuildings
+    const lookups = project.bboxRows.length ? []
+      : project.lookedUpBuildings.length > 0 ? project.lookedUpBuildings
       : project.lookedUpBuilding ? [project.lookedUpBuilding] : [];
     const source: (BuildingLookup | BuildingRecord)[] = lookups.length ? lookups : project.bboxRows;
     const keys = makeBuildingKeys(lookups.length
@@ -866,10 +928,13 @@ export default function RenovationSimulator() {
 
   const editsByLatLon = useMemo(
     () => new Map(shortlisted.flatMap((b) => {
-      const e = (b as BuildingRecord).user_edits;
+      // Table rows carry their edits; buildings from the Step 1 lookups keep the
+      // Step 3 inputs-panel edits under their key in project.buildingEdits.
+      const e = (b as BuildingRecord).user_edits
+        ?? project.buildingEdits?.[recKeyByLatLon.get(`${b.lat},${b.lon}`) ?? ""];
       return e ? [[`${b.lat},${b.lon}`, e] as const] : [];
     })),
-    [shortlisted],
+    [shortlisted, project.buildingEdits, recKeyByLatLon],
   );
 
   const componentRecs = useMemo(
@@ -908,7 +973,7 @@ export default function RenovationSimulator() {
       const g = resolveBuildingGeometry(b);
       if (!g) return null;
       const key = recKeyByLatLon.get(`${b.lat},${b.lon}`);
-      const rec = key ? recordedUForSimulation(project.buildingHistory?.[key]) : undefined;
+      const rec = key ? recordedUForSimulation(project.buildingHistory?.[key], "use_cat" in b ? b.use_cat : b.building_use) : undefined;
       if (!rec) return g;
       const cur = g.currentU ?? { wall: null, roof: null, win: null, floor: null };
       return {
@@ -981,6 +1046,22 @@ export default function RenovationSimulator() {
   // visible to the second invocation.
   const initializedRef = useRef(false);
   const pollHandles = useRef<Record<string, ReturnType<typeof setInterval>>>({});
+  /* At most MAX_PARALLEL_SUBMITS batches in flight (2026-11-27). The RC model
+     runs inside the one backend process, so 15 batches at once are not faster
+     than 2 at a time (8 parallel: ~40 s each vs ~9 s alone) - they only pile up
+     long requests in the browser, which then starts rejecting the status polls
+     and the packages were marked failed although every run had finished. */
+  const submitSlots = useRef<{ active: number; queue: (() => void)[] }>({ active: 0, queue: [] });
+  const acquireSubmitSlot = () => new Promise<void>((resolve) => {
+    const s = submitSlots.current;
+    if (s.active < MAX_PARALLEL_SUBMITS) { s.active++; resolve(); }
+    else s.queue.push(() => { s.active++; resolve(); });
+  });
+  const releaseSubmitSlot = () => {
+    const s = submitSlots.current;
+    s.active = Math.max(0, s.active - 1);
+    s.queue.shift()?.();
+  };
 
   const packages = project.renovationCalcPackages;
 
@@ -990,7 +1071,16 @@ export default function RenovationSimulator() {
   // Which buildings a package is built for: every building in the Step 3
   // shortlist, or one of them. Chosen in 4.1 next to the assemblies, because it
   // changes what the quantities and costs below refer to.
-  const [targetIdx, setTargetIdx] = useState<number | "all">("all");
+  const [targetIdx, setTargetIdxRaw] = useState<number | "all">("all");
+  /* Packages are designed one building at a time by default (2026-11-24): a
+     single "all buildings" package was optimised on the first building only,
+     so a 1960s block and a 2000s house got the same recommendation. "All
+     buildings" stays available as a shortcut. Large shortlists start on "all"
+     so nobody has to click through dozens of buildings. */
+  const targetTouched = useRef(false);
+  const setTargetIdx = (v: number | "all") => { targetTouched.current = true; setTargetIdxRaw(v); };
+  // Default changed 2026-11-24 (user request): "Same package for all" is
+  // selected first; designing one building at a time is a click away.
 
   /* Saved build-ups are per building: the assemblies that suit a 1960s block are
      not the ones that suit its neighbour, and a single shared list meant
@@ -1011,15 +1101,32 @@ export default function RenovationSimulator() {
      object, so the Pareto front was re-requested (after a 450 ms debounce) on
      each render, making the curve slow to settle and the Run button feel like it
      needed several clicks while the tree re-rendered underneath it. */
+  /* A building with no build-ups of its own starts from the ones already saved
+     (for all buildings, else for another building), so moving to the next
+     building does not mean picking every material again. Its first edit makes
+     them its own copy. The optimiser still runs on THIS building's areas,
+     U-values and baseline, so the recommendation differs per building. */
+  const inheritedFrom = (prev: Record<string, ComponentConfig[]>, key: string): string | null => {
+    if (key === "all" || (prev[key]?.length ?? 0) > 0) return null;
+    if ((prev.all?.length ?? 0) > 0) return "all";
+    return Object.keys(prev).find((k) => k !== key && (prev[k]?.length ?? 0) > 0) ?? null;
+  };
+  const configsSource = inheritedFrom(configsByBuilding, cfgKey);
   const configs = useMemo(
-    () => configsByBuilding[cfgKey] ?? EMPTY_CONFIGS,
-    [configsByBuilding, cfgKey],
+    () => configsByBuilding[cfgKey]?.length ? configsByBuilding[cfgKey]!
+      : configsSource ? configsByBuilding[configsSource]! : EMPTY_CONFIGS,
+    [configsByBuilding, cfgKey, configsSource],
   );
   const setConfigs = (updater: ComponentConfig[] | ((prev: ComponentConfig[]) => ComponentConfig[])) =>
-    setConfigsByBuilding((prev) => ({
-      ...prev,
-      [cfgKey]: typeof updater === "function" ? updater(prev[cfgKey] ?? []) : updater,
-    }));
+    setConfigsByBuilding((prev) => {
+      const src = inheritedFrom(prev, cfgKey);
+      const cur = prev[cfgKey]?.length ? prev[cfgKey]! : src ? prev[src]! : [];
+      const next = typeof updater === "function" ? updater(cur) : updater;
+      // A no-op update (e.g. the carbon refresh below finding nothing to change)
+      // must not turn inherited build-ups into this building's own copy.
+      if (next === cur) return prev;
+      return { ...prev, [cfgKey]: next };
+    });
   type GeoEntry = { g: ResolvedBuildingGeometry; idx: number };
   const allEntries: GeoEntry[] = useMemo(() => geometries.map((g, i) => ({ g, idx: i })), [geometries]);
   const targetEntries: GeoEntry[] = targetIdx === "all" ? allEntries : (geometries[targetIdx] ? [{ g: geometries[targetIdx]!, idx: targetIdx }] : allEntries);
@@ -1033,7 +1140,12 @@ export default function RenovationSimulator() {
   const pollBatch = useCallback((packageId: string, batchId: string) => {
     stopPoll(packageId);
     let consecutiveErrors = 0;
+    // One status request at a time per package: a 1 s interval that fired
+    // regardless stacked hundreds of pending requests while the backend was busy.
+    let inFlight = false;
     const tick = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const status = await api.simulationBatchStatus(batchId);
         consecutiveErrors = 0;
@@ -1068,25 +1180,30 @@ export default function RenovationSimulator() {
         if (status.buildings.every((b) => b.status !== "queued" && b.status !== "running")) {
           stopPoll(packageId);
         }
-      } catch {
+      } catch (err) {
         // A hiccup or two is normal and worth riding out, but a batch the
         // backend no longer knows about (404 after the sim database was reset)
         // never recovers - polling it forever just spins the Status column with
         // no way for the user to tell anything is wrong. Surface it instead.
+        // A 404 means the batch is gone (Retry re-runs it); anything else is a
+        // connection problem and Retry reconnects to the same batch.
         if (++consecutiveErrors >= 5) {
           stopPoll(packageId);
+          const gone = /^API 404/.test((err as Error)?.message ?? "");
           setProject({
             renovationCalcPackages: useWizardStore.getState().project.renovationCalcPackages.map((p) =>
               p.id !== packageId ? p : {
                 ...p,
                 buildings: p.buildings.map((b) => isBuildingSettled(b) ? b : {
                   ...b, status: "failed" as const,
-                  error: b.error ?? translate("Lost contact with this simulation batch - re-run it."),
+                  error: translate(gone ? BATCH_GONE_MSG : LOST_CONTACT_MSG),
                 }),
               }
             ),
           });
         }
+      } finally {
+        inFlight = false;
       }
     };
     tick();
@@ -1095,6 +1212,14 @@ export default function RenovationSimulator() {
   }, [stopPoll]);
 
   const submitBatch = useCallback(async (packageId: string, overrides: Record<string, number>, packageLabel: string | undefined, entries: GeoEntry[]) => {
+    // Waiting for a free slot counts as queued, so the row spins and the
+    // progress banner counts it, instead of reading "not run".
+    setProject({
+      renovationCalcPackages: useWizardStore.getState().project.renovationCalcPackages.map((p) =>
+        p.id === packageId ? { ...p, buildings: p.buildings.map((b) => ({ ...b, status: "queued" as const, error: null })) } : p
+      ),
+    });
+    await acquireSubmitSlot();
     try {
       // Which components this package replaces (windows; "replace"-mode build-ups),
       // read from the package itself - every caller stores it before submitting.
@@ -1107,7 +1232,8 @@ export default function RenovationSimulator() {
         // simulated on top of them (the backend applies a package's own U last).
         buildings: entries.map(({ g }) => {
           const key = recKeyByLatLon.get(`${g.lat},${g.lon}`);
-          const recorded = key ? recordedUForSimulation(useWizardStore.getState().project.buildingHistory?.[key]) : undefined;
+          const st = useWizardStore.getState().project;
+          const recorded = key ? recordedUForSimulation(st.buildingHistory?.[key], useCatAt(st, g.lat, g.lon)) : undefined;
           // Step 2 table corrections (floors, height, U-values …) for this building.
           const edits = editsByLatLon.get(`${g.lat},${g.lon}`);
           return { lat: g.lat, lon: g.lon, address: g.address,
@@ -1138,6 +1264,8 @@ export default function RenovationSimulator() {
             : p
         ),
       });
+    } finally {
+      releaseSubmitSlot();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geometries, isUK, isBE, pollBatch]);
@@ -1166,20 +1294,30 @@ export default function RenovationSimulator() {
     // re-submit a new EPSM batch. Match by position (Step 3 iterates the same
     // geometry list in the same order).
     const step3 = useWizardStore.getState().project.renovationBaselineResults;
-    if (step3 && step3.length === geometries.length) {
+    // Matched by COORDINATES, not position: Step 3's list is not always in the
+    // geometry order (incremental runs merge rows), and a positional match gave
+    // a building its neighbour's baseline (16A showed 12A's 140.5 instead of
+    // its own 117.4). Position is only the fallback for rows without coordinates.
+    const step3For = (g: ResolvedBuildingGeometry, idx: number) =>
+      step3?.find((r) => r.lat != null && r.lon != null && Math.abs(r.lat - g.lat) < 1e-6 && Math.abs(r.lon - g.lon) < 1e-6)
+      ?? (step3?.some((r) => r.lat != null) ? undefined : step3?.[idx]);
+    if (step3 && step3.length === geometries.length && entries.every(({ g, idx }) => step3For(g, idx))) {
       const pkg: RenovationCalcPackage = {
         id: "baseline", name: "Baseline (as-built)", color: "rgba(255,255,255,0.4)", isBaseline: true,
         selections: {}, batchId: null,
-        buildings: entries.map(({ g, idx }) => ({
-          address: g.address ?? `Building ${idx + 1}`,
-          lat: g.lat, lon: g.lon,
-          status: "completed" as const,
-          heatingKwhM2Yr: step3[idx]?.heating ?? null,
-          coolingKwhM2Yr: step3[idx]?.cooling ?? null,
-          totalKwhM2Yr: step3[idx]?.energyUse ?? null,
-          floorAreaM2: step3[idx]?.heatedAreaM2 ?? null,
-          costSEK: null, carbonKgCO2e: null, error: null,
-        })),
+        buildings: entries.map(({ g, idx }) => {
+          const r = step3For(g, idx);
+          return {
+            address: g.address ?? `Building ${idx + 1}`,
+            lat: g.lat, lon: g.lon,
+            status: "completed" as const,
+            heatingKwhM2Yr: r?.heating ?? null,
+            coolingKwhM2Yr: r?.cooling ?? null,
+            totalKwhM2Yr: r?.energyUse ?? null,
+            floorAreaM2: r?.heatedAreaM2 ?? null,
+            costSEK: null, carbonKgCO2e: null, error: null,
+          };
+        }),
       };
       setProject({ renovationCalcPackages: [...useWizardStore.getState().project.renovationCalcPackages.filter((p) => p.id !== "baseline"), pkg] });
       return true;
@@ -1237,11 +1375,25 @@ export default function RenovationSimulator() {
     // exist by now, otherwise a fresh EPSM batch.
     const stranded = baseline != null && baseline.batchId === null
       && baseline.buildings.some((b) => b.totalKwhM2Yr == null && b.status !== "failed");
-    if (!baseline || stranded) {
+    // A baseline copied from Step 3 (no batch of its own) is re-copied on every
+    // visit, so one seeded by the old positional match corrects itself.
+    if (!baseline || stranded || baseline.batchId === null) {
       // Reusing Step 3's finished numbers is free; STARTING a batch is not, and
       // must never happen just because the page was opened. The fallback that
       // submits one now sits behind the explicit "Run baseline" button below.
       seedBaselineFromStep3();
+    }
+    // A package still waiting for a submit slot when the page was left was never
+    // sent: show it as not run (its Simulate / retry button) instead of a
+    // spinner nothing will ever stop.
+    const waiting = useWizardStore.getState().project.renovationCalcPackages
+      .filter((p) => !p.isBaseline && !p.batchId && p.buildings.some(isBuildingRunning));
+    if (waiting.length) {
+      const ids = new Set(waiting.map((p) => p.id));
+      setProject({
+        renovationCalcPackages: useWizardStore.getState().project.renovationCalcPackages.map((p) =>
+          ids.has(p.id) ? { ...p, buildings: p.buildings.map((b) => isBuildingRunning(b) ? { ...b, status: "idle" as const } : b) } : p),
+      });
     }
     // Resume polling for every package with a live batch that has not settled.
     // Keyed on "not settled" rather than "queued || running" so a package left
@@ -1551,7 +1703,7 @@ export default function RenovationSimulator() {
   const activeCombos = packageCombosList.filter((c) => !excludedCombos.has(comboKey(c)));
 
   /* ── add a new package ─────────────────────────────────────────────────── */
-  const PACKAGE_COLORS = ["var(--brand)", "#4ECDC4", "#E8880C", "#2FB477", "#F97316", "#5FA5FF"];
+  const PACKAGE_COLORS = ["#721CB8", "#4ECDC4", "#E8880C", "#2FB477", "#F97316", "#5FA5FF"];
 
   // Short material label for auto-naming, e.g. "300 blown glass wool".
   function matShort(it?: WikellsItem): string {
@@ -1646,7 +1798,7 @@ export default function RenovationSimulator() {
             ...(c.mode ? { mode: c.mode } : {}),
           } as RenovationCalcSelection]),
         );
-        const name = `${combo.map((c) => c.name).join(" + ")} · ${b.label}`;
+        const name = `${cleanPkgName(combo.map((c) => c.name).join(" + "))} · ${b.label}`;
         newPkgs.push({
           id: `pkg-${stamp}-${seq}-${Math.round(Math.random() * 1e6)}`,
           name, color: PACKAGE_COLORS[seq % PACKAGE_COLORS.length]!, isBaseline: false,
@@ -1687,6 +1839,24 @@ export default function RenovationSimulator() {
     };
   }
 
+  /** The package selection for one saved build-up. A layer-composed build-up
+   *  passes its computed U through customUValue (replacing the catalogue U in
+   *  the model); a catalogue assembly ADDED to the existing construction passes
+   *  the combined U. */
+  function selectionForConfig(cfg: ComponentConfig): RenovationCalcSelection {
+    return {
+      wikellsCode: cfg.wikellsCode ?? "",
+      quantity: 0,
+      configId: cfg.id,
+      ...(cfg.source === "layers" && cfg.uValue != null
+        ? { customUValue: cfg.uValue, customLabel: cfg.name, layers: cfg.layers }
+        : cfg.source === "catalogue" && cfg.mode === "add" && cfg.uValue != null
+          ? { customUValue: cfg.uValue }
+          : {}),
+      ...(cfg.mode ? { mode: cfg.mode } : {}),
+    } as RenovationCalcSelection;
+  }
+
   /** onlyNew: submit just the designed combinations that have no run yet
    *  (the Results view's button), instead of re-running all of them. */
   function simulateConfiguredPackages(onlyNew = false) {
@@ -1712,7 +1882,7 @@ export default function RenovationSimulator() {
           ...(cfg.mode ? { mode: cfg.mode } : {}),
         };
       });
-      const name = combo.map((c) => c.name).join(" + ") + targetSuffix();
+      const name = cleanPkgName(combo.map((c) => c.name).join(" + ")) + targetSuffix();
       const color = PACKAGE_COLORS[(existing + k) % PACKAGE_COLORS.length]!;
       const buildingRows = makeBuildingRows(targetEntries, (g, i) => configsCostCarbon(combo, g, i));
       return {
@@ -1766,6 +1936,19 @@ export default function RenovationSimulator() {
 
   function retryPackage(pkg: RenovationCalcPackage) {
     if (geometries.length === 0) return;
+    // The batch itself finished (or is still running) and only the page lost
+    // track of it: pick the results up again instead of simulating twice.
+    const lost = new Set([translate(LOST_CONTACT_MSG), translate(LEGACY_LOST_MSG), LEGACY_LOST_MSG]);
+    if (pkg.batchId && pkg.buildings.some((b) => b.status === "failed")
+        && pkg.buildings.every((b) => b.status !== "failed" || lost.has(b.error ?? ""))) {
+      setProject({
+        renovationCalcPackages: useWizardStore.getState().project.renovationCalcPackages.map((p) =>
+          p.id === pkg.id ? { ...p, buildings: p.buildings.map((b) => b.status === "failed" ? { ...b, status: "queued" as const, error: null } : b) } : p
+        ),
+      });
+      pollBatch(pkg.id, pkg.batchId);
+      return;
+    }
     let overrides: Record<string, number> = {};
     if (isUK || isBE) {
       const sel = pkg.selections[UK_TIER_SELECTIONS_KEY];
@@ -1825,30 +2008,94 @@ export default function RenovationSimulator() {
     const p = ukBlend.price;
     setRegretPrices([0.5, 1, 2].map((m) => Math.round(p * m * 100) / 100));
   }, [ukBlend]);
+  const floorAreaOf = (g: ResolvedBuildingGeometry) => (g.footprintM2 ?? 0) * Math.max(1, Math.round((g.height ?? 3.2) / 3.2));
   const totalFloorAreaM2 = useMemo(
-    () => geometries.reduce((a, g) => a + (g.footprintM2 ?? 0) * Math.max(1, Math.round((g.height ?? 3.2) / 3.2)), 0),
+    () => geometries.reduce((a, g) => a + floorAreaOf(g), 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [geometries],
   );
+  /** Floor area of just the buildings a package covers (a one-building package
+   *  must not be charged the energy bill of the whole portfolio). */
+  const areaOfPkg = (pkg: RenovationCalcPackage) => pkg.buildings.reduce((a, b) => {
+    const g = geometries.find((x) => Math.abs(x.lat - b.lat) < 1e-6 && Math.abs(x.lon - b.lon) < 1e-6);
+    return a + (g ? floorAreaOf(g) : 0);
+  }, 0);
+  /** The as-built baseline over the same buildings as a package — a package for
+   *  one building is compared with THAT building, not the portfolio average. */
+  const baselineAggFor = (pkg: RenovationCalcPackage) => {
+    if (!baselinePkg) return null;
+    if (pkg.isBaseline || pkg.buildings.length === baselinePkg.buildings.length) return baselineAgg;
+    const rows = baselinePkg.buildings.filter((b) => pkg.buildings.some((x) => Math.abs(x.lat - b.lat) < 1e-6 && Math.abs(x.lon - b.lon) < 1e-6));
+    return rows.length ? pkgAggregate({ ...baselinePkg, buildings: rows }) : baselineAgg;
+  };
+  /* Packages whose build-ups have since been removed in Materials & packages.
+     They stayed in the project (and in every table and chart) after the user
+     narrowed the build-ups down, so the results never "updated". A package is
+     stale when one of its build-ups is no longer saved for the building(s) it
+     was made for; packages without build-up ids (UK tiers, older runs) and any
+     package chosen for a building are always kept. */
+  const effectiveConfigsFor = (key: string) => {
+    const src = inheritedFrom(configsByBuilding, key);
+    return configsByBuilding[key]?.length ? configsByBuilding[key]! : src ? configsByBuilding[src]! : [];
+  };
+  const chosenIds = new Set(Object.values(saved));
+  /** Out of sync with 4.1: it uses a part that is no longer ticked, or a
+   *  build-up that is no longer saved for its building(s). */
+  const inScopeKeys = new Set(lineItems.map((li) => li.key));
+  const isOutOfSync = (p: RenovationCalcPackage) => {
+    if (p.isBaseline) return false;
+    const keys = Object.keys(p.selections).filter((k) => k !== UK_TIER_SELECTIONS_KEY);
+    if (keys.some((k) => !inScopeKeys.has(k))) return true;
+    const ids = Object.values(p.selections).map((s) => s.configId).filter((x): x is string => !!x);
+    if (!ids.length) return false;
+    const key = p.buildings.length === geometries.length ? "all"
+      : String(geometries.findIndex((g) => Math.abs(g.lat - p.buildings[0]!.lat) < 1e-6 && Math.abs(g.lon - p.buildings[0]!.lon) < 1e-6));
+    const live = new Set(effectiveConfigsFor(key).map((c) => c.id));
+    return ids.some((id) => !live.has(id));
+  };
+  // Hidden when out of sync - except a package chosen for a building, which
+  // stays (flagged) so a choice never silently disappears.
+  const isStalePkg = (p: RenovationCalcPackage) => !chosenIds.has(p.id) && isOutOfSync(p);
+  const stalePackages = packages.filter(isStalePkg);
+  const livePackages = stalePackages.length ? packages.filter((p) => !isStalePkg(p)) : packages;
+
+  /* The price-scenario comparison is for the building(s) being designed for:
+     their own baseline, and every package that covers them cut down to their
+     rows. It used to put one-building packages next to the all-building
+     baseline, which made them look far better than they are. */
+  const regretTargetIdx = useMemo(
+    () => (targetIdx === "all" ? geometries.map((_, i) => i) : geometries[targetIdx] ? [targetIdx] : []),
+    [targetIdx, geometries]);
+  const regretAreaM2 = regretTargetIdx.reduce((a, i) => a + floorAreaOf(geometries[i]!), 0);
   const regretOptions = useMemo<RegretOptionInput[]>(() => {
-    const base = baselineAgg?.avgTotalKwhM2Yr;
-    if (base == null) return [];
+    if (!baselinePkg || !regretTargetIdx.length) return [];
+    const near = (b: { lat: number; lon: number }, i: number) =>
+      Math.abs(b.lat - geometries[i]!.lat) < 1e-6 && Math.abs(b.lon - geometries[i]!.lon) < 1e-6;
+    const rowsFor = (p: RenovationCalcPackage) => regretTargetIdx.map((i) => p.buildings.find((b) => near(b, i)));
+    const baseRows = rowsFor(baselinePkg);
+    if (baseRows.some((r) => r?.totalKwhM2Yr == null)) return [];
+    const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const base = avg(baseRows.map((r) => r!.totalKwhM2Yr!));
     const opts: RegretOptionInput[] = [{ id: "baseline", label: t("Keep as-built (do nothing)"), energyKwhM2: base, investmentSek: 0, isBaseline: true }];
-    for (const p of packages) {
+    for (const p of livePackages) {
       if (p.isBaseline) continue;
-      const agg = pkgAggregate(p);
-      if (agg.avgTotalKwhM2Yr == null) continue; // only options that have an energy result
-      // Per baseline m² (a vertical extension's rate covers more floor area).
-      const scale = agg.floorAreaM2 && baselineAgg?.floorAreaM2 ? agg.floorAreaM2 / baselineAgg.floorAreaM2 : 1;
+      const rows = rowsFor(p);
+      if (rows.some((r) => r?.totalKwhM2Yr == null)) continue; // must cover them all, with a result
+      const energy = avg(rows.map((r) => r!.totalKwhM2Yr!));
+      // Per baseline m² - only a new storey adds floor area.
+      const ext = Object.keys(p.selections).some((k) => k.startsWith("VertExt::"));
+      const pa = rows.reduce((s, r) => s + (r!.floorAreaM2 ?? 0), 0), ba = baseRows.reduce((s, r) => s + (r!.floorAreaM2 ?? 0), 0);
+      const scale = ext && pa > 0 && ba > 0 ? pa / ba : 1;
       // Investment over the study period = upfront + discounted replacements (B4).
-      const idx = p.buildings.map((b) => geometries.findIndex((g) => g.lat === b.lat && g.lon === b.lon)).filter((i) => i >= 0);
-      opts.push({ id: p.id, label: p.name, energyKwhM2: agg.avgTotalKwhM2Yr * scale,
-        investmentSek: (agg.totalCostSEK ?? 0) + replacementsOf(p.selections, idx).cost });
+      opts.push({ id: p.id, label: cleanPkgName(p.name, targetIdx === "all" ? undefined : geometries[targetIdx]?.address ?? undefined),
+        energyKwhM2: energy * scale,
+        investmentSek: rows.reduce((s, r) => s + (r!.costSEK ?? 0), 0) + replacementsOf(p.selections, regretTargetIdx).cost });
     }
     return opts;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [packages, baselineAgg?.avgTotalKwhM2Yr, baselineAgg?.floorAreaM2, geometries, configs, lineItems]);
+  }, [livePackages, baselinePkg, regretTargetIdx, geometries, configs, lineItems]);
   const regretResult = useMemo(() => {
-    if (regretOptions.length < 2 || baselineAgg?.avgTotalKwhM2Yr == null || totalFloorAreaM2 <= 0) return null;
+    if (regretOptions.length < 2 || regretAreaM2 <= 0) return null;
     if (isUK && !ukBlend) return null;
     if (isBE) return null;
     const scenarios = [
@@ -1858,14 +2105,14 @@ export default function RenovationSimulator() {
     ];
     const af = annuityFactor(assumptionValue(isUK ? "UK" : "SE", "discount_rate") ?? 0.03, STUDY_PERIOD_YR);
     const res = computeRegret(regretOptions, scenarios,
-      { baselineEnergyKwhM2: baselineAgg.avgTotalKwhM2Yr, totalFloorAreaM2, annuityFactor: af }, regretAlpha, STUDY_PERIOD_YR, "");
+      { baselineEnergyKwhM2: regretOptions[0]!.energyKwhM2, totalFloorAreaM2: regretAreaM2, annuityFactor: af }, regretAlpha, STUDY_PERIOD_YR, "");
     if (!isUK || !ukBlend) return res;
     return {
       ...res, currency: "GBP" as const,
       priceBasis: t("Blended £/kWh: {pct}% of baseline energy is heating at the gas price (£{gas}/kWh), the rest at electricity (£{elec}/kWh) — Ofgem price cap, {zone}. Package costs are 2020 prices, ex VAT.",
         { pct: Math.round(ukBlend.share * 100), gas: ukBlend.gas, elec: ukBlend.elec, zone: ukTariffs?.zone ?? "Yorkshire" }),
     };
-  }, [isUK, isBE, ukBlend, ukTariffs?.zone, regretOptions, baselineAgg?.avgTotalKwhM2Yr, totalFloorAreaM2, regretPrices, regretAlpha]);
+  }, [isUK, isBE, ukBlend, ukTariffs?.zone, regretOptions, regretAreaM2, regretPrices, regretAlpha]);
   const regretCurrentPrice = isUK ? (ukBlend?.price ?? 0) : (livePriceSek ?? assumptionValue("SE", "energy_price") ?? 0.8);
   // Persist the result and its inputs (incl. the user's prices + alpha) so they
   // survive reloads. Only when the content changes, to avoid store loops.
@@ -1875,7 +2122,7 @@ export default function RenovationSimulator() {
     const af = annuityFactor(assumptionValue(isUK ? "UK" : "SE", "discount_rate") ?? 0.03, STUDY_PERIOD_YR);
     const inputs = {
       options: regretOptions,
-      config: { baselineEnergyKwhM2: baselineAgg?.avgTotalKwhM2Yr ?? 0, totalFloorAreaM2, annuityFactor: af },
+      config: { baselineEnergyKwhM2: regretOptions[0]?.energyKwhM2 ?? 0, totalFloorAreaM2: regretAreaM2, annuityFactor: af },
       defaultPrices: regretPrices,
       currentPrice: regretCurrentPrice,
       currency: (isUK ? "GBP" : "SEK") as "SEK" | "GBP",
@@ -1898,6 +2145,21 @@ export default function RenovationSimulator() {
      already-resolved geometry, cost, carbon and EPSM baseline. The optimizer
      searches every combination on the fast physics; winners are validated in
      EPSM via validateOptimizerPick below. */
+  /* Components THIS building does not need (recommendation "ok": recent,
+     no defects, U already at the renovation target). The project-wide scope is
+     the union over all buildings, so without this every building was offered
+     every part. A part the user explicitly ticked stays in. */
+  const skipForBuilding = useMemo(() => {
+    if (targetIdx === "all") return new Set<string>();
+    const g = geometries[targetIdx];
+    const key = g ? recKeyByLatLon.get(`${g.lat},${g.lon}`) : undefined;
+    if (!key) return new Set<string>();
+    return new Set(componentRecs
+      .filter((r) => scopeOverrides[r.component] !== true && r.buildings.find((b) => b.key === key)?.level === "ok")
+      .map((r) => r.component));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetIdx, geometries, recKeyByLatLon, componentRecs, JSON.stringify(scopeOverrides)]);
+
   const optimizerInput = useMemo((): { input: { components: OptimizeComponentInput[]; params: OptimizeParams } | null; disabledReason?: string; note?: string } => {
     const repIdx = targetIdx === "all" ? 0 : targetIdx;
     // UK with no saved build-ups: the DESNZ measure set (installed costs). Once
@@ -1917,7 +2179,7 @@ export default function RenovationSimulator() {
         Windows: cur?.win ?? g.tabulaUWin ?? 2.8, Floor: cur?.floor ?? g.tabulaUFloor ?? 0.7,
       };
       const comps: OptimizeComponentInput[] = UK_OPT_COMPONENTS
-        .filter((k) => (opts[k] ?? []).length > 0 && areas[k] > 0)
+        .filter((k) => (opts[k] ?? []).length > 0 && areas[k] > 0 && !skipForBuilding.has(k))
         .map((k) => ({
           key: k, area_m2: Math.round(areas[k]), baseline_u: baseU[k]!,
           options: opts[k]!.map((o) => ({ code: `uk:${o.code}`, label: o.label, u_value: o.uValue, cost: o.costGbp, carbon: o.carbonKgCo2e,
@@ -1951,7 +2213,9 @@ export default function RenovationSimulator() {
     const comps: OptimizeComponentInput[] = [];
     const unpricedNames: string[] = [];
     let hasExtension = false;
+    const notNeeded: string[] = [];
     for (const li of lineItems) {
+      if (skipForBuilding.has(li.parentComponent)) { notNeeded.push(t(li.label)); continue; }
       // Vertical-extension items have no as-built U. They enter with U 0 on both
       // sides - cost and carbon counted, no change to the degree-day heat loss -
       // so extension packages can be listed and sent to EnergyPlus, which then
@@ -1989,6 +2253,9 @@ export default function RenovationSimulator() {
         : "",
       hasExtension
         ? t("Vertical-extension options show their cost and carbon here but no energy effect — the fast model cannot add a storey. Simulate them in EnergyPlus for the taller building's real energy.")
+        : "",
+      notNeeded.length
+        ? t("Not offered for this building — already in good condition: {names}. Tick it under Recommended measures to include it anyway.", { names: notNeeded.join(" · ") })
         : "",
     ].filter(Boolean).join(" ") || undefined;
     if (comps.length === 0)
@@ -2050,7 +2317,7 @@ export default function RenovationSimulator() {
       baseline_heating_kwh_m2_yr: baselinePkg?.buildings[repIdx]?.heatingKwhM2Yr ?? undefined,
     };
     return { input: { components: comps, params }, note: unpricedNote };
-  }, [isUK, isBE, project.city, ukHvac, targetIdx, geometries, baselinePkg, lineItems, configs, wwrByIndex, manualOverrides, boverketAll, livePriceSek]);
+  }, [isUK, isBE, project.city, ukHvac, targetIdx, geometries, baselinePkg, lineItems, configs, wwrByIndex, manualOverrides, boverketAll, livePriceSek, skipForBuilding]);
 
   // Life-cycle cost for the Results table (STUDY_PERIOD_YR), on the SAME energy price and
   // discount rate as the optimizer: material cost today + the simulated energy
@@ -2067,10 +2334,10 @@ export default function RenovationSimulator() {
     ?? (isUK ? (assumptionValue("UK", "carbon_factor_heat") ?? 0.213) / (assumptionValue("UK", "boiler_efficiency") ?? 0.85)
       : isBE ? (assumptionValue("BE", "carbon_factor_heat") ?? 0.202) / (assumptionValue("BE", "boiler_efficiency") ?? 0.85)
       : (assumptionValue("SE", "carbon_factor_heat") ?? 0.022));
-  const lcCarbon30 = (embodied: number | null, kwhM2: number | null): number | null =>
-    embodied == null || kwhM2 == null || lcCarbonFactor == null || totalFloorAreaM2 <= 0
+  const lcCarbon30 = (embodied: number | null, kwhM2: number | null, area: number = totalFloorAreaM2): number | null =>
+    embodied == null || kwhM2 == null || lcCarbonFactor == null || area <= 0
       ? null
-      : Math.round(embodied + kwhM2 * totalFloorAreaM2 * lcCarbonFactor * STUDY_PERIOD_YR);
+      : Math.round(embodied + kwhM2 * area * lcCarbonFactor * STUDY_PERIOD_YR);
 
   // The optimizer runs here (not inside the chart panel) so the Results table
   // can list every not-yet-simulated package with its estimate, whichever view
@@ -2078,15 +2345,19 @@ export default function RenovationSimulator() {
   const [optResult, setOptResult] = useState<OptimizeResponse | null>(null);
   const [optLoading, setOptLoading] = useState(false);
   const [optError, setOptError] = useState<string | null>(null);
+  // The input the current result was computed from: right after switching
+  // building the result on screen is still the previous building's, and the
+  // auto-run must not simulate THAT building's winners for this one.
+  const [optFor, setOptFor] = useState<unknown>(null);
   useEffect(() => {
     const inp = optimizerInput.input;
-    if (!inp || optimizerInput.disabledReason) { setOptResult(null); return; }
+    if (!inp || optimizerInput.disabledReason) { setOptResult(null); setOptFor(null); return; }
     let cancelled = false;
     const t = setTimeout(async () => {
       setOptLoading(true); setOptError(null);
       try {
         const res = await api.optimize({ ...inp, max_results: 24 });
-        if (!cancelled) setOptResult(res);
+        if (!cancelled) { setOptResult(res); setOptFor(inp); }
       } catch (e) {
         if (!cancelled) setOptError((e as Error).message);
       } finally {
@@ -2096,10 +2367,10 @@ export default function RenovationSimulator() {
     return () => { cancelled = true; clearTimeout(t); };
   }, [optimizerInput]);
 
-  const lcc30 = (costNow: number | null, kwhM2: number | null): number | null =>
-    costNow == null || kwhM2 == null || lccPrice == null || totalFloorAreaM2 <= 0
+  const lcc30 = (costNow: number | null, kwhM2: number | null, area: number = totalFloorAreaM2): number | null =>
+    costNow == null || kwhM2 == null || lccPrice == null || area <= 0
       ? null
-      : Math.round(costNow + kwhM2 * totalFloorAreaM2 * lccPrice * lccAF);
+      : Math.round(costNow + kwhM2 * area * lccPrice * lccAF);
 
   /** B4: what re-installing a package's measures within the study period adds —
    *  cost discounted to today, carbon not (EN 15978, as EPSM's LCA counts it).
@@ -2157,15 +2428,25 @@ export default function RenovationSimulator() {
   const isPkgRunning = (p: RenovationCalcPackage) =>
     p.buildings.some((b) => b.status === "queued" || b.status === "running")
     || (p.batchId === null && p.buildings.some((b) => b.status !== "completed" && b.status !== "failed"));
+  /** Was this package built for the building(s) currently being designed for?
+   *  "Already simulated" must be judged per building: the same materials run
+   *  for building A say nothing about building B. */
+  const pkgCoversTarget = (p: RenovationCalcPackage) => {
+    if (targetIdx === "all") return p.buildings.length === geometries.length;
+    const g = geometries[targetIdx];
+    return !!g && p.buildings.length === 1
+      && Math.abs(p.buildings[0]!.lat - g.lat) < 1e-6
+      && Math.abs(p.buildings[0]!.lon - g.lon) < 1e-6;
+  };
   const validatedKeys = useMemo(
-    () => new Set(packages.filter((p) => !p.isBaseline).map(pkgKey)),
+    () => new Set(packages.filter((p) => !p.isBaseline && pkgCoversTarget(p)).map(pkgKey)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [packages]
+    [packages, targetIdx, geometries]
   );
   const runningKeys = useMemo(
-    () => new Set(packages.filter((p) => !p.isBaseline && isPkgRunning(p)).map(pkgKey)),
+    () => new Set(packages.filter((p) => !p.isBaseline && pkgCoversTarget(p) && isPkgRunning(p)).map(pkgKey)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [packages]
+    [packages, targetIdx, geometries]
   );
   // Packages simulated before unpriced materials were treated as unknown stored
   // £0 — clear that cost once so the table says "—" instead of "free".
@@ -2192,94 +2473,128 @@ export default function RenovationSimulator() {
       .map((c) => `${c.componentKey}=${c.id}`).sort().join("|");
   const unsimulatedCombos = activeCombos.filter((c) => !validatedKeys.has(comboSimKey(c)));
 
-  // Turn one Pareto winner into a real package + EPSM run (drops into the
-  // comparison table below alongside any hand-built packages). The optimizer's
-  // option codes are ComponentConfig ids, so resolve each back to its saved
-  // build-up (single Wikells row OR layer-composed assembly).
-  function validateOptimizerPick(point: OptimizePoint, opts?: { auto?: boolean }) {
-    if (geometries.length === 0) return;
-    // UK with no saved build-ups optimises over the DESNZ measures ("uk:" codes);
-    // once build-ups are saved, the options are config ids like everywhere else.
-    if (isUK && configs.length === 0) return validateUkOptimizerPick(point, opts);
-    const cfgById = new Map(configs.map((c) => [c.id, c]));
-    const touched = Object.entries(point.selections)
-      .filter(([, code]) => code !== "__keep__")
-      .map(([key, code]) => [key, cfgById.get(code)] as const)
-      .filter((e): e is readonly [string, ComponentConfig] => !!e[1]);
-    if (touched.length === 0) return;
-    const selections: Record<string, RenovationCalcSelection> = Object.fromEntries(
-      touched.map(([key, cfg]) => [key, {
-        wikellsCode: cfg.wikellsCode ?? "",
-        quantity: 0,
-        configId: cfg.id,
-        ...(cfg.source === "layers" && cfg.uValue != null
-          ? { customUValue: cfg.uValue, customLabel: cfg.name, layers: cfg.layers }
-          : cfg.source === "catalogue" && cfg.mode === "add" && cfg.uValue != null
-            ? { customUValue: cfg.uValue }
-            : {}),
-        ...(cfg.mode ? { mode: cfg.mode } : {}),
-      } as RenovationCalcSelection])
-    );
-    const autoName = touched.map(([, cfg]) => cfg.name).join(" + ");
-    const name = autoName + targetSuffix();
-    const existing = packages.filter((p) => !p.isBaseline).length;
-    const color = PACKAGE_COLORS[existing % PACKAGE_COLORS.length]!;
-    const buildingRows = makeBuildingRows(targetEntries, (g, i) => configsCostCarbon(touched.map(([, cfg]) => cfg), g, i));
-    const id = `pkg-opt-${Date.now()}-${Math.round(Math.random() * 1e6)}`;
+  /* Turn one Pareto winner into a package for the building(s) being designed
+     for. The optimizer's option codes are ComponentConfig ids, so each resolves
+     back to its saved build-up (single Wikells row OR layer-composed assembly);
+     UK with no saved build-ups optimises over the DESNZ measures ("uk:" codes).
+     Built separately from submitting, so several picks can be added in ONE
+     store update (calling the old one-at-a-time version in a loop overwrote
+     each previous pick with a stale package list). */
+  type BuiltPkg = { pkg: RenovationCalcPackage; overrides: Record<string, number> };
+  function buildPickPackage(point: OptimizePoint, opts: { auto?: boolean } | undefined, seq: number): BuiltPkg | null {
+    if (geometries.length === 0) return null;
+    const id = `pkg-opt-${Date.now()}-${seq}-${Math.round(Math.random() * 1e6)}`;
+    const color = PACKAGE_COLORS[seq % PACKAGE_COLORS.length]!;
+    let selections: Record<string, RenovationCalcSelection>;
+    let name: string;
+    let buildingRows: RenovationCalcBuildingResult[];
+    if (isUK && configs.length === 0) {
+      const repIdx = targetIdx === "all" ? 0 : targetIdx;
+      const rep = geometries[repIdx];
+      if (!rep) return null;
+      const repOpts = ukOptionsFor(rep, wwrByIndex[repIdx] ?? null);
+      const touched = Object.entries(point.selections)
+        .filter(([, code]) => code.startsWith("uk:"))
+        .map(([key, code]) => [key, (repOpts[key] ?? []).find((o) => `uk:${o.code}` === code)] as const)
+        .filter((e): e is readonly [string, UkMeasureOption] => !!e[1]);
+      if (touched.length === 0) return null;
+      selections = Object.fromEntries(
+        touched.map(([key, o]) => [key, { wikellsCode: `uk:${o.code}`, quantity: 0, customUValue: o.uValue, customLabel: o.label }]),
+      );
+      name = touched.map(([, o]) => o.label).join(" + ") + targetSuffix();
+      buildingRows = makeBuildingRows(targetEntries, (g, i) => {
+        const own = ukOptionsFor(g, wwrByIndex[i] ?? null);
+        let cost = 0, carbon = 0, any = false;
+        for (const [key, o] of touched) {
+          const m = (own[key] ?? []).find((x) => x.code === o.code);
+          if (m) { cost += m.costGbp; carbon += m.carbonKgCo2e; any = true; }
+        }
+        return any ? { costSEK: Math.round(cost), carbonKgCO2e: Math.round(carbon) } : { costSEK: null, carbonKgCO2e: null };
+      });
+    } else {
+      const cfgById = new Map(configs.map((c) => [c.id, c]));
+      const touched = Object.entries(point.selections)
+        .filter(([, code]) => code !== "__keep__")
+        .map(([key, code]) => [key, cfgById.get(code)] as const)
+        .filter((e): e is readonly [string, ComponentConfig] => !!e[1]);
+      if (touched.length === 0) return null;
+      selections = Object.fromEntries(touched.map(([key, cfg]) => [key, selectionForConfig(cfg)]));
+      name = cleanPkgName(touched.map(([, cfg]) => cfg.name).join(" + ")) + targetSuffix();
+      buildingRows = makeBuildingRows(targetEntries, (g, i) => configsCostCarbon(touched.map(([, cfg]) => cfg), g, i));
+    }
     const pkg: RenovationCalcPackage = { id, name, color, isBaseline: false, selections, batchId: null, buildings: buildingRows, ...(opts?.auto ? { auto: true } : {}) };
-    // Auto picks REPLACE the previous auto-package so exploring the curve doesn't
-    // pile up dozens of near-identical "Optimal" runs; manual picks always add.
-    // Scoped to THIS building: dropping every auto package meant optimising one
-    // building silently deleted another building's optimal pick, which breaks the
-    // per-building workflow the rest of Step 4 now follows.
-    const sameTarget = (p: RenovationCalcPackage) => {
-      if (targetIdx === "all") return p.buildings.length === geometries.length;
-      const g = geometries[targetIdx];
-      return !!g && p.buildings.length === 1
-        && Math.abs(p.buildings[0]!.lat - g.lat) < 1e-6
-        && Math.abs(p.buildings[0]!.lon - g.lon) < 1e-6;
-    };
-    const kept = opts?.auto ? packages.filter((p) => !p.auto || !sameTarget(p)) : packages;
-    // Stay on the chart: the row flips to "Running in EnergyPlus…" and then
-    // "✓ Simulated", and the package appears under Results.
-    justRanRef.current = true;
-    setProject({ renovationCalcPackages: [...kept, pkg] });
-    submitBatch(id, overridesFromSeSelections(selections, itemByCode), name, targetEntries);
+    return { pkg, overrides: overridesFromSeSelections(selections, itemByCode) };
   }
 
-  /** UK Pareto pick -> package: each chosen measure becomes a U-value override,
-   *  re-costed per building on that building's own simulated areas. */
-  function validateUkOptimizerPick(point: OptimizePoint, opts?: { auto?: boolean }) {
-    const repIdx = targetIdx === "all" ? 0 : targetIdx;
-    const rep = geometries[repIdx];
-    if (!rep) return;
-    const repOpts = ukOptionsFor(rep, wwrByIndex[repIdx] ?? null);
-    const touched = Object.entries(point.selections)
-      .filter(([, code]) => code.startsWith("uk:"))
-      .map(([key, code]) => [key, (repOpts[key] ?? []).find((o) => `uk:${o.code}` === code)] as const)
-      .filter((e): e is readonly [string, UkMeasureOption] => !!e[1]);
-    if (touched.length === 0) return;
-    const selections: Record<string, RenovationCalcSelection> = Object.fromEntries(
-      touched.map(([key, o]) => [key, { wikellsCode: `uk:${o.code}`, quantity: 0, customUValue: o.uValue, customLabel: o.label }]),
-    );
-    const name = touched.map(([, o]) => o.label).join(" + ") + targetSuffix();
-    const color = PACKAGE_COLORS[packages.filter((p) => !p.isBaseline).length % PACKAGE_COLORS.length]!;
-    const buildingRows = makeBuildingRows(targetEntries, (g, i) => {
-      const own = ukOptionsFor(g, wwrByIndex[i] ?? null);
-      let cost = 0, carbon = 0, any = false;
-      for (const [key, o] of touched) {
-        const m = (own[key] ?? []).find((x) => x.code === o.code);
-        if (m) { cost += m.costGbp; carbon += m.carbonKgCo2e; any = true; }
-      }
-      return any ? { costSEK: Math.round(cost), carbonKgCO2e: Math.round(carbon) } : { costSEK: null, carbonKgCO2e: null };
-    });
-    const id = `pkg-opt-${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    const pkg: RenovationCalcPackage = { id, name, color, isBaseline: false, selections, batchId: null, buildings: buildingRows, ...(opts?.auto ? { auto: true } : {}) };
-    const kept = opts?.auto ? packages.filter((p) => !p.auto) : packages;
-    justRanRef.current = true;   // stay on the chart (see validateOptimizerPick)
-    setProject({ renovationCalcPackages: [...kept, pkg] });
-    submitBatch(id, overridesFromSeSelections(selections, itemByCode), name, targetEntries);
+  /** One saved combination of build-ups as a package for the current target. */
+  function buildComboPackage(combo: ComponentConfig[], seq: number): BuiltPkg {
+    const selections: Record<string, RenovationCalcSelection> = {};
+    combo.forEach((cfg) => { selections[cfg.componentKey] = selectionForConfig(cfg); });
+    const pkg: RenovationCalcPackage = {
+      id: `pkg-${Date.now()}-${seq}-${Math.round(Math.random() * 1e6)}`,
+      name: cleanPkgName(combo.map((c) => c.name).join(" + ")) + targetSuffix(),
+      color: PACKAGE_COLORS[seq % PACKAGE_COLORS.length]!, isBaseline: false, selections, batchId: null,
+      buildings: makeBuildingRows(targetEntries, (g, i) => configsCostCarbon(combo, g, i)),
+    };
+    return { pkg, overrides: overridesFromSeSelections(selections, itemByCode) };
   }
+
+  const chosenPkgIds = useMemo(() => new Set(Object.values(project.selectedPackageByBuilding ?? {})), [project.selectedPackageByBuilding]);
+
+  // A click on a chart point / "Simulate" in the table.
+  function validateOptimizerPick(point: OptimizePoint, opts?: { auto?: boolean }) {
+    const current = useWizardStore.getState().project.renovationCalcPackages;
+    const built = buildPickPackage(point, opts, current.filter((p) => !p.isBaseline).length);
+    if (!built) return;
+    // Auto picks replace this building's previous auto picks (never one the user
+    // chose for a building); manual picks always add.
+    const kept = opts?.auto ? current.filter((p) => !p.auto || !pkgCoversTarget(p) || chosenPkgIds.has(p.id)) : current;
+    justRanRef.current = true;
+    setProject({ renovationCalcPackages: [...kept, built.pkg] });
+    submitBatch(built.pkg.id, built.overrides, built.pkg.name, targetEntries);
+  }
+
+  /* ── Automatic simulation (2026-11-24) ──────────────────────────────────────
+     Opening Packages & results runs, for the building being designed for:
+       • the optimiser's tagged winners (lowest 50-year cost / carbon / energy);
+       • in Sweden, every saved combination too — the EPSM RC model takes a few
+         seconds per batch. UK/Belgium run EnergyPlus (minutes), so only the
+         three winners run there; the rest keep their Simulate button.
+     Each package is tried once per building: a failed run is not resubmitted
+     in a loop, it shows its error and retry button instead. */
+  const autoTried = useRef<Set<string>>(new Set());
+  const inPackagesView = openStage === 2 || openStage === 3;
+  useEffect(() => {
+    if (!inPackagesView || !optResult || optLoading || optFor !== optimizerInput.input) return;
+    if (geometries.length === 0 || baselineAgg?.avgTotalKwhM2Yr == null) return;
+    const tk = String(targetIdx);
+    const tried = (k: string) => autoTried.current.has(`${tk}|${k}`);
+    const combos = !isUK && !isBE && unsimulatedCombos.length <= 40
+      ? unsimulatedCombos.filter((c) => !tried(comboSimKey(c))) : [];
+    const comboKeys = new Set(combos.map(comboSimKey));
+    const picks = optResult.pareto
+      .filter((pt) => (pt.tags?.length ?? 0) > 0)
+      .filter((pt) => { const k = optPointKey(pt); return !!k && !validatedKeys.has(k) && !comboKeys.has(k) && !tried(k); });
+    if (!picks.length && !combos.length) return;
+    const h = setTimeout(() => {
+      picks.forEach((pt) => autoTried.current.add(`${tk}|${optPointKey(pt)}`));
+      combos.forEach((c) => autoTried.current.add(`${tk}|${comboSimKey(c)}`));
+      const current = useWizardStore.getState().project.renovationCalcPackages;
+      // Earlier auto picks for this building that are no longer on the curve
+      // (the build-ups changed) go, unless the user chose one for a building.
+      const onCurve = new Set(optResult.pareto.map(optPointKey));
+      const kept = current.filter((p) => !p.auto || !pkgCoversTarget(p) || chosenPkgIds.has(p.id) || onCurve.has(pkgKey(p)));
+      let seq = kept.filter((p) => !p.isBaseline).length;
+      const built: BuiltPkg[] = [];
+      for (const pt of picks) { const b = buildPickPackage(pt, { auto: true }, seq++); if (b) built.push(b); }
+      for (const c of combos) built.push(buildComboPackage(c, seq++));
+      if (!built.length) return;
+      setProject({ renovationCalcPackages: [...kept, ...built.map((b) => b.pkg)] });
+      built.forEach((b) => submitBatch(b.pkg.id, b.overrides, b.pkg.name, targetEntries));
+    }, 400);
+    return () => clearTimeout(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inPackagesView, optResult, optFor, optLoading, targetIdx, unsimulatedCombos.length, baselineAgg?.avgTotalKwhM2Yr]);
 
   function handleSaveAndContinue() {
     setProject({
@@ -2342,11 +2657,22 @@ export default function RenovationSimulator() {
      same columns: cost, carbon, 50-yr cost, 50-yr carbon, heating, total. */
   const optPointKey = (pt: OptimizePoint) =>
     Object.entries(pt.selections).filter(([, v]) => v !== "__keep__").sort().map(([k, v]) => `${k}=${v}`).join("|");
+  /** The as-built baseline over just the building(s) being designed for. */
+  const targetBaseAgg = useMemo(() => {
+    if (!baselinePkg) return null;
+    if (targetIdx === "all") return baselineAgg;
+    const g = geometries[targetIdx];
+    const rows = g ? baselinePkg.buildings.filter((b) => Math.abs(b.lat - g.lat) < 1e-6 && Math.abs(b.lon - g.lon) < 1e-6) : [];
+    return rows.length ? pkgAggregate({ ...baselinePkg, buildings: rows }) : baselineAgg;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baselinePkg, targetIdx, geometries]);
+  const targetAreaM2 = targetEntries.reduce((a, e) => a + floorAreaOf(e.g), 0);
+
   const estimateRows: EstRow[] = useMemo(() => {
-    const baseTot = baselineAgg?.avgTotalKwhM2Yr ?? null;
+    const baseTot = targetBaseAgg?.avgTotalKwhM2Yr ?? null;
     if (!optResult || baseTot == null) return [];
     const baseOpt = optResult.baseline.energy_kwh_m2_yr;
-    const baseHeat = baselineAgg?.avgHeatingKwhM2Yr ?? null;
+    const baseHeat = targetBaseAgg?.avgHeatingKwhM2Yr ?? null;
     const paretoKeys = new Set(optResult.pareto.map(optPointKey));
     const pts = optResult.all_points?.length ? optResult.all_points : optResult.pareto;
     const cfgById = new Map(configs.map((c) => [c.id, c]));
@@ -2391,7 +2717,7 @@ export default function RenovationSimulator() {
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [optResult, validatedKeys, configs, targetEntries, baselineAgg?.avgTotalKwhM2Yr, baselineAgg?.avgHeatingKwhM2Yr, wwrByIndex]);
+  }, [optResult, validatedKeys, configs, targetEntries, targetBaseAgg?.avgTotalKwhM2Yr, targetBaseAgg?.avgHeatingKwhM2Yr, wwrByIndex]);
 
   const [resultSort, setResultSort] = useState<"default" | "energy" | "cost" | "lcc" | "lcCarbon">("default");
   // Results is about EnergyPlus-verified outcomes; unsimulated estimates are
@@ -2405,23 +2731,41 @@ export default function RenovationSimulator() {
     pkg.buildings.map((b) => geometries.findIndex((g) => g.lat === b.lat && g.lon === b.lon)).filter((i) => i >= 0));
   const rowMetrics = (r: PkgRow | EstRow) => {
     if (r.kind === "est") return { cost: r.cost, carbon: r.carbon, total: r.total, repl: r.repl,
-      lcc: plus(lcc30(r.cost, r.total), r.repl.cost), lcc_c: plus(lcCarbon30(r.carbon, r.total), r.repl.carbon) };
+      lcc: plus(lcc30(r.cost, r.total, targetAreaM2), r.repl.cost), lcc_c: plus(lcCarbon30(r.carbon, r.total, targetAreaM2), r.repl.carbon) };
     const a = pkgAggregate(r.pkg);
     const cost = r.pkg.isBaseline ? 0 : a.totalCostSEK;
     const carbon = r.pkg.isBaseline ? 0 : a.totalCarbonKgCO2e;
     // A vertical extension is simulated with more floor area, so its per-m² rate
     // applies to more m²: scale the energy by its area relative to the baseline's.
-    const areaScale = !r.pkg.isBaseline && a.floorAreaM2 && baselineAgg?.floorAreaM2
-      ? a.floorAreaM2 / baselineAgg.floorAreaM2 : 1;
+    // ONLY for a new storey: the simulated area and the baseline's area come from
+    // different sources (model floor area vs the declaration's heated area), so
+    // for any other package their ratio is noise - it once multiplied a package's
+    // 50-year energy bill by ~19 (406.8 MSEK against a 43.3 MSEK baseline).
+    const base = baselineAggFor(r.pkg);
+    const hasExtension = Object.keys(r.pkg.selections).some((k) => k.startsWith("VertExt::"));
+    const areaScale = hasExtension && a.floorAreaM2 && base?.floorAreaM2
+      ? a.floorAreaM2 / base.floorAreaM2 : 1;
     const kwhEq = a.avgTotalKwhM2Yr == null ? null : a.avgTotalKwhM2Yr * areaScale;
     // The baseline keeps its existing parts — nothing of it is "replaced" here.
     const repl = r.pkg.isBaseline ? { cost: 0, carbon: 0 } : pkgReplacements(r.pkg);
+    const area = areaOfPkg(r.pkg) || totalFloorAreaM2;
     return { cost, carbon, total: a.avgTotalKwhM2Yr, repl,
-      lcc: plus(lcc30(cost, kwhEq), repl.cost), lcc_c: plus(lcCarbon30(carbon, kwhEq), repl.carbon) };
+      lcc: plus(lcc30(cost, kwhEq, area), repl.cost), lcc_c: plus(lcCarbon30(carbon, kwhEq, area), repl.carbon) };
+  };
+  /* With one building selected, the table shows THAT building: every package
+     that covers it, cut down to its own row, against its own baseline. */
+  const sliceToTarget = (p: RenovationCalcPackage): RenovationCalcPackage | null => {
+    if (targetIdx === "all") return p;
+    const g = geometries[targetIdx];
+    if (!g) return p;
+    const rows = p.buildings.filter((b) => Math.abs(b.lat - g.lat) < 1e-6 && Math.abs(b.lon - g.lon) < 1e-6);
+    if (!rows.length) return null;
+    return rows.length === p.buildings.length ? p : { ...p, buildings: rows };
   };
   const tableRows: (PkgRow | EstRow)[] = (() => {
-    const base = packages.filter((p) => p.isBaseline).map((pkg): PkgRow => ({ kind: "pkg", id: pkg.id, pkg }));
-    const sims = packages.filter((p) => !p.isBaseline).map((pkg): PkgRow => ({ kind: "pkg", id: pkg.id, pkg }));
+    const slice = (ps: RenovationCalcPackage[]) => ps.map(sliceToTarget).filter((p): p is RenovationCalcPackage => p != null);
+    const base = slice(packages.filter((p) => p.isBaseline)).map((pkg): PkgRow => ({ kind: "pkg", id: pkg.id, pkg }));
+    const sims = slice(livePackages.filter((p) => !p.isBaseline)).map((pkg): PkgRow => ({ kind: "pkg", id: pkg.id, pkg }));
     const ests = [...shownEstimates].sort((a, b) => (a.total ?? 1e9) - (b.total ?? 1e9));
     let rest: (PkgRow | EstRow)[] = [...sims, ...ests];
     if (resultSort !== "default") {
@@ -2446,6 +2790,38 @@ export default function RenovationSimulator() {
     return out;
   })();
 
+  /* ── Choosing a package per building (Choose column in Results) ── */
+  const bkOf = (lat: number, lon: number) => `${lat.toFixed(6)},${lon.toFixed(6)}`;
+  const chooseTargets: ResolvedBuildingGeometry[] = targetIdx === "all" ? geometries : geometries[targetIdx] ? [geometries[targetIdx]!] : [];
+  const targetLabel = targetIdx === "all" ? t("all {n} buildings", { n: geometries.length })
+    : geometries[targetIdx]?.address ?? t("Building {n}", { n: targetIdx + 1 });
+  const covers = (p: RenovationCalcPackage, g: ResolvedBuildingGeometry) =>
+    p.buildings.find((b) => Math.abs(b.lat - g.lat) < 1e-6 && Math.abs(b.lon - g.lon) < 1e-6);
+  const chosenForTarget = (() => {
+    const ids = new Set(chooseTargets.map((g) => saved[bkOf(g.lat, g.lon)]));
+    if (ids.size !== 1) return null;
+    const id = [...ids][0];
+    return id ? packages.find((p) => p.id === id) ?? null : null;
+  })();
+  const pendingForTarget = packages.filter((p) => !p.isBaseline && chooseTargets.length > 0
+    && chooseTargets.every((g) => !!covers(p, g))
+    && chooseTargets.some((g) => { const r = covers(p, g)!; return isBuildingRunning(r) || (p.batchId == null && r.status === "idle"); })).length;
+  const canChoose = (p: RenovationCalcPackage) => !p.isBaseline && chooseTargets.length > 0
+    && chooseTargets.every((g) => { const r = covers(p, g); return !!r && isBuildingSettled(r) && r.totalKwhM2Yr != null; });
+  const choosePkg = (pkgId: string) => {
+    const next = { ...(useWizardStore.getState().project.selectedPackageByBuilding ?? {}) };
+    const all = chooseTargets.every((g) => next[bkOf(g.lat, g.lon)] === pkgId);
+    for (const g of chooseTargets) { if (all) delete next[bkOf(g.lat, g.lon)]; else next[bkOf(g.lat, g.lon)] = pkgId; }
+    setProject({ selectedPackageByBuilding: next });
+  };
+  const nextBuildingIdx = targetIdx === "all" || geometries.length < 2 ? null : (() => {
+    for (let k = 1; k < geometries.length; k++) {
+      const j = (targetIdx + k) % geometries.length;
+      if (!saved[bkOf(geometries[j]!.lat, geometries[j]!.lon)]) return j;
+    }
+    return targetIdx + 1 < geometries.length ? targetIdx + 1 : null;
+  })();
+
   const canAddPackage = isUK || isBE ? ukTier != null : packageCombos > 0;
 
   // Inside a Step 4 view, the footer's Continue walks to the next view
@@ -2453,13 +2829,18 @@ export default function RenovationSimulator() {
   // them; only past the last / first view does it leave Step 4.
   // Systems = heating-system comparison and, in Sweden, rooftop solar — so in
   // Sweden it is worth opening even when heating is not in scope.
-  const systemsAvailable = (hasHeating || (!isUK && !isBE)) && !isBE && baselineAgg?.avgHeatingKwhM2Yr != null;
+  const systemsAvailable = !isBE && baselineAgg?.avgHeatingKwhM2Yr != null;
+  // Optimisation (2) and Results (3) are one view since 2026-11-24: the
+  // shortlist simulates itself, so the trade-off chart and the simulated
+  // results belong on the same page. Stage 3 is kept as an alias of 2.
+  const toStaged = { n: 5, label: t("Staged Plan"), hint: t("work in progress — for now, which measure to do first on a limited budget.") };
+  const toSystems = systemsAvailable ? { n: 4, label: t("Systems"), hint: t("compare heating-system alternatives for the selected renovation scenarios.") } : toStaged;
   const VIEW_NEXT: Record<number, { n: number; label: string; hint: string } | null> = {
-    1: hasEnvelope ? { n: 2, label: t("Optimisation & Screening"), hint: t("evaluate every combination with the fast model and shortlist packages to simulate.") }
-                   : { n: 3, label: t("Simulation Results & Comparison"), hint: t("simulate your packages in EnergyPlus and compare the verified outcomes.") },
-    2: { n: 3, label: t("Simulation Results & Comparison"), hint: t("compare the EnergyPlus-verified outcomes of the packages you simulated.") },
-    3: systemsAvailable ? { n: 4, label: t("Systems"), hint: t("compare heating-system alternatives for the selected renovation scenarios.") } : null,
-    4: null,
+    1: { n: 2, label: t("Packages & results"), hint: t("the best combinations are simulated automatically - compare them and choose one per building.") },
+    2: toSystems,
+    3: toSystems,
+    4: toStaged,
+    5: null,
   };
   const nextView = openStage != null ? VIEW_NEXT[openStage] ?? null : null;
   useEffect(() => {
@@ -2472,22 +2853,23 @@ export default function RenovationSimulator() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nextView?.n, handleSaveAndContinue]);
   const onFooterBack = useCallback(() => {
-    const prev = Object.entries(VIEW_NEXT).find(([, v]) => v?.n === openStage)?.[0];
-    if (prev != null && openStage !== firstView) { setOpenStage(Number(prev)); return; }
+    const cur = openStage === 3 ? 2 : openStage;
+    const prev = Object.entries(VIEW_NEXT).find(([k, v]) => v?.n === cur && k !== "3")?.[0];
+    if (prev != null && cur !== (firstView === 3 ? 2 : firstView)) { setOpenStage(Number(prev)); return; }
     navigate("/step/3");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openStage, firstView, navigate, hasEnvelope]);
   useWizardStepNav({ onNext: onFooterNext, onBack: onFooterBack });
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 24, maxWidth: 1100 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 24, width: "100%" }}>
       <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
 
       <div>
-        <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: 1.6, color: "rgba(255,255,255,0.3)", marginBottom: 6, textTransform: "uppercase" }}>
+        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.6, color: "rgba(255,255,255,0.3)", marginBottom: 6, textTransform: "uppercase" }}>
           {t("Renovation Planning · Step 4")}
         </div>
-        <h1 style={{ fontSize: 22, fontWeight: 800, color: "#fff", margin: "0 0 6px" }}>{t("Renovation Calculator")}</h1>
+        <h1 style={{ fontSize: 22, fontWeight: 700, color: "#fff", margin: "0 0 6px" }}>{t("Renovation Calculator")}</h1>
         <p style={{ fontSize: 13, color: "rgba(255,255,255,0.45)", margin: 0, lineHeight: 1.6 }}>
           <>{t("Pick materials per component, combine them into packages, and simulate each against the baseline to compare energy, cost and carbon")}
             {geometries.length > 1 ? ` — ${t("across the {n} buildings from Step 3.", { n: geometries.length })}` : "."}</>
@@ -2503,7 +2885,9 @@ export default function RenovationSimulator() {
       {/* Decides the scope everything below designs for, so it sits above the
           views — shown on the first view (or when nothing envelope-wise is in
           scope, so the user can always get back to it). */}
-      {geometries.length > 0 && (openStage == null || openStage === 1 || !hasEnvelope) && (
+      {/* Only when nothing to design is ticked: otherwise the same list (with the
+          reasons) is the sidebar of Materials & packages. */}
+      {geometries.length > 0 && !hasEnvelope && (
         <RecommendedMeasuresPanel
           recs={componentRecs}
           scope={components}
@@ -2520,10 +2904,10 @@ export default function RenovationSimulator() {
           <div ref={(el) => { stageRefs.current[1] = el; }} style={{ scrollMarginTop: 80 }} />
           {/* The four views of Step 4 - cards on arrival, a slim strip once inside one. */}
           <Step4Hub
-            active={openStage}
+            active={openStage === 3 ? 2 : openStage}
             onSelect={setOpenStage}
             views={(() => {
-              const designed = packages.filter((p) => !p.isBaseline);
+              const designed = livePackages.filter((p) => !p.isBaseline);
               const done = designed.filter((p) => pkgAggregate(p).avgTotalKwhM2Yr != null);
               const base = baselineAgg?.avgTotalKwhM2Yr ?? null;
               const best = base ? Math.max(...done.map((p) => Math.round(((base - (pkgAggregate(p).avgTotalKwhM2Yr ?? base)) / base) * 100)), -Infinity) : -Infinity;
@@ -2533,26 +2917,67 @@ export default function RenovationSimulator() {
                   status: base == null ? t("Baseline not run yet — run it here first")
                     : configs.length ? t(packageCombosList.length === 1 ? "{list} saved · {n} package" : "{list} saved · {n} packages", { list: configuredComponents.map((c) => `${c.cfgs.length} ${t(c.item.label).toLowerCase()}`).join(" · "), n: packageCombosList.length })
                     : t("As-built {base} kWh/m²·yr · pick materials per component", { base }) },
-                { n: 2, title: t("Optimisation & Screening"), desc: t("All combinations on the fast model — shortlist for simulation"), icon: <ScatterChart size={19} />,
-                  disabled: !hasEnvelope || !!optimizerInput.disabledReason,
-                  status: !hasEnvelope ? t("No envelope components ticked under Recommended measures")
-                    : optimizerInput.disabledReason ?? t("{n} components · trade-offs over every combination", { n: optimizerInput.input?.components.length ?? 0 }) },
-                { n: 3, title: t("Simulation Results & Comparison"), desc: t("EnergyPlus-verified outcomes of simulated packages"), icon: <BarChart3 size={19} />,
-                  disabled: designed.length === 0,
+                { n: 2, title: t("Packages & results"), desc: t("Trade-offs, simulated automatically — choose a package per building"), icon: <BarChart3 size={19} />,
+                  disabled: base == null || (!hasEnvelope && designed.length === 0),
                   status: running ? t("Simulations running — results fill in automatically")
                     : done.length ? `${t(done.length === 1 ? "{n} package vs baseline" : "{n} packages vs baseline", { n: done.length })}${best > -Infinity ? ` · ${t("best −{pct}% energy", { pct: best })}` : ""}`
-                    : t("Run a package to compare it with the baseline") },
+                    : !hasEnvelope ? t("No envelope components ticked under Recommended measures")
+                    : optimizerInput.disabledReason ?? t("Opens the trade-offs and simulates the best packages") },
                 { n: 4, title: t("Systems"), desc: t(isUK ? "Heating-system alternatives for the selected scenarios" : "Heating-system alternatives and rooftop solar"), icon: <SlidersHorizontal size={19} />,
-                  disabled: isBE || base == null || (isUK && !hasHeating),
+                  disabled: isBE || base == null,
                   status: isBE ? t("Not available for Belgium yet")
                     : base == null ? t("Needs the baseline")
-                    : isUK && !hasHeating ? t("Tick “Heating system” under Recommended measures")
-                    : !hasHeating ? t("Size rooftop solar · tick “Heating system” to also compare heating")
                     : isUK ? t("Compare heating systems on this building's demand") : t("Compare heating systems and size rooftop solar") },
+                { n: 5, title: t("Staged Plan"), desc: t("Spread the chosen packages over the years within a budget"), icon: <CalendarClock size={19} />,
+                  // Work in progress (2026-11-24): opens, keeps its "Coming soon"
+                  // tag, and for now holds the future-energy-prices comparison.
+                  disabled: base == null, soon: true,
+                  status: t("Work in progress — for now: which measure to do first on a limited budget") },
               ];
             })()}
           />
         </>
+      )}
+
+      {/* Which building the materials, trade-offs and simulations are for. One
+          building at a time is the default: each gets its own recommendation
+          and its own chosen package (✓), which Step 5 and the report use. */}
+      {geometries.length > 1 && (openStage === 1 || inPackagesView || openStage === 4 || openStage === 5) && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 12, color: "rgba(255,255,255,0.45)", marginRight: 4 }}>{t("Designing for")}</span>
+            <button type="button" onClick={() => setTargetIdx("all")}
+              style={{ padding: "4px 10px", borderRadius: 99, fontSize: 12, cursor: "pointer",
+                fontWeight: targetIdx === "all" ? 700 : 500,
+                border: `1px dashed ${targetIdx === "all" ? "#8B6EAD" : "rgba(255,255,255,0.18)"}`,
+                background: targetIdx === "all" ? "rgba(139,110,173,0.18)" : "transparent",
+                color: targetIdx === "all" ? "#fff" : "rgba(255,255,255,0.55)" }}>
+              {t("Same package for all ({n})", { n: geometries.length })}
+            </button>
+            {geometries.map((g, i) => {
+              const on = targetIdx === i;
+              const chosen = !!saved[`${g.lat.toFixed(6)},${g.lon.toFixed(6)}`];
+              return (
+                <button key={`${g.lat},${g.lon}`} type="button" onClick={() => setTargetIdx(i)}
+                  title={chosen ? t("A package is chosen for this building") : t("No package chosen yet")}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 10px", borderRadius: 99,
+                    fontSize: 12, fontWeight: on ? 700 : 500, cursor: "pointer", maxWidth: 230,
+                    border: `1px solid ${on ? "#8B6EAD" : "rgba(255,255,255,0.12)"}`,
+                    background: on ? "rgba(139,110,173,0.18)" : "transparent",
+                    color: on ? "#fff" : "rgba(255,255,255,0.65)" }}>
+                  {chosen ? <CheckCircle2 size={12} color="#2FB477" style={{ flexShrink: 0 }} />
+                    : <span style={{ width: 12, height: 12, borderRadius: "50%", border: "1px solid rgba(255,255,255,0.3)", flexShrink: 0 }} />}
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.address ?? t("Building {n}", { n: i + 1 })}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.4)" }}>
+            {targetIdx === "all"
+              ? t("One package for every building. The trade-offs are estimated on {address}; pick a building above to get its own recommendation.", { address: geometries[0]?.address ?? t("the first building") })
+              : t("{done} of {n} buildings have a chosen package.", { done: geometries.filter((g) => saved[`${g.lat.toFixed(6)},${g.lon.toFixed(6)}`]).length, n: geometries.length })}
+          </div>
+        </div>
       )}
 
       {/* Nothing to compare against until a baseline exists. It is copied from
@@ -2570,7 +2995,7 @@ export default function RenovationSimulator() {
             style={{ display: "flex", alignItems: "center", gap: 7, padding: "9px 18px", borderRadius: 9, border: 0,
               background: baselineRunning ? "rgba(255,255,255,0.08)" : "linear-gradient(135deg,#5a9e1e,#2FB477)",
               color: baselineRunning ? "rgba(255,255,255,0.35)" : "#0a0d14",
-              fontSize: 12.5, fontWeight: 800, cursor: baselineRunning ? "not-allowed" : "pointer" }}>
+              fontSize: 12.5, fontWeight: 700, cursor: baselineRunning ? "not-allowed" : "pointer" }}>
             {baselineRunning
               ? <><Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> {t("Running baseline…")}</>
               : <><Play size={13} /> {t("Run baseline energy simulation (EPSM)")}</>}
@@ -2584,27 +3009,12 @@ export default function RenovationSimulator() {
           {/* Supplier discount — the % the property owner gets off catalogue material
               prices; deducted from every material cost (Wikells is Sweden-only). */}
           {openStage === 1 && (<>
-          {/* Applies-to selector: small and inline, because it is a qualifier on
-              the design work rather than a step of its own — the panel it
-              replaced took a third of the stage. */}
-          {geometries.length > 1 && (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-              <span style={{ fontSize: 11, color: "rgba(255,255,255,0.45)" }}>{t("These assemblies are for")}</span>
-              <select
-                value={targetIdx === "all" ? "all" : String(targetIdx)}
-                onChange={(e) => setTargetIdx(e.target.value === "all" ? "all" : Number(e.target.value))}
-                style={{ padding: "5px 9px", borderRadius: 8, fontSize: 11.5, fontWeight: 700,
-                  background: "#0d1117", color: "#fff", border: "1px solid rgba(255,255,255,0.15)", maxWidth: 280 }}>
-                <option value="all">{t("All buildings ({n})", { n: geometries.length })}</option>
-                {geometries.map((g, i) => (
-                  <option key={`${g.lat},${g.lon}`} value={i}>{g.address ?? t("Building {n}", { n: i + 1 })}</option>
-                ))}
-              </select>
-              <span style={{ fontSize: 10.5, color: "rgba(255,255,255,0.3)" }}>
-                {targetIdx === "all"
-                  ? t("one package, applied to every building")
-                  : t("a package built just for this building")}
-              </span>
+          {/* (The "These assemblies are for" select moved up into the building
+              strip under the view bar, shared by Materials and Packages & results.) */}
+          {configsSource && targetIdx !== "all" && (
+            <div style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", marginBottom: 10, lineHeight: 1.5 }}>
+              {t("Starting from the build-ups saved for {source}. Add or remove any to make them this building's own; the trade-offs are always worked out for this building.",
+                { source: configsSource === "all" ? t("all buildings") : geometries[Number(configsSource)]?.address ?? t("Building {n}", { n: Number(configsSource) + 1 }) })}
             </div>
           )}
 
@@ -2615,7 +3025,7 @@ export default function RenovationSimulator() {
           {!isUK && !isBE && (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, marginBottom: 8, position: "relative" }}>
               {(project.supplierDiscountPct || 0) > 0 && (
-                <span style={{ fontSize: 10.5, color: "#2FB477", fontWeight: 700 }}>
+                <span style={{ fontSize: 11.5, color: "#2FB477", fontWeight: 600 }}>
                   {t("prices net of −{pct}%", { pct: project.supplierDiscountPct })}
                 </span>
               )}
@@ -2623,7 +3033,7 @@ export default function RenovationSimulator() {
                 onClick={() => setDiscountOpen((o) => !o)}
                 title={t("Supplier discount — deducted from catalogue material prices")}
                 style={{ display: "flex", alignItems: "center", gap: 5, background: "transparent", border: 0, cursor: "pointer",
-                  color: (project.supplierDiscountPct || 0) > 0 ? "#2FB477" : "rgba(255,255,255,0.35)", fontSize: 11, padding: 2 }}>
+                  color: (project.supplierDiscountPct || 0) > 0 ? "#2FB477" : "rgba(255,255,255,0.35)", fontSize: 12, padding: 2 }}>
                 <Settings size={13} /> {t("Supplier discount")}
               </button>
               {discountOpen && (
@@ -2632,13 +3042,13 @@ export default function RenovationSimulator() {
                   <div style={{ position: "absolute", top: 24, right: 0, zIndex: 40, width: 290, padding: "12px 14px", borderRadius: 10,
                     background: "#0d1117", border: "1px solid rgba(255,255,255,0.15)", boxShadow: "0 12px 30px rgba(0,0,0,0.5)" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: "#fff", flex: 1 }}>{t("Supplier discount")}</div>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: "#fff", flex: 1 }}>{t("Supplier discount")}</div>
                       <button onClick={() => setDiscountOpen(false)} title={t("Close")}
                         style={{ background: "transparent", border: 0, cursor: "pointer", color: "rgba(255,255,255,0.45)", padding: 0, lineHeight: 1 }}>
                         <XCircle size={14} />
                       </button>
                     </div>
-                    <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.5)", marginBottom: 9, lineHeight: 1.5 }}>
+                    <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.5)", marginBottom: 9, lineHeight: 1.5 }}>
                       {t("Deducted from every catalogue material price (cost only — carbon is unaffected). Re-pick materials or rebuild packages to apply it to existing ones.")}
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -2647,9 +3057,9 @@ export default function RenovationSimulator() {
                         value={project.supplierDiscountPct || 0}
                         onChange={(e) => setProject({ supplierDiscountPct: Math.min(90, Math.max(0, Number(e.target.value) || 0)) })}
                         style={{ width: 78, padding: "6px 8px", borderRadius: 8, textAlign: "right",
-                          background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.15)", color: "#fff", fontSize: 13, fontWeight: 700 }}
+                          background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.15)", color: "#fff", fontSize: 13, fontWeight: 600 }}
                       />
-                      <span style={{ fontSize: 14, fontWeight: 800, color: "#2FB477" }}>%</span>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: "#2FB477" }}>%</span>
                     </div>
                   </div>
                 </>
@@ -2659,61 +3069,31 @@ export default function RenovationSimulator() {
 
           {/* Component tabs + material picker (quantities shown are for building 1; each
               building's own quantity is computed at submission time from its own geometry) */}
-          <div style={{ display: "grid", gridTemplateColumns: "220px 1fr", gap: 16 }}>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {/* Grouped by what they belong to: the existing building vs a new
-                  storey. Flattened, "Walls" and "New Walls" sat adjacent with
-                  nothing explaining the difference. */}
-              {(() => {
-                const groups = new Map<string, typeof lineItems>();
-                lineItems.forEach((li) => {
-                  const g = li.key.startsWith("VertExt::") ? t("Vertical extension (new floor)") : t("Existing building");
-                  const arr = groups.get(g); if (arr) arr.push(li); else groups.set(g, [li]);
-                });
-                return [...groups.entries()].map(([groupLabel, items]) => (
-                  <div key={groupLabel} style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 4 }}>
-                    <div style={{ fontSize: 9.5, fontWeight: 800, color: "rgba(255,255,255,0.28)", letterSpacing: 1.2, textTransform: "uppercase", marginTop: 2 }}>
-                      {groupLabel}
-                    </div>
-                    {items.map((item) => {
-                      const color = COMPONENT_COLORS[item.parentComponent] ?? "var(--brand)";
-                      const isActive = activeItemKey === item.key;
-                      const cfgCount = configs.filter((c) => c.componentKey === item.key).length;
-                      return (
-                        <button
-                          key={item.key}
-                          onClick={() => setActiveItemKey(item.key)}
-                          style={{
-                            display: "flex", alignItems: "center", justifyContent: "space-between",
-                            padding: "9px 12px", borderRadius: 10, border: `1px solid ${isActive ? `${color}55` : "rgba(255,255,255,0.07)"}`,
-                            background: isActive ? `${color}18` : "rgba(255,255,255,0.03)", cursor: "pointer",
-                          }}
-                        >
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <div style={{ width: 8, height: 8, borderRadius: "50%", background: cfgCount > 0 ? "#4ECDC4" : "rgba(255,255,255,0.15)", flexShrink: 0 }} />
-                            <span style={{ fontSize: 12, fontWeight: 600, color: isActive ? "#fff" : "rgba(255,255,255,0.6)" }}>{t(item.label)}</span>
-                          </div>
-                          {cfgCount > 0 && (
-                            <span style={{ fontSize: 10, fontWeight: 800, color: "#4ECDC4", background: "rgba(78,205,196,0.16)", borderRadius: 99, padding: "1px 7px" }}>{cfgCount}</span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ));
-              })()}
-              {lineItems.length === 0 && (
-                <p style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", lineHeight: 1.5 }}>
-                  {t("No components ticked. Choose them under Recommended measures above.")}
-                </p>
-              )}
-            </div>
+          <div style={{ display: "grid", gridTemplateColumns: "260px 1fr", gap: 16 }}>
+            {/* One list for what to renovate (the recommendation, with its reasons)
+                and which part's materials are being picked — it used to be a
+                separate "Recommended measures" box above this sidebar. */}
+            <ComponentScopeList
+              recs={componentRecs}
+              scope={components}
+              overrides={scopeOverrides}
+              onToggle={(c, include) => setProject({ renovationScopeOverrides: { ...(useWizardStore.getState().project.renovationScopeOverrides ?? {}), [c]: include } })}
+              onReset={() => setProject({ renovationScopeOverrides: {} })}
+              targetKey={targetIdx === "all" ? null : (() => { const g = geometries[targetIdx]; return g ? recKeyByLatLon.get(`${g.lat},${g.lon}`) ?? null : null; })()}
+              buildingCount={recBuildings.length}
+              showBbr={project.country === "Sweden" || project.country == null}
+              lineItems={lineItems}
+              activeItemKey={activeItem?.key ?? null}
+              onSelectItem={setActiveItemKey}
+              savedCount={(k) => configs.filter((c) => c.componentKey === k).length}
+              colorFor={(c) => COMPONENT_COLORS[c] ?? "var(--brand)"}
+            />
 
             {activeItem && (
               <div style={{ borderRadius: 14, padding: "18px 20px", background: "rgba(255,255,255,0.03)", border: `1px solid ${COMPONENT_COLORS[activeItem.parentComponent] ?? "var(--brand)"}33` }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-                  <h3 style={{ fontSize: 14, fontWeight: 700, color: "#fff", margin: 0 }}>{t(activeItem.label)}</h3>
-                  <span style={{ fontSize: 11, color: "rgba(255,255,255,0.4)" }}>
+                  <h3 style={{ fontSize: 14, fontWeight: 600, color: "#fff", margin: 0 }}>{t(activeItem.label)}</h3>
+                  <span style={{ fontSize: 12, color: "rgba(255,255,255,0.4)" }}>
                     {activeQuantity != null
                       ? `${activeQuantity.toLocaleString("sv-SE", { maximumFractionDigits: 1 })} ${t(quantityUnitLabel(activeItem.quantityKind))}${geometries.length > 1 ? ` (${pickedGeo?.address ?? t("building {n}", { n: pickedIdx + 1 })})` : ""}`
                       : t("quantity: manual entry needed")}
@@ -2727,7 +3107,7 @@ export default function RenovationSimulator() {
                       onChange={(e) => setManualOverrides((m) => ({ ...m, [activeItem.key]: Number(e.target.value) || 0 }))}
                       style={{ width: 140, padding: "6px 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.05)", color: "#fff", fontSize: 12 }}
                     />
-                    <span style={{ fontSize: 11, color: "rgba(255,255,255,0.3)" }}>
+                    <span style={{ fontSize: 12, color: "rgba(255,255,255,0.3)" }}>
                       {activeItem.key === "Doors" ? t("no automatic signal — enter a door count (applied to every building)") : t("no data source for this building yet")}
                     </span>
                   </div>
@@ -2748,10 +3128,10 @@ export default function RenovationSimulator() {
                         return (
                           <button key={m} disabled={disabled} onClick={() => setDraftMode(m)}
                             title={disabled ? t("Windows and doors are picked as whole units, not layer-composed") : undefined}
-                            style={{ fontSize: 11, fontWeight: 700, padding: "4px 11px", borderRadius: 8,
+                            style={{ fontSize: 12, fontWeight: 600, padding: "4px 11px", borderRadius: 8,
                               cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.35 : 1,
-                              border: `1px solid ${active ? "#4ECDC4" : "rgba(255,255,255,0.12)"}`,
-                              background: active ? "#4ECDC4" : "transparent",
+                              border: `1px solid ${active ? "#8B6EAD" : "rgba(255,255,255,0.12)"}`,
+                              background: active ? "#8B6EAD" : "transparent",
                               color: active ? "#0b1220" : "rgba(255,255,255,0.55)" }}>
                             {m === "catalogue" ? t("Catalogue assembly") : t("Build from layers")}
                           </button>
@@ -2761,11 +3141,11 @@ export default function RenovationSimulator() {
                     <input value={draftName} onChange={(e) => setDraftName(e.target.value)}
                       placeholder={t("Name (optional)")}
                       style={{ marginLeft: "auto", width: 180, padding: "5px 10px", borderRadius: 8,
-                        border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.05)", color: "#fff", fontSize: 11.5 }} />
+                        border: "1px solid rgba(255,255,255,0.15)", background: "rgba(255,255,255,0.05)", color: "#fff", fontSize: 12 }} />
                   </div>
 
                   {(isUK || isBE) && (
-                    <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.42)", lineHeight: 1.5, margin: "-2px 0 10px" }}>
+                    <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.42)", lineHeight: 1.5, margin: "-2px 0 10px" }}>
                       {catalogueNote(isUK ? "gb" : "be")} {t("Hover an option for its price and carbon sources.")}
                     </div>
                   )}
@@ -2774,7 +3154,7 @@ export default function RenovationSimulator() {
                       {/* Add to what is there, or build it new - same in every country.
                           Not for a new storey: there is nothing there to add to. */}
                       {isNewBuild ? (
-                        <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.45)", lineHeight: 1.5, marginBottom: 8 }}>
+                        <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.45)", lineHeight: 1.5, marginBottom: 8 }}>
                           {t("New construction for the added storey — the U-value comes from these layers alone.")}
                         </div>
                       ) : (
@@ -2783,14 +3163,14 @@ export default function RenovationSimulator() {
                           {([["add", "Add to existing"], ["replace", "Replace with new"]] as const).map(([m, label]) => (
                             <button key={m} type="button"
                               onClick={() => { if (m !== layerMode) { setLayerMode(m); setDraftLayers([]); } }}
-                              style={{ padding: "5px 12px", borderRadius: 7, border: 0, cursor: "pointer", fontSize: 11.5, fontWeight: 700,
-                                background: layerMode === m ? "#4ECDC4" : "transparent",
+                              style={{ padding: "5px 12px", borderRadius: 7, border: 0, cursor: "pointer", fontSize: 12, fontWeight: 600,
+                                background: layerMode === m ? "#8B6EAD" : "transparent",
                                 color: layerMode === m ? "#0b1220" : "rgba(255,255,255,0.6)" }}>
                               {t(label)}
                             </button>
                           ))}
                         </div>
-                        <span style={{ fontSize: 10.5, color: "rgba(255,255,255,0.45)", lineHeight: 1.5, flex: 1, minWidth: 220 }}>
+                        <span style={{ fontSize: 11.5, color: "rgba(255,255,255,0.45)", lineHeight: 1.5, flex: 1, minWidth: 220 }}>
                           {layerMode === "add"
                             ? <>{t("The existing {part} stays (first layer) — add insulation and finishes to it. The U-value includes what is already there.", { part: t(activeItem.label).toLowerCase() })}</>
                             : <>{t("The existing {part} is removed and built new — the U-value comes from the new layers alone. Demolition is not costed.", { part: t(activeItem.label).toLowerCase() })}</>}
@@ -2798,9 +3178,9 @@ export default function RenovationSimulator() {
                       </div>
                       )}
                       {!isNewBuild && baselineUForKey(activeItem.key, pickedGeo) != null && (
-                        <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.45)", marginBottom: 8, lineHeight: 1.5 }}>
+                        <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.45)", marginBottom: 8, lineHeight: 1.5 }}>
                           {t("Compose the assembly layer by layer — the live U-value updates as you go.")}
-                          {" "}{t("Aim")} <strong style={{ color: "#4ECDC4" }}>{t("below U {u}", { u: baselineUForKey(activeItem.key, pickedGeo)!.toFixed(2) })}</strong> {t("to improve this building's {part}.", { part: t(activeItem.label).toLowerCase() })}
+                          {" "}{t("Aim")} <strong style={{ color: "#8B6EAD" }}>{t("below U {u}", { u: baselineUForKey(activeItem.key, pickedGeo)!.toFixed(2) })}</strong> {t("to improve this building's {part}.", { part: t(activeItem.label).toLowerCase() })}
                         </div>
                       )}
                       <AssemblyBuilder
@@ -2814,9 +3194,9 @@ export default function RenovationSimulator() {
                       />
                       <button onClick={saveLayerConfig} disabled={draftLayers.length === 0}
                         style={{ marginTop: 10, display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 15px",
-                          borderRadius: 8, fontSize: 12, fontWeight: 700,
+                          borderRadius: 8, fontSize: 12, fontWeight: 600,
                           cursor: draftLayers.length ? "pointer" : "not-allowed", opacity: draftLayers.length ? 1 : 0.45,
-                          border: "1px solid rgba(78,205,196,0.5)", background: "rgba(78,205,196,0.15)", color: "#4ECDC4" }}>
+                          border: "1px solid rgba(139,110,173,0.5)", background: "rgba(139,110,173,0.15)", color: "#8B6EAD" }}>
                         <Plus size={13} /> {t("Save as configuration")}
                       </button>
                     </>
@@ -2829,14 +3209,14 @@ export default function RenovationSimulator() {
                           <div style={{ display: "inline-flex", padding: 3, borderRadius: 9, background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)" }}>
                             {([["add", "Add to existing"], ["replace", "Replace with new"]] as const).map(([m, label]) => (
                               <button key={m} type="button" onClick={() => setLayerMode(m)}
-                                style={{ padding: "5px 12px", borderRadius: 7, border: 0, cursor: "pointer", fontSize: 11.5, fontWeight: 700,
-                                  background: layerMode === m ? "#4ECDC4" : "transparent",
+                                style={{ padding: "5px 12px", borderRadius: 7, border: 0, cursor: "pointer", fontSize: 12, fontWeight: 600,
+                                  background: layerMode === m ? "#8B6EAD" : "transparent",
                                   color: layerMode === m ? "#0b1220" : "rgba(255,255,255,0.6)" }}>
                                 {t(label)}
                               </button>
                             ))}
                           </div>
-                          <span style={{ fontSize: 10.5, color: "rgba(255,255,255,0.45)", lineHeight: 1.5, flex: 1, minWidth: 220 }}>
+                          <span style={{ fontSize: 11.5, color: "rgba(255,255,255,0.45)", lineHeight: 1.5, flex: 1, minWidth: 220 }}>
                             {layerMode === "add"
                               ? <>{t("The existing {part} stays and the assembly is built onto it — the U-value combines both. Ticked items are saved this way.", { part: t(activeItem.label).toLowerCase() })}</>
                               : <>{t("The existing {part} is removed and the assembly replaces it — its own U-value applies. Demolition is not costed.", { part: t(activeItem.label).toLowerCase() })}</>}
@@ -2862,21 +3242,21 @@ export default function RenovationSimulator() {
                   if (!mine.length) return null;
                   return (
                     <div style={{ marginTop: 14 }}>
-                      <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", color: "rgba(255,255,255,0.35)", marginBottom: 6 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase", color: "rgba(255,255,255,0.35)", marginBottom: 6 }}>
                         {t("Saved ({n}) — each becomes a package option", { n: mine.length })}
                       </div>
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                         {mine.map((c) => (
                           <div key={c.id} style={{ minWidth: 190, padding: "9px 11px", borderRadius: 10,
-                            background: "rgba(78,205,196,0.07)", border: "1px solid rgba(78,205,196,0.28)" }}>
+                            background: "rgba(139,110,173,0.07)", border: "1px solid rgba(139,110,173,0.28)" }}>
                             <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-                              <span style={{ fontSize: 12, fontWeight: 700, color: "#fff", flex: 1 }}>{c.name}</span>
+                              <span style={{ fontSize: 12, fontWeight: 600, color: "#fff", flex: 1 }}>{c.name}</span>
                               <button onClick={() => removeConfig(c.id)} title={t("Delete configuration")}
                                 style={{ background: "transparent", border: 0, cursor: "pointer", color: "rgba(226,72,59,0.75)", padding: 0 }}>
                                 <XCircle size={13} />
                               </button>
                             </div>
-                            <div style={{ fontSize: 11, color: "#4ECDC4", fontWeight: 700, marginTop: 3 }}>
+                            <div style={{ fontSize: 12, color: "#8B6EAD", fontWeight: 600, marginTop: 3 }}>
                               U {c.uValue?.toFixed(2) ?? "—"} W/m²K
                               {c.mode && kindForKey(c.componentKey) && !c.componentKey.startsWith("VertExt::") && (
                                 <span style={{ fontWeight: 600, color: "rgba(255,255,255,0.5)" }}>
@@ -2884,18 +3264,18 @@ export default function RenovationSimulator() {
                                 </span>
                               )}
                             </div>
-                            <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.5)", marginTop: 2 }}>
+                            <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.5)", marginTop: 2 }}>
                               {c.costPerM2 != null ? `${fmtSEK(c.costPerM2)}/${activeItem.quantityKind === "area" ? "m²" : t("unit")}` : t("cost —")}
                               {" · "}
                               {c.carbonPerM2 != null ? `${c.carbonPerM2.toFixed(1)} kg CO₂e/m²` : t("carbon —")}
                             </div>
                             {c.costFromCode && (
-                              <div style={{ fontSize: 9.5, color: "rgba(255,255,255,0.32)", marginTop: 3 }}>
+                              <div style={{ fontSize: 11, color: "rgba(255,255,255,0.32)", marginTop: 3 }}>
                                 {t("cost from Wikells {code} (nearest, ΔU {du})", { code: c.costFromCode, du: c.costDeltaU?.toFixed(2) ?? "—" })}
                               </div>
                             )}
                             {c.carbonUnmatched && c.carbonUnmatched.length > 0 && (
-                              <div style={{ fontSize: 9.5, color: "#E8880C", marginTop: 3 }}>
+                              <div style={{ fontSize: 11, color: "#E8880C", marginTop: 3 }}>
                                 {layerCountry ? t("missing in the catalogue") : t("no Boverket data")}: {c.carbonUnmatched.join(", ")}
                               </div>
                             )}
@@ -2914,12 +3294,12 @@ export default function RenovationSimulator() {
           {/* UK / Belgium: the TABULA refurbishment tier stays as a one-click
               alternative to designing component by component above. */}
           {(isUK || isBE) && openStage === 1 && (
-            <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: 1.2, textTransform: "uppercase", color: "rgba(255,255,255,0.3)", margin: "6px 0 -4px" }}>
+            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.2, textTransform: "uppercase", color: "rgba(255,255,255,0.3)", margin: "6px 0 -4px" }}>
               {t("Or, in one click: a TABULA refurbishment tier")}
             </div>
           )}
           {(isUK || isBE) && openStage === 1 && (
-            <div style={{ borderRadius: 14, padding: "18px 20px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(114,28,184,0.2)" }}>
+            <div style={{ borderRadius: 14, padding: "18px 20px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(104,72,140,0.2)" }}>
               <UkTierPicker
                 country={isBE ? "be" : "gb"}
                 archetype={ukArchetype} selectedTier={ukTier} onSelect={setUkTier}
@@ -2933,7 +3313,7 @@ export default function RenovationSimulator() {
           {(isUK || isBE) && openStage === 1 && canAddPackage && (
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <button onClick={() => addPackage()}
-                style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 16px", borderRadius: 8, fontSize: 12, fontWeight: 700,
+                style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 16px", borderRadius: 8, fontSize: 12, fontWeight: 600,
                   border: "1px solid rgba(47,180,119,0.4)", background: "rgba(47,180,119,0.12)", color: "#2FB477", cursor: "pointer" }}>
                 <Plus size={13} /> {t("Simulate this tier as a package")}
               </button>
@@ -2952,7 +3332,7 @@ export default function RenovationSimulator() {
           {/* ══ OPTIMISATION view ══ Pareto front over the fast degree-day
               physics, from the saved build-ups (UK with none saved: the DESNZ
               measure set). Each validated winner runs in EPSM and lands in Results. */}
-          {hasEnvelope && openStage === 2 && (
+          {hasEnvelope && inPackagesView && (
             <OptimizerPanel
               input={optimizerInput.input}
               disabledReason={optimizerInput.disabledReason}
@@ -2970,23 +3350,52 @@ export default function RenovationSimulator() {
               loading={optLoading}
               error={optError}
               scopeLabel={geometries.length > 1
-                ? `${geometries[targetIdx === "all" ? 0 : targetIdx]?.address ?? t("the first building")} (${t(targetIdx === "all" && geometries.length > 1 ? "representative building — the Results view sums all {n} buildings" : "representative building — the Results view sums all {n} building", { n: targetIdx === "all" ? geometries.length : 1 })})`
+                ? targetIdx === "all"
+                  ? `${geometries[0]?.address ?? t("the first building")} (${t("standing in for all {n} buildings", { n: geometries.length })})`
+                  : geometries[targetIdx]?.address ?? undefined
                 : undefined}
+              onOpenTable={() => stageRefs.current[3]?.scrollIntoView({ behavior: "smooth", block: "start" })}
             />
           )}
-          {hasEnvelope && openStage === 2 && !isBE && (
-            <ComponentValuePanel
-              input={optimizerInput.disabledReason ? null : optimizerInput.input}
-              currency={isUK && configs.length === 0 ? "GBP" : MONEY}
-              scopeLabel={geometries.length > 1 ? geometries[targetIdx === "all" ? 0 : targetIdx]?.address ?? undefined : undefined}
-            />
-          )}
+          {/* (Best value per component moved to 4.4 Staged plan, 2026-11-24.) */}
 
-          {(isUK || isBE || hasEnvelope) && (<>
+          {(<>
           <div ref={(el) => { stageRefs.current[3] = el; }} style={{ scrollMarginTop: 80 }} />
 
-          {openStage === 3 && (
+          {inPackagesView && (
           <>
+          {/* Choosing happens in the table below (Choose column); this bar says
+              for which building and moves on to the next one. (A separate
+              "Choose the package" card listed the same packages again - removed
+              2026-11-24 at the user's request.) */}
+          {chooseTargets.length > 0 && baselinePkg && (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12, padding: "10px 14px", borderRadius: 12,
+              background: "rgba(139,110,173,0.06)", border: "1px solid rgba(139,110,173,0.3)" }}>
+              <span style={{ fontSize: 13, color: "#fff", flex: 1, minWidth: 240 }}>
+                {chosenForTarget && isOutOfSync(chosenForTarget)
+                  ? <span style={{ color: "#E8880C" }}>⚠ {t("The package chosen for {target} uses build-ups or parts you changed in 4.1 — choose again below.", { target: targetLabel })}</span>
+                  : chosenForTarget
+                  ? <><CheckCircle2 size={13} color="#2FB477" style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                      {t("Chosen for {target}: {name}", { target: targetLabel, name: cleanPkgName(chosenForTarget.name) })}</>
+                  : t("Choose a package for {target} in the table below.", { target: targetLabel })}
+              </span>
+              {pendingForTarget > 0 && (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "#E8880C" }}>
+                  <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} />
+                  {t(pendingForTarget === 1 ? "{n} package still simulating" : "{n} packages still simulating", { n: pendingForTarget })}
+                </span>
+              )}
+              {nextBuildingIdx != null && (
+                <button type="button" onClick={() => { setTargetIdx(nextBuildingIdx); stageRefs.current[1]?.scrollIntoView({ behavior: "smooth", block: "start" }); }}
+                  style={{ padding: "6px 13px", borderRadius: 9, fontSize: 12, fontWeight: 700, cursor: "pointer",
+                    border: "1px solid #8B6EAD", background: chosenForTarget ? "#8B6EAD" : "transparent",
+                    color: chosenForTarget ? "#0b1220" : "#8B6EAD" }}>
+                  {t("Next building: {address} →", { address: geometries[nextBuildingIdx]?.address ?? t("Building {n}", { n: nextBuildingIdx + 1 }) })}
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Prominent "EnergyPlus is running" banner so it's obvious a simulation
               is in flight and results will appear on their own (no click needed). */}
           {(() => {
@@ -3005,7 +3414,7 @@ export default function RenovationSimulator() {
                 background: "rgba(232,136,12,0.10)", border: "1px solid rgba(232,136,12,0.32)" }}>
                 <span style={{ width: 15, height: 15, borderRadius: "50%", border: "2px solid rgba(232,136,12,0.3)",
                   borderTopColor: "#E8880C", display: "inline-block", animation: "spin 0.9s linear infinite", flexShrink: 0 }} />
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: "#E8880C" }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: "#E8880C" }}>
                   {t("Running EnergyPlus simulations… {done}/{total} runs done", { done, total })}
                   {geometries.length ? ` (${t(Math.round(total / geometries.length) === 1 ? "{n} package" : "{n} packages", { n: Math.max(1, Math.round(total / geometries.length)) })} × ${t(geometries.length === 1 ? "{n} building" : "{n} buildings", { n: geometries.length })})` : ""}.
                   <span style={{ fontWeight: 500, color: "rgba(255,255,255,0.6)", marginLeft: 6 }}>
@@ -3022,12 +3431,12 @@ export default function RenovationSimulator() {
             <div style={{ borderRadius: 12, padding: "12px 16px", margin: "0 0 12px",
               background: "rgba(255,255,255,0.03)", border: "1px dashed rgba(255,255,255,0.18)" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: "#fff", flex: 1 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: "#fff", flex: 1 }}>
                   {t(activeCombos.length === 1 ? "{n} of {total} designed package not simulated yet" : "{n} of {total} designed packages not simulated yet", { n: unsimulatedCombos.length, total: activeCombos.length })}
                 </span>
                 <button onClick={() => simulateConfiguredPackages(true)}
                   style={{ display: "flex", alignItems: "center", gap: 7, padding: "8px 16px", borderRadius: 9,
-                    fontSize: 12.5, fontWeight: 800, border: "1px solid rgba(47,180,119,0.45)",
+                    fontSize: 12.5, fontWeight: 700, border: "1px solid rgba(47,180,119,0.45)",
                     background: "rgba(47,180,119,0.14)", color: "#2FB477", cursor: "pointer" }}>
                   <Play size={14} /> {t("Run EnergyPlus")} · {t(unsimulatedCombos.length === 1 ? "{n} package" : "{n} packages", { n: unsimulatedCombos.length })}
                 </button>
@@ -3036,7 +3445,7 @@ export default function RenovationSimulator() {
               {estimateRows.length === 0 && (
               <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                 {unsimulatedCombos.map((combo) => (
-                  <div key={comboKey(combo)} style={{ fontSize: 11, color: "rgba(255,255,255,0.55)" }}>
+                  <div key={comboKey(combo)} style={{ fontSize: 12, color: "rgba(255,255,255,0.55)" }}>
                     · {combo.map((c) => c.name).join("  +  ")}
                   </div>
                 ))}
@@ -3052,23 +3461,40 @@ export default function RenovationSimulator() {
                 component-material side of the comparison, and without a heading
                 it was not obvious which half of the retrofit it covered. */}
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
-              <span style={{ padding: 6, borderRadius: 9, background: "rgba(78,205,196,0.16)", color: "#4ECDC4", display: "flex" }}>
+              <span style={{ padding: 6, borderRadius: 9, background: "rgba(139,110,173,0.16)", color: "#8B6EAD", display: "flex" }}>
                 <Layers size={16} />
               </span>
               <span style={{ flex: 1 }}>
-                <span style={{ display: "block", fontSize: 14, fontWeight: 800, color: "#fff" }}>{t("Simulated packages · EnergyPlus")}</span>
-                <span style={{ display: "block", fontSize: 11, color: "rgba(255,255,255,0.4)" }}>
+                <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: "#fff" }}>{t("Simulated packages · EnergyPlus")}</span>
+                <span style={{ display: "block", fontSize: 12, color: "rgba(255,255,255,0.4)" }}>
                   {t("Verified outcomes against the as-built baseline: heating and total energy per package and building, cost and carbon upfront and over 50 years.")}
                 </span>
               </span>
             </div>
+            {stalePackages.length > 0 && (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10, padding: "8px 12px", borderRadius: 10,
+                fontSize: 12, color: "rgba(255,255,255,0.6)", background: "rgba(255,255,255,0.03)", border: "1px dashed rgba(255,255,255,0.15)" }}>
+                <span style={{ flex: 1 }}>
+                  {t(stalePackages.length === 1
+                    ? "{n} earlier package is hidden — it uses a part or build-up no longer selected in Materials & packages."
+                    : "{n} earlier packages are hidden — they use parts or build-ups no longer selected in Materials & packages.", { n: stalePackages.length })}
+                </span>
+                <button type="button" onClick={() => {
+                  const gone = new Set(stalePackages.map((p) => p.id));
+                  setProject({ renovationCalcPackages: useWizardStore.getState().project.renovationCalcPackages.filter((p) => !gone.has(p.id)) });
+                }} style={{ padding: "4px 10px", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer",
+                  border: "1px solid rgba(255,255,255,0.18)", background: "transparent", color: "rgba(255,255,255,0.7)" }}>
+                  {t("Delete them")}
+                </button>
+              </div>
+            )}
             {(baselinePkg?.buildings.length ?? 0) > 1 && (
               <div style={{ display: "flex", gap: 4, marginBottom: 12 }}>
                 {([["package", "By package"], ["building", "By building"]] as const).map(([v, label]) => (
                   <button key={v} onClick={() => setResultView(v)}
-                    style={{ padding: "5px 12px", borderRadius: 7, fontSize: 11, fontWeight: 700, cursor: "pointer",
-                      border: `1px solid ${resultView === v ? "#4ECDC4" : "rgba(255,255,255,0.12)"}`,
-                      background: resultView === v ? "#4ECDC4" : "transparent",
+                    style={{ padding: "5px 12px", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer",
+                      border: `1px solid ${resultView === v ? "#8B6EAD" : "rgba(255,255,255,0.12)"}`,
+                      background: resultView === v ? "#8B6EAD" : "transparent",
                       color: resultView === v ? "#0b1220" : "rgba(255,255,255,0.5)" }}>
                     {t(label)}
                   </button>
@@ -3078,17 +3504,17 @@ export default function RenovationSimulator() {
             {resultView === "package" ? (
             <>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-              <span style={{ fontSize: 11, color: "rgba(255,255,255,0.4)" }}>{t("Sort by:")}</span>
+              <span style={{ fontSize: 12, color: "rgba(255,255,255,0.4)" }}>{t("Sort by:")}</span>
               {([["default", "Simulated first"], ["energy", "Energy"], ["cost", "Cost"], ["lcc", "50-yr cost"], ["lcCarbon", "50-yr carbon"]] as const).map(([k, lbl]) => (
                 <button key={k} onClick={() => setResultSort(k)} style={{
-                  fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 8, cursor: "pointer",
-                  border: `1px solid ${resultSort === k ? "#4ECDC4" : "rgba(255,255,255,0.12)"}`,
-                  background: resultSort === k ? "#4ECDC4" : "transparent",
+                  fontSize: 12, fontWeight: 600, padding: "3px 10px", borderRadius: 8, cursor: "pointer",
+                  border: `1px solid ${resultSort === k ? "#8B6EAD" : "rgba(255,255,255,0.12)"}`,
+                  background: resultSort === k ? "#8B6EAD" : "transparent",
                   color: resultSort === k ? "#0b1220" : "rgba(255,255,255,0.55)" }}>{t(lbl)}</button>
               ))}
               {estimateRows.length > 0 && (
                 <label style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 7, cursor: "pointer",
-                  fontSize: 11, fontWeight: 700, color: "rgba(255,255,255,0.6)" }}>
+                  fontSize: 12, fontWeight: 600, color: "rgba(255,255,255,0.6)" }}>
                   <input type="checkbox" checked={includeEstimates} onChange={(e) => setIncludeEstimates(e.target.checked)}
                     style={{ accentColor: "#E8880C" }} />
                   {t(estimateRows.length === 1 ? "Include {n} unsimulated package (estimates)" : "Include {n} unsimulated packages (estimates)", { n: estimateRows.length })}
@@ -3096,7 +3522,7 @@ export default function RenovationSimulator() {
               )}
             </div>
             {includeEstimates && estimateRows.length > 0 && (
-              <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.45)", marginBottom: 8, lineHeight: 1.5 }}>
+              <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.45)", marginBottom: 8, lineHeight: 1.5 }}>
                 {t("Rows marked")} <b style={{ color: "#E8880C" }}>{t("≈ estimate")}</b> {t("are not simulated yet — quick degree-day figures from the optimiser, usually somewhat optimistic.")}
                 {" "}{t("Press")} <b>{t("Simulate")}</b> {t("to replace them with EnergyPlus results.")}
               </div>
@@ -3133,9 +3559,10 @@ export default function RenovationSimulator() {
                     ? t("All simulated energy per m² per year: heating, hot water, cooling, lighting and equipment.")
                     : t("Simulated heating + hot water + cooling per m² per year. Household electricity (appliances, lighting in flats) is simulated for the heat it gives off, but not counted here - the same rule as Swedish energy declarations.") },
                 { k: "status", l: t("Status") },
+                { k: "choose", l: t("Choose"), info: t("Choose the package for the building(s) selected above. Each building can have a different one; Step 5 and the report use them.") },
               ] as { k: string; l: string; sub?: string; info?: string }[];
               })().map((h) => (
-                <span key={h.k} style={{ fontSize: 10, fontWeight: 700, color: "rgba(255,255,255,0.35)", textTransform: "uppercase", letterSpacing: 1 }}>
+                <span key={h.k} style={{ fontSize: 11, fontWeight: 600, color: "rgba(255,255,255,0.35)", textTransform: "uppercase", letterSpacing: 1 }}>
                   {h.l}
                   {h.info && (
                     <span title={h.info} aria-label={h.info} tabIndex={0}
@@ -3163,45 +3590,46 @@ export default function RenovationSimulator() {
                       {(rowTags[row.id] ?? []).length > 0 && (
                         <span style={{ display: "flex", gap: 5, flexWrap: "wrap", marginBottom: 3 }}>
                           {rowTags[row.id]!.map((tag) => (
-                            <span key={tag} style={{ fontSize: 9.5, fontWeight: 800, padding: "1px 7px", borderRadius: 99, background: ROW_TAG_STYLE[tag]?.bg, color: ROW_TAG_STYLE[tag]?.fg }}>{t(tag)}</span>
+                            <span key={tag} style={{ fontSize: 11, fontWeight: 700, padding: "1px 7px", borderRadius: 99, background: ROW_TAG_STYLE[tag]?.bg, color: ROW_TAG_STYLE[tag]?.fg }}>{t(tag)}</span>
                           ))}
                         </span>
                       )}
                       {row.parts.map(([k, v]) => (
-                        <span key={k} style={{ display: "block", fontSize: 11.5 }}>
+                        <span key={k} style={{ display: "block", fontSize: 12 }}>
                           <span style={{ color: "rgba(255,255,255,0.45)" }}>{t(k)}:</span> {v}
                         </span>
                       ))}
-                      <span style={{ display: "inline-block", marginTop: 3, fontSize: 9, fontWeight: 800, padding: "1px 6px", borderRadius: 99,
+                      <span style={{ display: "inline-block", marginTop: 3, fontSize: 11, fontWeight: 700, padding: "1px 6px", borderRadius: 99,
                         color: "#E8880C", background: "rgba(232,136,12,0.12)" }}>{t("≈ estimate · not simulated")}</span>
                     </span>
                     <span style={{ fontSize: 12, color: "rgba(255,255,255,0.6)" }}>{m.cost == null ? "—" : fmtSEK(m.cost)}</span>
                     <span style={{ fontSize: 12, color: "#4A90E2" }}>{m.carbon == null ? "—" : `${m.carbon.toLocaleString(isUK ? "en-GB" : "sv-SE")} kg`}</span>
-                    <span style={{ fontSize: 12, color: "#B98BE8" }}>{m.lcc == null ? "—" : `≈ ${fmtSEK(m.lcc)}`}
-                      {m.lcc != null && m.repl.cost > 0 && <span style={{ display: "block", fontSize: 10, color: "rgba(255,255,255,0.45)" }}>{t("incl. {v} replacements", { v: fmtSEK(m.repl.cost) })}</span>}
+                    <span style={{ fontSize: 12, color: "#B8A3D0" }}>{m.lcc == null ? "—" : `≈ ${fmtSEK(m.lcc)}`}
+                      {m.lcc != null && m.repl.cost > 0 && <span style={{ display: "block", fontSize: 11, color: "rgba(255,255,255,0.45)" }}>{t("incl. {v} replacements", { v: fmtSEK(m.repl.cost) })}</span>}
                     </span>
                     <span style={{ fontSize: 12, color: "#4A90E2" }}>{m.lcc_c == null ? "—" : `≈ ${m.lcc_c.toLocaleString(isUK ? "en-GB" : "sv-SE")} kg`}
-                      {m.lcc_c != null && m.repl.carbon > 0 && <span style={{ display: "block", fontSize: 10, color: "rgba(255,255,255,0.45)" }}>{t("incl. {v} kg replacements", { v: m.repl.carbon.toLocaleString(isUK ? "en-GB" : "sv-SE") })}</span>}
+                      {m.lcc_c != null && m.repl.carbon > 0 && <span style={{ display: "block", fontSize: 11, color: "rgba(255,255,255,0.45)" }}>{t("incl. {v} kg replacements", { v: m.repl.carbon.toLocaleString(isUK ? "en-GB" : "sv-SE") })}</span>}
                     </span>
                     <span style={{ fontSize: 12, color: "rgba(255,255,255,0.55)" }}>{row.heat == null ? "—" : `≈ ${row.heat}`}</span>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: "rgba(255,255,255,0.7)" }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: "rgba(255,255,255,0.7)" }}>
                       {row.total == null ? "—" : `≈ ${row.total}`}
-                      {vsBaseline(row.total, baselineAgg?.avgTotalKwhM2Yr ?? null, false)}
+                      {vsBaseline(row.total, targetBaseAgg?.avgTotalKwhM2Yr ?? null, false)}
                     </span>
                     <span>
                       {running ? (
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 10.5, fontWeight: 700, color: "#E8880C" }}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 600, color: "#E8880C" }}>
                           <Loader2 size={11} style={{ animation: "spin 1s linear infinite" }} /> {t("Running…")}
                         </span>
                       ) : (
                         <button onClick={() => validateOptimizerPick(row.pt)}
-                          style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 10.5, fontWeight: 700,
+                          style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 600,
                             padding: "5px 10px", borderRadius: 8, cursor: "pointer",
                             border: "1px solid rgba(47,180,119,0.45)", background: "rgba(47,180,119,0.14)", color: "#2FB477" }}>
                           <Play size={11} /> {t("Simulate")}
                         </button>
                       )}
                     </span>
+                    <span />
                   </div>
                 );
               }
@@ -3224,36 +3652,34 @@ export default function RenovationSimulator() {
                     >
                       {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     </button>
-                    {!pkg.isBaseline && pkg.buildings.length === 1 && geometries.length > 1 && (
-                      <span title={t("Built for {address} only", { address: pkg.buildings[0]!.address })}
-                        style={{ fontSize: 9, fontWeight: 800, padding: "1px 6px", borderRadius: 99, marginRight: 6,
-                          color: "#4ECDC4", background: "rgba(78,205,196,0.14)", whiteSpace: "nowrap" }}>
-                        {t("1 building")}
-                      </span>
-                    )}
-                    <span style={{ fontSize: 12, fontWeight: 600, color: pkg.isBaseline ? "rgba(255,255,255,0.5)" : "#fff" }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: pkg.isBaseline ? "rgba(255,255,255,0.5)" : "#fff", minWidth: 0 }}>
                       {(rowTags[row.id] ?? []).length > 0 && (
                         <span style={{ display: "flex", gap: 5, flexWrap: "wrap", marginBottom: 3 }}>
                           {rowTags[row.id]!.map((tag) => (
-                            <span key={tag} style={{ fontSize: 9.5, fontWeight: 800, padding: "1px 7px", borderRadius: 99, background: ROW_TAG_STYLE[tag]?.bg, color: ROW_TAG_STYLE[tag]?.fg }}>{t(tag)}</span>
+                            <span key={tag} style={{ fontSize: 11, fontWeight: 700, padding: "1px 7px", borderRadius: 99, background: ROW_TAG_STYLE[tag]?.bg, color: ROW_TAG_STYLE[tag]?.fg }}>{t(tag)}</span>
                           ))}
                         </span>
                       )}
                       <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: pkg.color, marginRight: 6 }} />
-                      {pkg.isBaseline ? t(pkg.name) : pkg.name}{agg.n > 1 ? ` (${t("{n} buildings", { n: agg.n })})` : ""}
+                      {pkg.isBaseline ? t(pkg.name) : cleanPkgName(pkg.name, targetIdx === "all" ? undefined : geometries[targetIdx]?.address)}{agg.n > 1 ? ` (${t("{n} buildings", { n: agg.n })})` : ""}
                       {/* Applied envelope U-values — makes an uninsulated pick (which
                           replaces, never adds to, the baseline U) explain its own result. */}
+                      {!pkg.isBaseline && isOutOfSync(packages.find((x) => x.id === pkg.id) ?? pkg) && (
+                        <span style={{ display: "block", fontSize: 11, marginTop: 3, color: "#E8880C", fontWeight: 600 }}>
+                          ⚠ {t("Uses build-ups or parts you have since changed in 4.1 — kept because it is chosen for a building.")}
+                        </span>
+                      )}
                       {!pkg.isBaseline && ((!isUK && !isBE) || pkgCostSource(pkg) === "catalogue") && (() => {
                         const us = appliedUValues(pkg, itemByCode);
                         if (!us.length) return null;
                         return (
-                          <span style={{ display: "block", fontSize: 9.5, marginTop: 3, color: "rgba(255,255,255,0.4)", fontWeight: 500 }}>
+                          <span style={{ display: "block", fontSize: 11, marginTop: 3, color: "rgba(255,255,255,0.4)", fontWeight: 500 }}>
                             {t("applies")}{" "}
                             {us.map((x, i) => (
                               <span key={x.label}>
                                 {i > 0 ? " · " : ""}{x.label} U{" "}
                                 {/* Windows are judged on window scales (triple ≈ 0.8 is good). */}
-                                <span style={{ fontWeight: 700, color: /window|fönster/i.test(x.label)
+                                <span style={{ fontWeight: 600, color: /window|fönster/i.test(x.label)
                                   ? (x.u > 1.6 ? "#E2483B" : x.u > 1.2 ? "#E8880C" : "#2FB477")
                                   : (x.u > 0.4 ? "#E2483B" : x.u > 0.3 ? "#E8880C" : "#2FB477") }}>
                                   {x.u.toFixed(2)}
@@ -3265,9 +3691,9 @@ export default function RenovationSimulator() {
                       })()}
                       {/* Worse-than-baseline guardrail: if the package's average total
                           energy exceeds the as-built baseline, say why in plain terms. */}
-                      {!pkg.isBaseline && agg.avgTotalKwhM2Yr != null && baselineAgg?.avgTotalKwhM2Yr != null
-                        && agg.avgTotalKwhM2Yr > baselineAgg.avgTotalKwhM2Yr && (
-                        <span style={{ display: "block", fontSize: 9.5, marginTop: 3, color: "#E2483B", fontWeight: 600, lineHeight: 1.4 }}>
+                      {!pkg.isBaseline && agg.avgTotalKwhM2Yr != null && baselineAggFor(pkg)?.avgTotalKwhM2Yr != null
+                        && agg.avgTotalKwhM2Yr > baselineAggFor(pkg)!.avgTotalKwhM2Yr! && (
+                        <span style={{ display: "block", fontSize: 11, marginTop: 3, color: "#E2483B", fontWeight: 600, lineHeight: 1.4 }}>
                           ⚠ {t("Less insulated than the current building — this raises energy use. Choose an assembly with insulation (e.g. M95 / M145 walls, or an insulated roof).")}
                         </span>
                       )}
@@ -3275,7 +3701,7 @@ export default function RenovationSimulator() {
                     <span style={{ fontSize: 12, color: "rgba(255,255,255,0.65)" }} title={isUK && agg.totalCostSEK != null ? t("DESNZ install costs, {basis}; doors not costed", { basis: UK_COST_PRICE_BASIS }) : undefined}>
                       {agg.totalCostSEK == null ? "—" : fmtSEK(agg.totalCostSEK)}
                       {!pkg.isBaseline && agg.totalCostSEK == null && pkgCostSource(pkg) === "catalogue" && (
-                        <span style={{ display: "block", fontSize: 9.5, color: "#E8880C", marginTop: 2 }}>
+                        <span style={{ display: "block", fontSize: 11, color: "#E8880C", marginTop: 2 }}>
                           {t("a material has no price in the catalogue")}
                         </span>
                       )}
@@ -3287,11 +3713,11 @@ export default function RenovationSimulator() {
                     {(() => {
                       const m = rowMetrics(row);
                       return (<>
-                        <span style={{ fontSize: 12, color: "#B98BE8", fontWeight: 600 }}
+                        <span style={{ fontSize: 12, color: "#B8A3D0", fontWeight: 600 }}
                           title={t("Cost today + replacements within 50 years + 50 years of energy at {price} per kWh, discounted (same price and rate as the optimiser). The future energy prices panel below tests other prices.", { price: lccPrice?.toFixed(3) ?? "—" })}>
                           {m.lcc == null ? "—" : fmtSEK(m.lcc)}
                           {m.lcc != null && m.repl.cost > 0 && (
-                            <span style={{ display: "block", fontSize: 10, fontWeight: 500, color: "rgba(255,255,255,0.45)" }}>
+                            <span style={{ display: "block", fontSize: 11, fontWeight: 500, color: "rgba(255,255,255,0.45)" }}>
                               {t("incl. {v} replacements", { v: fmtSEK(m.repl.cost) })}
                             </span>
                           )}
@@ -3300,7 +3726,7 @@ export default function RenovationSimulator() {
                           title={t("Embodied carbon + replacements + 50 years of energy at {v} kg CO₂e per kWh", { v: lcCarbonFactor?.toFixed(3) ?? "—" })}>
                           {m.lcc_c == null ? "—" : `${m.lcc_c.toLocaleString(isUK ? "en-GB" : "sv-SE")} kg`}
                           {m.lcc_c != null && m.repl.carbon > 0 && (
-                            <span style={{ display: "block", fontSize: 10, color: "rgba(255,255,255,0.45)" }}>
+                            <span style={{ display: "block", fontSize: 11, color: "rgba(255,255,255,0.45)" }}>
                               {t("incl. {v} kg replacements", { v: m.repl.carbon.toLocaleString(isUK ? "en-GB" : "sv-SE") })}
                             </span>
                           )}
@@ -3309,36 +3735,50 @@ export default function RenovationSimulator() {
                     })()}
                     <span style={{ fontSize: 12, color: "rgba(255,255,255,0.65)" }}>
                       {agg.avgHeatingKwhM2Yr ?? "—"}
-                      {vsBaseline(agg.avgHeatingKwhM2Yr, baselineAgg?.avgHeatingKwhM2Yr ?? null, pkg.isBaseline)}
+                      {vsBaseline(agg.avgHeatingKwhM2Yr, baselineAggFor(pkg)?.avgHeatingKwhM2Yr ?? null, pkg.isBaseline)}
                     </span>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: pkg.isBaseline ? "rgba(255,255,255,0.6)" : "#2FB477" }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: pkg.isBaseline ? "rgba(255,255,255,0.6)" : "#2FB477" }}>
                       {agg.avgTotalKwhM2Yr ?? "—"}
-                      {vsBaseline(agg.avgTotalKwhM2Yr, baselineAgg?.avgTotalKwhM2Yr ?? null, pkg.isBaseline)}
+                      {vsBaseline(agg.avgTotalKwhM2Yr, baselineAggFor(pkg)?.avgTotalKwhM2Yr ?? null, pkg.isBaseline)}
                     </span>
                     <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       {agg.running > 0 && <Loader2 size={13} color="#E8880C" style={{ animation: "spin 1s linear infinite" }} />}
                       {/* Pending but nothing in flight = never submitted. A spinner
                           here claims work is happening when none is. */}
                       {agg.running === 0 && agg.pending > 0 && (
-                        <span title={t("Not simulated yet")} style={{ fontSize: 11, color: "rgba(255,255,255,0.3)" }}>{t("not run")}</span>
+                        <span title={t("Not simulated yet")} style={{ fontSize: 12, color: "rgba(255,255,255,0.3)" }}>{t("not run")}</span>
                       )}
                       {agg.pending === 0 && agg.failed === 0 && <CheckCircle2 size={13} color="#2FB477" />}
                       {agg.failed > 0 && <XCircle size={13} color="#E2483B" />}
                       {(agg.failed > 0 || agg.pending > 0) && (
-                        <button onClick={() => retryPackage(pkg)}
+                        <button onClick={() => retryPackage(packages.find((p) => p.id === pkg.id) ?? pkg)}
                           title={agg.failed > 0 ? t("Retry failed buildings") : t("Re-run stuck buildings")}
                           style={{ background: "transparent", border: 0, cursor: "pointer",
                             color: agg.failed > 0 ? "#E2483B" : "rgba(255,255,255,0.35)" }}>
                           <RefreshCw size={12} />
                         </button>
                       )}
-                      <span style={{ fontSize: 10, color: "rgba(255,255,255,0.3)" }}>{agg.completed}/{agg.n}</span>
+                      <span style={{ fontSize: 11, color: "rgba(255,255,255,0.3)" }}>{agg.completed}/{agg.n}</span>
+                    </span>
+                    <span>
+                      {canChoose(pkg) && (() => {
+                        const on = chosenForTarget?.id === pkg.id;
+                        return (
+                          <button type="button" onClick={() => choosePkg(pkg.id)}
+                            title={on ? t("Chosen — click again to undo") : t("Choose this package for {target}", { target: targetLabel })}
+                            style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 9px", borderRadius: 8, fontSize: 11.5, fontWeight: 700, cursor: "pointer",
+                              border: `1px solid ${on ? "#2FB477" : "rgba(139,110,173,0.6)"}`,
+                              background: on ? "rgba(47,180,119,0.16)" : "transparent", color: on ? "#2FB477" : "#B8A3D0" }}>
+                            {on ? <><CheckCircle2 size={11} /> {t("Chosen")}</> : t("Choose")}
+                          </button>
+                        );
+                      })()}
                     </span>
                   </div>
                   {expanded && (
                     <div style={{ padding: "6px 4px 10px 34px", display: "flex", flexDirection: "column", gap: 4 }}>
                       {pkg.buildings.map((b) => (
-                        <div key={`${pkg.id}-${b.address}-${b.lat}-${b.lon}`} style={{ display: "grid", gridTemplateColumns: BREAKDOWN_COLS, gap: 10, fontSize: 11, color: "rgba(255,255,255,0.5)" }}>
+                        <div key={`${pkg.id}-${b.address}-${b.lat}-${b.lon}`} style={{ display: "grid", gridTemplateColumns: BREAKDOWN_COLS, gap: 10, fontSize: 12, color: "rgba(255,255,255,0.5)" }}>
                           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.address}</span>
                           <span>{b.costSEK == null ? "—" : fmtSEK(b.costSEK)}</span>
                           <span>{b.carbonKgCO2e == null ? "—" : `${b.carbonKgCO2e.toLocaleString(isUK ? "en-GB" : "sv-SE")} kg`}</span>
@@ -3348,7 +3788,7 @@ export default function RenovationSimulator() {
                             {b.totalKwhM2Yr ?? "—"}
                             {/* UK gas-boiler runs: what a household's gas meter would read. */}
                             {isUK && b.totalGasKwh != null && (
-                              <span style={{ display: "block", fontSize: 9.5, color: "#E8880C" }}>
+                              <span style={{ display: "block", fontSize: 11, color: "#E8880C" }}>
                                 {t("gas {v} kWh/yr per home", { v: Math.round(b.totalGasKwh / Math.max(1, b.dwellings ?? 1)).toLocaleString("en-GB") })}
                               </span>
                             )}
@@ -3361,6 +3801,7 @@ export default function RenovationSimulator() {
                               </span>
                             );
                           })()}
+                          <span />
                         </div>
                       ))}
                     </div>
@@ -3369,15 +3810,15 @@ export default function RenovationSimulator() {
               );
             })}
             {packages.length === 0 && (
-              <p style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", padding: "8px 4px" }}>{t("No packages yet.")}</p>
+              <p style={{ fontSize: 12, color: "rgba(255,255,255,0.3)", padding: "8px 4px" }}>{t("No packages yet.")}</p>
             )}
             {isUK && packages.some((p) => pkgCostSource(p) === "desnz" && pkgAggregate(p).totalCostSEK != null) && (
-              <p style={{ fontSize: 10, color: "rgba(255,255,255,0.3)", padding: "6px 4px 0" }}>
+              <p style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", padding: "6px 4px 0" }}>
                 * {UK_COST_CARBON_SOURCE_NOTE}
               </p>
             )}
             {(isUK || isBE) && packages.some((p) => pkgCostSource(p) === "catalogue") && (
-              <p style={{ fontSize: 10, color: "rgba(255,255,255,0.3)", padding: "6px 4px 0" }}>
+              <p style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", padding: "6px 4px 0" }}>
                 † {catalogueNote(isUK ? "gb" : "be")} {t("Package cost = material per m² × each building's own area; labour and installation are not included.")}
               </p>
             )}
@@ -3397,12 +3838,12 @@ export default function RenovationSimulator() {
                     if (v == null || base == null || base === 0) return null;
                     const pct = Math.round(((v - base) / base) * 100);
                     return (
-                      <span style={{ fontSize: 9, fontWeight: 700, marginLeft: 4, color: pct < 0 ? "#2FB477" : pct > 0 ? "#E2483B" : "rgba(255,255,255,0.35)" }}>
+                      <span style={{ fontSize: 11, fontWeight: 600, marginLeft: 4, color: pct < 0 ? "#2FB477" : pct > 0 ? "#E2483B" : "rgba(255,255,255,0.35)" }}>
                         {pct === 0 ? "±0%" : `${pct < 0 ? "▼" : "▲"}${Math.abs(pct)}%`}
                       </span>
                     );
                   };
-                  const th = { fontSize: 10, fontWeight: 700, textTransform: "uppercase" as const, letterSpacing: 1 };
+                  const th = { fontSize: 11, fontWeight: 600, textTransform: "uppercase" as const, letterSpacing: 1 };
                   // Buildings are identified by rounded coordinates, the same basis
                   // Step 3 uses to match its shortlist — addresses are not unique
                   // and are sometimes just "Building 3".
@@ -3426,11 +3867,11 @@ export default function RenovationSimulator() {
                           </span>
                         ))}
                       </div>
-                      {rows.length === 0 && <p style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", padding: "8px 4px" }}>{t("Run a package to compare buildings.")}</p>}
+                      {rows.length === 0 && <p style={{ fontSize: 12, color: "rgba(255,255,255,0.3)", padding: "8px 4px" }}>{t("Run a package to compare buildings.")}</p>}
                       {rows.map((b) => (
                         <div key={`${b.address}-${b.lat}-${b.lon}`} style={{ display: "grid", gridTemplateColumns: cols, gap: 10, padding: "7px 4px", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
-                          <span style={{ fontSize: 11.5, color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={b.address}>{b.address}</span>
-                          <span style={{ fontSize: 11.5, color: "rgba(255,255,255,0.55)" }}>{b.totalKwhM2Yr ?? "—"}</span>
+                          <span style={{ fontSize: 12, color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={b.address}>{b.address}</span>
+                          <span style={{ fontSize: 12, color: "rgba(255,255,255,0.55)" }}>{b.totalKwhM2Yr ?? "—"}</span>
                           {others.map((p) => {
                             const v = findTotal(p, b);
                             const isSaved = savedFor(b) === p.id;
@@ -3440,7 +3881,7 @@ export default function RenovationSimulator() {
                                 disabled={v == null}
                                 title={v == null ? t("Run this package first") : isSaved ? t("Saved for {address} — click to unsave", { address: b.address }) : t("Save {name} for {address}", { name: p.name, address: b.address })}
                                 style={{ display: "flex", alignItems: "center", gap: 4, textAlign: "left",
-                                  fontSize: 11.5, color: "rgba(255,255,255,0.85)", padding: "3px 6px", borderRadius: 7,
+                                  fontSize: 12, color: "rgba(255,255,255,0.85)", padding: "3px 6px", borderRadius: 7,
                                   background: isSaved ? "rgba(47,180,119,0.16)" : "transparent",
                                   border: `1px solid ${isSaved ? "#2FB477" : "transparent"}`,
                                   cursor: v == null ? "default" : "pointer" }}>
@@ -3451,7 +3892,7 @@ export default function RenovationSimulator() {
                           })}
                         </div>
                       ))}
-                      <p style={{ fontSize: 9.5, color: "rgba(255,255,255,0.3)", padding: "8px 4px 0", lineHeight: 1.5 }}>
+                      <p style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", padding: "8px 4px 0", lineHeight: 1.5 }}>
                         {t("Total energy, kWh/m²·yr.")} <span style={{ color: "#2FB477" }}>▼ {t("green")}</span> {t("= less energy than as-built")} · <span style={{ color: "#E2483B" }}>▲ {t("red")}</span> {t("= more.")}
                         <br />{t("Click a value to")} <b style={{ color: "rgba(255,255,255,0.5)" }}>{t("save that package for that building")}</b> {t("— each building can keep a different one, and Step 5 reports them per building. Click again to unsave.")}
                       </p>
@@ -3462,28 +3903,23 @@ export default function RenovationSimulator() {
             )}
           </div>
 
-          {/* Future energy prices: compare packages across Low/Medium/High price
-              scenarios (moved back here from Step 5). */}
-          {regretResult && regretResult.options.length >= 2 && (
-            <div style={{ marginTop: 16 }}>
-              <DecisionAnalysisPanel
-                result={regretResult}
-                alpha={regretAlpha}
-                setAlpha={setRegretAlpha}
-                prices={regretPrices}
-                setPrices={setRegretPrices}
-                currentPrice={regretCurrentPrice}
-              />
-            </div>
-          )}
+          {/* (The future-energy-prices comparison moved to 4.4 Staged plan.) */}
 
           </>)}
 
-          {/* ══ SYSTEMS view ══ heating-system swap comparison */}
-          {openStage === 4 && hasHeating && !isBE && baselineAgg?.avgHeatingKwhM2Yr != null && totalFloorAreaM2 > 0 && (
+          {/* ══ SYSTEMS view ══ heating-system swap comparison - always shown in
+              4.3 (2026-11-24: it used to need "Heating system" ticked in 4.1, so
+              it often seemed to be missing), for the building(s) selected under
+              "Designing for", on their simulated as-built heating demand. */}
+          {openStage === 4 && !hasHeating && !isBE && (
+            <div style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", lineHeight: 1.5 }}>
+              {t("“Heating system” is not ticked in Materials & packages, so it is not part of the renovation scope — the comparison below is for information.")}
+            </div>
+          )}
+          {openStage === 4 && !isBE && targetBaseAgg?.avgHeatingKwhM2Yr != null && targetAreaM2 > 0 && (
             <HeatingSystemPanel
-              heatingDemandKwhM2Yr={baselineAgg.avgHeatingKwhM2Yr}
-              floorAreaM2={totalFloorAreaM2}
+              heatingDemandKwhM2Yr={targetBaseAgg.avgHeatingKwhM2Yr}
+              floorAreaM2={targetAreaM2}
               discountRate={assumptionValue(isUK ? "UK" : "SE", "discount_rate") ?? 0.03}
               catalogue={ukHvac}
             />
@@ -3492,18 +3928,36 @@ export default function RenovationSimulator() {
           {/* Peak demand, baseline vs every finished package (Results view).
               Climate-scenario copies (`__<scenario>`) run on other weather and
               would not be a like-for-like comparison, so they are left out. */}
-          {openStage === 3 && (() => {
+          {inPackagesView && (() => {
             const baseBatch = packages.find((p) => p.isBaseline && p.batchId)?.batchId ?? project.baselineBatchId;
-            const done = packages.filter((p) => !p.isBaseline && p.batchId && !p.id.includes("__")
-              && p.buildings.length > 0 && p.buildings.every((b) => b.status === "completed"));
+            // Same buildings on both sides: the building(s) being designed for,
+            // and only packages that cover all of them. A one-building package
+            // against the all-building baseline showed a "−76 %" peak cut.
+            const done = livePackages.filter((p) => !p.isBaseline && p.batchId && !p.id.includes("__")
+              && chooseTargets.length > 0 && chooseTargets.every((g) => { const r = covers(p, g); return !!r && r.status === "completed"; }));
             if (!baseBatch || done.length === 0) return null;
+            const addr = targetIdx === "all" ? undefined : geometries[targetIdx]?.address ?? undefined;
             return (
               <PeakDemandPanel
-                scenarios={[{ label: t("Baseline"), batchId: baseBatch }, ...done.map((p) => ({ label: p.name, batchId: p.batchId! }))]}
-                points={geometries.map((g) => ({ lat: g.lat, lon: g.lon }))}
+                scenarios={[{ label: t("Today (no renovation)"), batchId: baseBatch }, ...done.map((p) => ({ label: cleanPkgName(p.name, addr), batchId: p.batchId! }))]}
+                points={chooseTargets.map((g) => ({ lat: g.lat, lon: g.lon }))}
+                preferredBatchId={chosenForTarget?.batchId ?? null}
               />
             );
           })()}
+
+          {/* Future energy prices: the packages compared across low / medium /
+              high price futures - last in Packages & results (2026-11-24). */}
+          {inPackagesView && regretResult && regretResult.options.length >= 2 && (
+            <DecisionAnalysisPanel
+              result={regretResult}
+              alpha={regretAlpha}
+              setAlpha={setRegretAlpha}
+              prices={regretPrices}
+              setPrices={setRegretPrices}
+              currentPrice={regretCurrentPrice}
+            />
+          )}
 
           {/* Rooftop PV — Sweden only: the prices, tax rules and EPC property
               electricity it rests on are Swedish. Independent of the heating
@@ -3514,6 +3968,31 @@ export default function RenovationSimulator() {
               cityId={seCityId(project.city)}
               discountRate={assumptionValue("SE", "discount_rate") ?? 0.03}
             />
+          )}
+
+          {/* ══ 4.4 STAGED PLAN (work in progress) ══ For now it holds "Best value
+              per component" - which measure to do first when the budget is
+              limited (moved here from Packages & results, 2026-11-24). The
+              year-by-year budget plan (StagedPlan) stays off until finished. */}
+          {openStage === 5 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ padding: "10px 14px", borderRadius: 12, fontSize: 12.5, lineHeight: 1.55,
+                background: "rgba(255,255,255,0.03)", border: "1px dashed rgba(255,255,255,0.18)", color: "rgba(255,255,255,0.6)" }}>
+                <b style={{ color: "#fff" }}>{t("Work in progress.")}</b>{" "}
+                {t("The staged plan — spreading the chosen packages over the years within a budget — is coming. For now this view ranks the measures by value, to see what to do first when the budget is limited.")}
+              </div>
+              {hasEnvelope && !isBE ? (
+                <ComponentValuePanel
+                  input={optimizerInput.disabledReason ? null : optimizerInput.input}
+                  currency={isUK && configs.length === 0 ? "GBP" : MONEY}
+                  scopeLabel={geometries.length > 1 ? geometries[targetIdx === "all" ? 0 : targetIdx]?.address ?? undefined : undefined}
+                />
+              ) : (
+                <div style={{ fontSize: 12.5, color: "rgba(255,255,255,0.5)" }}>
+                  {t(isBE ? "Not available for Belgium yet." : "Save build-ups in Materials & packages to rank them here.")}
+                </div>
+              )}
+            </div>
           )}
 
           </>

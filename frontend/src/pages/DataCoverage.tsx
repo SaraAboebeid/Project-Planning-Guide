@@ -5,18 +5,43 @@ import { ukViewerCityId, beViewerCityId, seCityId } from "../config/countryNav";
 import { setWizardCanNext, setWizardNextError } from "../components/wizardNav";
 import type { BuildingLookup, BboxStats, BuildingRecord } from "../types";
 import FacadeDefectPanel, { type FacadeBuilding } from "../components/FacadeDefectPanel";
-import BuildingHistoryPanel, { OwnerCell, RenovationsCell, OwnerSuggestions, type HistoryBuilding } from "../components/BuildingHistoryPanel";
+import BuildingHistoryPanel, { OwnerCell, RenovationsCell, OwnerSuggestions, mergeSharedRenovations, type HistoryBuilding } from "../components/BuildingHistoryPanel";
+import { accounts } from "../api/accounts";
+import { useAuth } from "../store/auth";
 import PeerComparisonPanel, { type PeerBuildingRow } from "../components/PeerComparisonPanel";
 import FastHeatModelPanel from "../components/FastHeatModelPanel";
 import RetrofitPriorityPanel from "../components/RetrofitPriorityPanel";
 import ModelScopeNotice from "../components/ModelScopeNotice";
-import { buildingUseLabel } from "../utils/useLabels";
+import { buildingUseLabel, buildingUseShort } from "../utils/useLabels";
+import { readTextFile } from "../utils/buildingCsv";
+import { entranceLabel } from "../utils/entranceLabel";
+import { renovatedU } from "../utils/renovationRecommendations";
 import { makeBuildingKeys, type PriorityInput } from "../utils/retrofitPriority";
 import { useT, translate } from "../i18n";
 import {
   ChevronUp, ChevronDown,
-  Download, Upload, Plus, Pencil, MapPin, Building2, Loader2, Layers, Globe2, Database,
+  Download, Upload, Plus, Pencil, MapPin, Building2, Loader2, Layers, Globe2, Database, Info,
 } from "lucide-react";
+
+/** Where the Swedish EPC (energideklaration) columns come from — behind the ⓘ
+ *  on their headers. Field names are Boverket's register columns. */
+const SE_EPC_ENERGY_INFO =
+  "From the energy declaration's “Specifik energianvändning” (Boverket field EgiSpecifikEnergianvandning): the energy bought per m² of heated floor area (Atemp) per year for space heating, hot water, comfort cooling and the building's own electricity (fans, pumps, lifts). Household electricity is not included. It is bought energy, not the heat the building needs: with a heat pump it counts the electricity the pump uses, so it reads far below the heat demand. Newest declaration for the building.";
+/* "Certificate heating" (2026-12-01, user: heating only, to compare with the
+   simulated heating). From /api/epc/heating: the *UPPV per-carrier columns. */
+const SE_EPC_HEAT_INFO =
+  "Space heating from the energy declaration: “Energianvändning för uppvärmning” per energy carrier (Boverket fields EgiFjarrvarmeUPPV, EgiPumpMarkUPPV, EgiElDirektUPPV, …) summed and divided by Atemp. Hot water, comfort cooling and the building's own electricity are left out. Energy bought: with a heat pump it is the pump's electricity, not the heat delivered (marked “el”). Only declarations from 2019 on split heating out; for older ones the cell is blank and the total is in the tooltip. Newest declaration for the address.";
+const SE_EPC_HEATING_INFO =
+  "Inferred from the energy declaration's energy use per energy carrier: the carrier with the most energy wins. Declarations from 2019 on give space heating per carrier under “Energianvändning för uppvärmning” (Boverket fields EgiFjarrvarmeUPPV, EgiPumpMarkUPPV, EgiPumpFranluftUPPV, EgiElDirektUPPV, …); older declarations give the total per carrier (EgiFjarrvarme, EgiPumpMark, …). If the address has several declarations, the one with the most heating energy is used. Blank when the declaration lists no heating energy or the address is not in the register.";
+
+function HeaderInfo({ text }: { text: string }) {
+  return (
+    <span title={text} aria-label={text} tabIndex={0} onClick={(e) => e.stopPropagation()}
+      className="inline-flex ml-1 align-[-1px] cursor-help text-white/45 hover:text-white/80">
+      <Info size={11} />
+    </span>
+  );
+}
 
 /* ─────────────────────────────────────────────
    Types
@@ -719,6 +744,10 @@ function statusFromCoverage(count: number, total: number): Status {
 /* ─────────────────────────────────────────────
    Bbox data summary banner (multi-building mode)
 ───────────────────────────────────────────── */
+/* UTF-8 byte-order mark at the start of every CSV we download: without it Excel
+   reads the file in the Windows code page and å/ä/ö come out as Ã¥/Ã¤/Ã¶. */
+const CSV_BOM = "﻿";
+
 const BBOX_CSV_COLS: { key: keyof BuildingRecord; label: string }[] = [
   { key: "address",                     label: "Address" },
   { key: "cadastral_id",                label: "Cadastral ID" },
@@ -732,14 +761,40 @@ const BBOX_CSV_COLS: { key: keyof BuildingRecord; label: string }[] = [
   { key: "tabula_period",               label: "TABULA Period" },
   { key: "u_wall",                      label: "U-Wall" },
   { key: "u_window",                    label: "U-Window" },
+  // Roof U is a model input like the other two; without a column it could not be corrected.
+  { key: "u_roof",                      label: "U-Roof" },
 ];
+/* Table cells the energy model reads (backend _EDITABLE_MODEL_FIELDS + footprint).
+   Editing any other column (year, certificate energy, class, era) changes what
+   the table shows, not the simulation. */
+/* Buildings hidden from the Step 2 table by default (2026-12-01, user request)
+   and never carried to Steps 3-4 unless ticked: outbuildings (garages, sheds,
+   waste rooms, parking garages - no certificate, never simulated) and very small
+   unclassified buildings (kiosks, substations). Larger "Other" buildings stay:
+   some are heated buildings the data could not classify. */
+const MINOR_OTHER_MAX_M2 = 15;
+export const isMinorBuilding = (r: BuildingRecord) =>
+  r.building_use === "komplement"
+  || (r.building_use === "ovrigt" && r.footprint_m2 != null && r.footprint_m2 < MINOR_OTHER_MAX_M2)
+  // entrance / stair fragments whose certificate moved to the real building (2026-12-01)
+  || r.fragment_of_certificate != null;
+const MODEL_INPUT_COLS = new Set<keyof BuildingRecord>(["building_use", "height_m", "floors", "footprint_m2", "u_wall", "u_window", "u_roof"]);
 // On screen the cadastral id gives way to Owner + Past renovations (it stays in
 // the CSV export, where it is the join key people need).
 const BBOX_TABLE_COLS = BBOX_CSV_COLS.filter((c) => c.key !== "cadastral_id");
+/* Compact view (2026-11-24, user request: no scrolling sideways): floors join
+   height, the three U-values share one column, the two certificate dates share
+   one, and use codes get one-word labels. "Edit Table" still shows every field
+   in its own column, because each needs its own input. */
+const FOLDED_IN_COMPACT = new Set<keyof BuildingRecord>(["floors", "u_window", "u_roof"]);
+const COMPACT_LABEL: Partial<Record<keyof BuildingRecord, string>> = {
+  height_m: "Height · floors", u_wall: "U wall · window · roof", tabula_period: "Era", footprint_m2: "Footprint (m²)",
+};
 
 /** What the per-address EPC lookup returns: current heating plus the newest
  *  certificate's issue date and its expiry (issue + 10 years). */
-type EpcInfo = { system: string | null; issued?: string | null; expires?: string | null };
+type EpcInfo = { system: string | null; issued?: string | null; expires?: string | null;
+  heating_kwh_m2?: number | null; heating_is_heat_pump_el?: boolean | null };
 
 /** YYYY-MM-DD + 10 years - both Swedish energideklarationer and UK EPCs are valid 10 years. */
 function plus10Years(d: string | null | undefined): string | null {
@@ -813,23 +868,23 @@ const SINGLE_NUMERIC = new Set<string>(["year", "floors", "height", "footprint_m
 function ImportFormatGuide() {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const cell = "font-mono text-[10px] text-emerald-300/90 bg-black/40 rounded p-2 overflow-x-auto whitespace-pre";
+  const cell = "font-mono text-[11px] text-emerald-300/90 bg-black/40 rounded p-2 overflow-x-auto whitespace-pre";
   return (
     <div className="mt-2">
       <button
         onClick={() => setOpen(o => !o)}
-        className="text-[10.5px] font-semibold text-violet-300 hover:text-violet-200 transition"
+        className="text-[11.5px] font-semibold text-violet-300 hover:text-violet-200 transition"
       >
         {open ? "▾" : "▸"} {t("How should my CSV or JSON look?")}
       </button>
       {open && (
-        <div className="mt-1.5 rounded-md border border-white/10 bg-[#0d1117] p-2.5 text-[10.5px] text-white/60 space-y-2.5 leading-relaxed">
+        <div className="mt-1.5 rounded-md border border-white/10 bg-[#0d1117] p-2.5 text-[11.5px] text-white/60 space-y-2.5 leading-relaxed">
           <div>
             <b className="text-white/75">{t("One row per building.")}</b> {t("Include only the columns you actually have — any you leave out just stay as they are. Rows are matched to a building by its")} <b className="text-white/75">Address</b>{t("; for a single building, the first row is used if no address matches. Values overwrite what's shown; a blank cell is ignored.")}
           </div>
           <div>
             <div className="text-white/45 font-semibold mb-1">{t("Column headers it understands (use any subset):")}</div>
-            <div className="font-mono text-[10px] text-white/70">
+            <div className="font-mono text-[11px] text-white/70">
               Address · Use · Year · Floors · Height (m) · Footprint (m²) · Energy class · Energy (kWh/m²) · U-wall · U-window
             </div>
             <div className="text-white/35 mt-1">{t("Header matching is flexible —")} <span className="font-mono">energy</span>, <span className="font-mono">energy_kwh_m2</span> {t("and")} <span className="font-mono">Energy (kWh/m²)</span> {t("all work.")}</div>
@@ -995,11 +1050,56 @@ function deriveStats(rows: BuildingRecord[]): BboxStats {
   };
 }
 
+/* Address / CSV projects: one table row per address. Each point's
+   neighbourhood (~80 m) is fetched with the same list endpoint an area uses, and
+   the row with the same street address is taken, else the nearest building
+   within 100 m. A building matched twice (two entrances of one block) appears
+   once. Small per-point boxes, not one box over all points — 50 addresses spread
+   over a city would otherwise pull tens of thousands of rows. */
+type PointsReport = { merged: { input: string; into: string }[]; missing: string[] };
+async function rowsForPoints(points: AddressPoint[], country: string | null | undefined, report?: PointsReport): Promise<BuildingRecord[]> {
+  const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  const out: (BuildingRecord | null)[] = new Array(points.length).fill(null);
+  let next = 0;
+  async function worker() {
+    while (next < points.length) {
+      const i = next++;
+      const p = points[i]!;
+      const dLat = 0.0007, dLon = dLat / Math.cos((p.lat * Math.PI) / 180);
+      try {
+        const rows = await api.buildingsBboxList(p.lat + dLat, p.lat - dLat, p.lon + dLon, p.lon - dLon, undefined, country);
+        const want = norm(p.address);
+        const byAddr = want ? rows.find((r) => norm(r.address) === want || norm(r.all_addresses).split(" | ").includes(want)) : undefined;
+        const dist = (r: BuildingRecord) => Math.hypot((r.lat - p.lat) * 111_320, (r.lon - p.lon) * 111_320 * Math.cos((p.lat * Math.PI) / 180));
+        const nearest = [...rows].sort((a, b) => dist(a) - dist(b))[0];
+        // Step 1 points are footprint centroids when the address was matched
+        // locally, so a building right at the point is the one; the street
+        // address decides only for geocoded points that land beside it.
+        out[i] = (nearest && dist(nearest) <= 15 ? nearest : null) ?? byAddr ?? (nearest && dist(nearest) <= 100 ? nearest : null);
+      } catch { /* backend busy — this address just has no row */ }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(6, points.length) }, worker));
+  // Say what was merged or not found, so the row count never silently differs
+  // from the number of addresses uploaded.
+  const seen = new Map<string, string>();
+  const label = (i: number) => points[i]!.address || `${points[i]!.lat.toFixed(5)}, ${points[i]!.lon.toFixed(5)}`;
+  return out.filter((r, i): r is BuildingRecord => {
+    if (!r) { report?.missing.push(label(i)); return false; }
+    const k = `${r.lat.toFixed(6)},${r.lon.toFixed(6)}`;
+    if (seen.has(k)) { report?.merged.push({ input: label(i), into: seen.get(k)! }); return false; }
+    seen.set(k, r.address || label(i));
+    return true;
+  });
+}
+type AddressPoint = { lat: number; lon: number; address: string | null };
+
 function BboxDataBanner({
   bboxStats: bboxStatsProp,
   bbox,
   district,
   polygon,
+  points,
   onRowsChange,
   onSelectionChange,
 }: {
@@ -1007,12 +1107,15 @@ function BboxDataBanner({
   bbox: { north: number; south: number; east: number; west: number } | null;
   district?: string | null;
   polygon?: string | null;
+  /** Address / CSV mode: the buildings picked in Step 1. */
+  points?: AddressPoint[] | null;
   onRowsChange?: (rows: BuildingRecord[]) => void;
   onSelectionChange?: (selected: Set<number>) => void;
 }) {
   const t = useT();
   const [loading, setLoading]         = useState(false);
   const [rows, setRows]               = useState<BuildingRecord[] | null>(null);
+  const [pointsReport, setPointsReport] = useState<PointsReport | null>(null);
   // Each row's key, fixed when the rows are LOADED: an edited address must not
   // re-key a building and orphan its edits, renovations or façade results.
   const [rowKeys, setRowKeys] = useState<string[]>([]);
@@ -1055,12 +1158,65 @@ function BboxDataBanner({
   const [showPaste, setShowPaste]     = useState(false);
   const [pasteText, setPasteText]     = useState("");
   const [editing, setEditing]         = useState(false);   // inline table cell editing
+  const [showMinor, setShowMinor]     = useState(false);   // show outbuildings / tiny "Other" (isMinorBuilding)
   const [editDraftRows, setEditDraftRows] = useState<BuildingRecord[] | null>(null);
   // Current heating system per building (from the Boverket EPC), keyed by address.
   const [heating, setHeating]         = useState<Record<string, EpcInfo | null>>({});
   const country = useWizardStore(s => s.project.country);
+
+  const isSweden = country === "Sweden" || country == null;
   const projectCity = useWizardStore(s => s.project.city);
   const PAGE_SIZE = 50;
+
+  /* The simulation runs in Step 3 only (2026-12-01, user: removed from this table
+     again; Step 3 shows each building's model inputs, viewable and editable). */
+  /* Certificate vs outline (2026-12-01, user request): the model simulates the
+     OUTLINE (footprint × floors; for Sweden the certificate's Atemp is not used),
+     so when the certificate's heated area is far from what the outline can hold,
+     the certificate belongs to a bigger building (or several, or the wrong piece)
+     and the two heating figures can't be compared. 4,516 of Gothenburg's 27,561
+     certified buildings are over 3×. */
+  const MISMATCH_RATIO = 3;
+  const areaMismatch = (r: BuildingRecord): { atemp: number; outline: number; ratio: number } | null => {
+    const fl = r.floors ?? (r.height_m ? Math.max(1, Math.round(r.height_m / 3)) : null);
+    if (!r.atemp || !r.footprint_m2 || !fl) return null;
+    const outline = r.footprint_m2 * fl;
+    const ratio = r.atemp / outline;
+    return ratio > MISMATCH_RATIO || ratio < 1 / MISMATCH_RATIO ? { atemp: r.atemp, outline: Math.round(outline), ratio } : null;
+  };
+  const mismatchNote = (m: { atemp: number; outline: number; ratio: number }, r: BuildingRecord) =>
+    t("Not comparable: the certificate covers {a} m² heated floor area, but this outline holds only about {o} m² ({fp} m² × {fl} floors) — {x}× different. The certificate belongs to a larger building, several buildings, or another piece of this one, while the simulation models this outline.",
+      { a: Math.round(m.atemp).toLocaleString(), o: m.outline.toLocaleString(), fp: Math.round(r.footprint_m2 ?? 0), fl: r.floors ?? "≈" + Math.max(1, Math.round((r.height_m ?? 3) / 3)),
+        x: m.ratio >= 1 ? m.ratio.toFixed(0) : (1 / m.ratio).toFixed(0) });
+  /** Declared space heating (kWh/m²) for the row, from the address lookup. */
+  const certHeatOf = (r: BuildingRecord): { v: number; hp: boolean } | null => {
+    // Only a row that carries the certificate shows its heating: the lookup is by
+    // address, and fragments / outbuildings share the address of the building.
+    if (r.building_use === "komplement" || !r.address || r.energy_kwh_m2 == null || r.fragment_of_certificate != null) return null;
+    const e = heating[r.address];
+    return e?.heating_kwh_m2 != null ? { v: e.heating_kwh_m2, hp: !!e.heating_is_heat_pump_el } : null;
+  };
+
+  /* Shared renovation records (backend accounts.py): fetched for the loaded
+     buildings when signed in, merged into project.buildingHistory as records
+     marked `shared`, so the table, Step 4 and every simulation use them like the
+     user's own. Re-run when the rows or the sign-in change. */
+  const authEmail = useAuth((s) => s.email);
+  useEffect(() => {
+    if (!rows?.length || !isSweden || !authEmail) return;
+    let alive = true;
+    const keys = rows.map((r, i) => ({ key: historyKeys[i] ?? `bldg-${i}`, lat: r.lat, lon: r.lon, label: r.address || `Building ${i + 1}` }))
+      .filter((p) => typeof p.lat === "number" && typeof p.lon === "number");
+    accounts.sharedRenovations(seCityId(projectCity), keys.map(({ key, lat, lon }) => ({ key, lat, lon })))
+      .then((res) => {
+        if (!alive || !res.signed_in) return;
+        const merged = mergeSharedRenovations(useWizardStore.getState().project.buildingHistory ?? {}, res.results, keys);
+        if (merged) useWizardStore.getState().setProject({ buildingHistory: merged });
+      })
+      .catch(() => { /* shared data is a bonus; the table works without it */ });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, historyKeys, authEmail, isSweden, projectCity]);
 
   // Look up the current heating system for the loaded buildings (Gothenburg EPC).
   // UK rows already carry it from their EPC certificates.
@@ -1137,15 +1293,17 @@ function BboxDataBanner({
   // and open the table automatically once they're loaded. District mode
   // additionally auto-selects every building (the whole neighborhood is in scope).
   useEffect(() => {
-    if ((bbox || district) && !rows) loadRows().then(() => setViewOpen(true));
+    if ((bbox || district || points?.length) && !rows) loadRows().then(() => setViewOpen(true));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function loadRows() {
-    if (!bbox && !district) return;
+    if (!bbox && !district && !points?.length) return;
     setLoading(true);
     try {
       const fresh = district
         ? await api.buildingsByDistrict(district)
+        : points?.length
+        ? await (async () => { const rep: PointsReport = { merged: [], missing: [] }; const r = await rowsForPoints(points, country, rep); setPointsReport(rep); return r; })()
         : await api.buildingsBboxList(bbox!.north, bbox!.south, bbox!.east, bbox!.west, polygon ?? undefined, country);
       // Re-apply the user's earlier table edits on top of the server's rows.
       const keys = makeBuildingKeys(fresh);
@@ -1158,7 +1316,8 @@ function BboxDataBanner({
       setRows(data);
       // Auto-select the whole selection (district or drawn shape) so Steps 3-4
       // simulate all of it (the user can still uncheck buildings to narrow).
-      if (district || polygon) setSelected(new Set(data.map((_, i) => i)));
+      // Hidden minor buildings (outbuildings etc.) are left out.
+      if (district || polygon || points?.length) setSelected(new Set(data.flatMap((r, i) => (isMinorBuilding(r) ? [] : [i]))));
     } finally {
       setLoading(false);
     }
@@ -1189,7 +1348,7 @@ function BboxDataBanner({
     ];
     const header = allCols.map(c => c.label).join(",");
     const body   = rows.map(r => allCols.map(c => escape(r[c.key])).join(",")).join("\n");
-    const blob   = new Blob([`${header}\n${body}`], { type: "text/csv;charset=utf-8;" });
+    const blob   = new Blob([CSV_BOM, `${header}\n${body}`], { type: "text/csv;charset=utf-8;" });
     const url    = URL.createObjectURL(blob);
     const a      = document.createElement("a");
     a.href = url; a.download = `buildings_${bboxStats.count}.csv`; a.click();
@@ -1218,7 +1377,7 @@ function BboxDataBanner({
     ];
     const header = cols.map(c => c.label).join(",");
     const body   = rankedRows.map(({ r }) => cols.map(c => escape(r[c.key])).join(",")).join("\n");
-    const blob   = new Blob([`${header}\n${body}`], { type: "text/csv;charset=utf-8;" });
+    const blob   = new Blob([CSV_BOM, `${header}\n${body}`], { type: "text/csv;charset=utf-8;" });
     const url    = URL.createObjectURL(blob);
     const a      = document.createElement("a");
     a.href = url; a.download = `selected_${selected.size}_buildings.csv`; a.click();
@@ -1274,14 +1433,14 @@ function BboxDataBanner({
 
   async function handleImportFile(file: File) {
     setImportMsg(t("Reading…"));
-    try { applyImportText(await file.text(), `"${file.name}"`); }
+    try { applyImportText(await readTextFile(file),`"${file.name}"`); }
     catch (e) { setImportMsg(t("Import failed") + ": " + (e as Error).message); }
   }
 
   function downloadTemplateCsv() {
     const header = "Address,Year,Energy (kWh/m²),U-Wall,Floors";
     const sample = "Herkulesgatan 38,1968,126,0.42,6";
-    const blob = new Blob([`${header}\n${sample}\n`], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([CSV_BOM, `${header}\n${sample}\n`], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -1338,17 +1497,29 @@ function BboxDataBanner({
   const orderedRows: { r: BuildingRecord; idx: number }[] = rows
     ? (() => {
         const srcRows = editing ? (editDraftRows ?? rows) : rows;
-        const withIdx = srcRows.map((r, idx) => ({ r, idx }));
-        if (tableSort) withIdx.sort((a, b) => sortByCol(a.r, b.r, tableSort.key, tableSort.asc));
+        const withIdx = srcRows.map((r, idx) => ({ r, idx }))
+          // Minor buildings are hidden unless switched on - or already ticked.
+          .filter(({ r, idx }) => showMinor || !isMinorBuilding(r) || selected.has(idx));
+        // The Swedish certificate column shows declared heating, so it sorts by that
+        // (buildings without the split last).
+        if (tableSort && tableSort.key === "energy_kwh_m2" && isSweden && !editing) {
+          const v = (r: BuildingRecord) => certHeatOf(r)?.v ?? null;
+          withIdx.sort((a, b) => {
+            const x = v(a.r), y = v(b.r);
+            if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+            return tableSort.asc ? x - y : y - x;
+          });
+        } else if (tableSort) withIdx.sort((a, b) => sortByCol(a.r, b.r, tableSort.key, tableSort.asc));
         return withIdx;
       })()
     : [];
+  const minorCount     = rows ? rows.filter(isMinorBuilding).length : 0;
   const pagedRows      = orderedRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const totalPages     = rows ? Math.ceil(rows.length / PAGE_SIZE) : 0;
+  const totalPages     = Math.ceil(orderedRows.length / PAGE_SIZE);
   const pageIdxs       = pagedRows.map(p => p.idx);
   const pageAllChecked = pageIdxs.length > 0 && pageIdxs.every(i => selected.has(i));
   const pagePartial    = !pageAllChecked && pageIdxs.some(i => selected.has(i));
-  const allRowIdxs     = rows?.map((_, idx) => idx) ?? [];
+  const allRowIdxs     = orderedRows.map(p => p.idx);   // "Select all" = the buildings shown
   const allRowsChecked = allRowIdxs.length > 0 && allRowIdxs.every(i => selected.has(i));
 
   // Click a header to sort by it; click the same header again to flip asc/desc.
@@ -1412,27 +1583,37 @@ function BboxDataBanner({
         <div className="flex items-center gap-3 min-w-0">
           <Building2 className="w-4 h-4 text-slate-400 shrink-0" />
           <div>
-            <span className="text-sm font-bold text-white/85">{t("{n} buildings", { n: bboxStats.count.toLocaleString() })}</span>
-            <span className="text-xs text-white/35 ml-2">{t("Bounding box")}</span>
+            <span className="text-sm font-semibold text-white/85">{t("{n} buildings", { n: bboxStats.count.toLocaleString() })}</span>
+            <span className="text-xs text-white/35 ml-2">{t(points?.length ? "From your address list" : district ? "Neighbourhood" : "Bounding box")}</span>
+            {minorCount > 0 && !showMinor && (
+              <span className="text-xs text-white/35 ml-2">· {t("{n} outbuildings hidden", { n: minorCount })}</span>
+            )}
             {addrProgress && addrProgress.done < addrProgress.total && (
-              <span className="text-[11px] text-white/45 ml-3">
+              <span className="text-[12px] text-white/45 ml-3">
                 {t("Looking up addresses from OpenStreetMap…")} {addrProgress.done}/{addrProgress.total}
               </span>
+            )}
+            {pointsReport && (pointsReport.merged.length > 0 || pointsReport.missing.length > 0) && (
+              <div className="text-[12px] mt-1" style={{ color: "#E8B10C" }}>
+                {t("{a} addresses uploaded → {b} buildings.", { a: (points?.length ?? 0), b: rows?.length ?? 0 })}{" "}
+                {pointsReport.merged.length > 0 && <>{t("Entrances of the same building are shown once:")} {pointsReport.merged.map((m) => `${m.input} → ${m.into}`).join(" · ")}. </>}
+                {pointsReport.missing.length > 0 && <>{t("No building found at:")} {pointsReport.missing.join(" · ")}.</>}
+              </div>
             )}
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0 ml-3">
           <button
             onClick={handleView}
-            disabled={loading || !bbox}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium text-white/50 hover:bg-white/8 disabled:opacity-40 whitespace-nowrap transition"
+            disabled={loading || (!bbox && !district && !points?.length)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-white/50 hover:bg-white/8 disabled:opacity-40 whitespace-nowrap transition"
           >
             {loading ? t("Loading…") : viewOpen ? <><ChevronUp className="w-3 h-3" /> {t("Hide")}</> : t("Buildings")}
           </button>
           <button
             onClick={rows ? handleDownload : handleLoadAndDownload}
-            disabled={loading || !bbox}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium text-white/50 hover:bg-white/8 disabled:opacity-40 whitespace-nowrap transition"
+            disabled={loading || (!bbox && !district && !points?.length)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-white/50 hover:bg-white/8 disabled:opacity-40 whitespace-nowrap transition"
           >
             <Download className="w-3 h-3" /> {t("Export")}
           </button>
@@ -1442,7 +1623,7 @@ function BboxDataBanner({
             onClick={selectAllRows}
             disabled={!rows || !rows.length}
             title={t("Select every loaded building")}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium text-white/50 hover:bg-white/8 disabled:opacity-40 whitespace-nowrap transition"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-white/50 hover:bg-white/8 disabled:opacity-40 whitespace-nowrap transition"
           >
             {t("Select all")}
           </button>
@@ -1450,14 +1631,14 @@ function BboxDataBanner({
             onClick={clearSelection}
             disabled={selected.size === 0}
             title={t("Clear the current selection")}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium text-white/50 hover:bg-white/8 disabled:opacity-40 whitespace-nowrap transition"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-white/50 hover:bg-white/8 disabled:opacity-40 whitespace-nowrap transition"
           >
             {t("Clear")}
           </button>
           <button
             onClick={() => setAddOpen(o => !o)}
             title={t("Open guided add-data panel: template, upload, paste, and formatting help")}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium text-white/50 hover:bg-white/8 whitespace-nowrap transition"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-white/50 hover:bg-white/8 whitespace-nowrap transition"
           >
             <Plus className="w-3.5 h-3.5" /> {t("Add Data")}
           </button>
@@ -1466,7 +1647,7 @@ function BboxDataBanner({
               onClick={startEditMode}
               disabled={!rows || loading}
               title={t("Edit the current table values and save them for this session")}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium text-white/60 hover:bg-white/8 disabled:opacity-40 whitespace-nowrap transition"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-white/60 hover:bg-white/8 disabled:opacity-40 whitespace-nowrap transition"
             >
               <Pencil className="w-3 h-3" /> {t("Edit Table")}
             </button>
@@ -1474,13 +1655,13 @@ function BboxDataBanner({
             <>
               <button
                 onClick={saveEditMode}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-semibold bg-emerald-700/30 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-700/45 whitespace-nowrap transition"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-semibold bg-emerald-700/30 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-700/45 whitespace-nowrap transition"
               >
                 {t("Save changes")}
               </button>
               <button
                 onClick={cancelEditMode}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium text-white/50 hover:bg-white/8 whitespace-nowrap transition"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-white/50 hover:bg-white/8 whitespace-nowrap transition"
               >
                 {t("Cancel")}
               </button>
@@ -1492,7 +1673,7 @@ function BboxDataBanner({
             title={selected.size > 0
               ? (selected.size === 1 ? t("Open the 3D viewer on the {n} selected building", { n: selected.size }) : t("Open the 3D viewer on the {n} selected buildings", { n: selected.size }))
               : t("Open the 3D viewer on this selection")}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium text-purple-400 hover:bg-purple-900/30 whitespace-nowrap transition"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-purple-400 hover:bg-purple-900/30 whitespace-nowrap transition"
           >
             <Globe2 className="w-3 h-3" /> {t("3D view")}
           </a>
@@ -1500,7 +1681,7 @@ function BboxDataBanner({
       </div>
 
       {importMsg && (
-        <div className="px-4 py-2 border-t border-white/8 text-[11px]">
+        <div className="px-4 py-2 border-t border-white/8 text-[12px]">
           <span className={`${importMsg.startsWith("✓") ? "text-emerald-400" : importMsg.startsWith("⚠") ? "text-amber-400" : importMsg.startsWith(t("Import failed")) ? "text-red-400" : "text-white/40"}`}>
             {importMsg}
           </span>
@@ -1514,7 +1695,7 @@ function BboxDataBanner({
             <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
               <div>
                 <div className="text-sm font-semibold text-white/90">{t("Add Data")}</div>
-                <div className="text-[11px] text-white/45">{t("Import CSV/JSON with a clear guided flow")}</div>
+                <div className="text-[12px] text-white/45">{t("Import CSV/JSON with a clear guided flow")}</div>
               </div>
               <button
                 onClick={() => setAddOpen(false)}
@@ -1526,11 +1707,11 @@ function BboxDataBanner({
             </div>
 
             <div className="px-4 py-3 space-y-3">
-              <div className="text-[10px] text-white/40 bg-violet-950/20 border border-violet-800/30 rounded-md px-2.5 py-1.5 leading-relaxed">
+              <div className="text-[11px] text-white/40 bg-violet-950/20 border border-violet-800/30 rounded-md px-2.5 py-1.5 leading-relaxed">
                 <b className="text-violet-300">{t("Where do my edits go?")}</b> {t("Changes are kept in")} <b className="text-white/60">{t("your browser session")}</b> {t("and become the numbers Steps 3–4 (simulation & results) use. They are")} <b className="text-white/60">{t("not written back")}</b> {t("to the cadastral / EUBUCCO / EPC source data, and don't affect other users. Closing the tab clears them.")}
               </div>
 
-              <div className="text-[11px] text-white/65">
+              <div className="text-[12px] text-white/65">
                 {t("1. Download a template or open the format guide.")}
                 {" "}{t("2. Import your CSV/JSON file.")}
                 {" "}{t("3. Use Edit Table outside this dialog if you prefer direct cell editing.")}
@@ -1539,13 +1720,13 @@ function BboxDataBanner({
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   onClick={downloadTemplateCsv}
-                  className="px-3 py-1.5 rounded-md text-[11px] font-semibold bg-white/8 text-white/75 hover:bg-white/12 transition"
+                  className="px-3 py-1.5 rounded-md text-[12px] font-semibold bg-white/8 text-white/75 hover:bg-white/12 transition"
                 >
                   {t("Download CSV template")}
                 </button>
                 <label
                   title={t("Upload your own CSV or JSON to overwrite or fill missing data — matched by Address or Cadastral ID")}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-semibold text-violet-200 bg-violet-600/20 ring-1 ring-violet-500/60 hover:bg-violet-600/35 hover:text-white whitespace-nowrap transition cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-semibold text-violet-200 bg-violet-600/20 ring-1 ring-violet-500/60 hover:bg-violet-600/35 hover:text-white whitespace-nowrap transition cursor-pointer"
                 >
                   <Upload className="w-3 h-3" /> {t("Drop / choose file")}
                   <input
@@ -1559,7 +1740,7 @@ function BboxDataBanner({
               <div className="flex items-center justify-between pt-1">
                 <button
                   onClick={() => setShowPaste(v => !v)}
-                  className="text-[11px] font-medium text-violet-300 hover:text-violet-200 transition"
+                  className="text-[12px] font-medium text-violet-300 hover:text-violet-200 transition"
                 >
                   {showPaste ? t("Hide manual paste") : t("Paste data manually")}
                 </button>
@@ -1568,21 +1749,21 @@ function BboxDataBanner({
 
               {showPaste && (
                 <>
-                  <div className="text-[10px] text-white/35">{t("Paste CSV / JSON (same columns as Export; rows matched by Address / Cadastral ID):")}</div>
+                  <div className="text-[11px] text-white/35">{t("Paste CSV / JSON (same columns as Export; rows matched by Address / Cadastral ID):")}</div>
                   <textarea
                     value={pasteText}
                     onChange={e => setPasteText(e.target.value)}
                     placeholder={'Address,Energy (kWh/m²),U-Wall\nHerkulesgatan 38,90,0.30\n\n— or —\n[{"address":"Herkulesgatan 38","energy_kwh_m2":90,"u_wall":0.30}]'}
                     rows={6}
-                    className="w-full rounded-md bg-[#0d1117] border border-white/12 px-3 py-2 text-[11px] text-white/80 font-mono resize-y focus:outline-none focus:border-violet-500/60"
+                    className="w-full rounded-md bg-[#0d1117] border border-white/12 px-3 py-2 text-[12px] text-white/80 font-mono resize-y focus:outline-none focus:border-violet-500/60"
                   />
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       onClick={() => applyImportText(pasteText, t("pasted data"))}
                       disabled={!pasteText.trim()}
-                      className="px-3 py-1.5 rounded-md text-[11px] font-semibold bg-violet-700 hover:bg-violet-600 text-white disabled:opacity-40 transition"
+                      className="px-3 py-1.5 rounded-md text-[12px] font-semibold bg-violet-700 hover:bg-violet-600 text-white disabled:opacity-40 transition"
                     >{t("Apply pasted data")}</button>
-                    <button onClick={() => setPasteText("")} className="px-3 py-1.5 rounded-md text-[11px] text-white/45 hover:bg-white/8 transition">{t("Clear")}</button>
+                    <button onClick={() => setPasteText("")} className="px-3 py-1.5 rounded-md text-[12px] text-white/45 hover:bg-white/8 transition">{t("Clear")}</button>
                   </div>
                 </>
               )}
@@ -1590,7 +1771,7 @@ function BboxDataBanner({
               <div className="flex justify-end pt-1">
                 <button
                   onClick={() => setAddOpen(false)}
-                  className="px-3 py-1.5 rounded-md text-[11px] font-medium text-white/60 hover:bg-white/8 transition"
+                  className="px-3 py-1.5 rounded-md text-[12px] font-medium text-white/60 hover:bg-white/8 transition"
                 >
                   {t("Done")}
                 </button>
@@ -1600,7 +1781,7 @@ function BboxDataBanner({
               <button
                 onClick={selectAllRows}
                 disabled={!rows || allRowsChecked}
-                className="px-3 py-1.5 rounded-md border border-white/10 text-[11px] font-medium text-white/70 hover:bg-white/8 disabled:opacity-35 disabled:hover:bg-transparent transition"
+                className="px-3 py-1.5 rounded-md border border-white/10 text-[12px] font-medium text-white/70 hover:bg-white/8 disabled:opacity-35 disabled:hover:bg-transparent transition"
                 title={t("Select every building in the table")}
               >
                 {t("Select all")}
@@ -1608,7 +1789,7 @@ function BboxDataBanner({
               <button
                 onClick={clearSelection}
                 disabled={selected.size === 0}
-                className="px-3 py-1.5 rounded-md border border-white/10 text-[11px] font-medium text-white/70 hover:bg-white/8 disabled:opacity-35 disabled:hover:bg-transparent transition"
+                className="px-3 py-1.5 rounded-md border border-white/10 text-[12px] font-medium text-white/70 hover:bg-white/8 disabled:opacity-35 disabled:hover:bg-transparent transition"
                 title={t("Clear the current selection")}
               >
                 {t("Clear")}
@@ -1631,15 +1812,25 @@ function BboxDataBanner({
       {viewOpen && rows && (
         <div className="border-t border-white/10">
           {/* Row count */}
-          <div className="flex items-center gap-2 px-4 pt-2 pb-1 text-[11.5px] text-white/40">
-            <span className="text-white/45">{t("↕ Tip: click a column header to sort — click again to flip high ↔ low.")}</span>
-            <span className="ml-auto text-gray-400">
-              {t("Showing {a}–{b} of {n}", { a: page * PAGE_SIZE + 1, b: Math.min((page + 1) * PAGE_SIZE, rows.length), n: rows.length })}
+          <div className="flex items-center gap-2 px-4 pt-2 pb-1 text-[12px] text-white/40">
+            <span className="text-white/45">{editing
+              ? <>{t("Columns marked")} <span style={{ color: "#8B6EAD" }}>⚙</span> {t("are simulation inputs: after Save, Steps 3–4 simulate with your values. Year, certificate energy, energy class and era are for reference only.")}</>
+              : t("↕ Tip: click a column header to sort — click again to flip high ↔ low.")}</span>
+            {minorCount > 0 && (
+              <label className="ml-auto flex items-center gap-1.5 cursor-pointer select-none text-white/55"
+                     title={t("Outbuildings (garages, sheds, waste rooms, parking garages) and unclassified buildings under {m} m². They have no energy certificate, are not simulated, and are not carried to Steps 3–4 unless you tick them.", { m: MINOR_OTHER_MAX_M2 })}>
+                <input type="checkbox" checked={showMinor} className="w-3 h-3 accent-violet-600"
+                       onChange={(e) => { setShowMinor(e.target.checked); setPage(0); }} />
+                {t("Show outbuildings ({n})", { n: minorCount })}
+              </label>
+            )}
+            <span className={`${minorCount > 0 ? "ml-3" : "ml-auto"} text-gray-400`}>
+              {t("Showing {a}–{b} of {n}", { a: orderedRows.length ? page * PAGE_SIZE + 1 : 0, b: Math.min((page + 1) * PAGE_SIZE, orderedRows.length), n: orderedRows.length })}
             </span>
           </div>
           <div className="overflow-x-auto">
             <OwnerSuggestions />
-            <table className="w-full text-[12.5px] border-collapse">
+            <table className="w-full text-[12px] border-collapse">
               <thead>
                 <tr className="bg-white/8">
                   {/* Select-all checkbox */}
@@ -1653,33 +1844,40 @@ function BboxDataBanner({
                       title={t("Select / deselect all on this page")}
                     />
                   </th>
-                  {BBOX_TABLE_COLS.map(c => {
+                  {(editing ? BBOX_TABLE_COLS : BBOX_TABLE_COLS.filter((c) => !FOLDED_IN_COMPACT.has(c.key))).map(c => {
                     const active = tableSort?.key === c.key;
                     return (
                       <Fragment key={c.key}>
                       <th
                           onClick={() => toggleSort(c.key)}
-                          title={t("Sort by this column (click again to flip high ↔ low)")}
-                          className={`px-2 py-1 text-left font-semibold border-b border-white/10 whitespace-nowrap cursor-pointer select-none transition-colors hover:bg-white/10 hover:text-white ${active ? "text-white" : "text-white/60"}`}>
-                        {t(c.label)}
-                        <span className="ml-1 text-[10px]" style={{ opacity: active ? 1 : 0.55 }}>
+                          title={editing
+                            ? (MODEL_INPUT_COLS.has(c.key) ? t("Simulation input — an edit here changes the simulation in Steps 3–4") : t("Reference only — an edit here does not change the simulation"))
+                            : t("Sort by this column (click again to flip high ↔ low)")}
+                          className={`px-1.5 py-1 text-left font-semibold border-b border-white/10 cursor-pointer select-none transition-colors hover:bg-white/10 hover:text-white ${editing ? "whitespace-nowrap" : ""} ${active ? "text-white" : "text-white/60"}`}>
+                        {c.key === "energy_kwh_m2" && isSweden
+                          ? (editing ? t("Certificate energy (kWh/m²)") : <>{t("Certificate heating")}<span className="block text-[10.5px] font-normal text-white/40">kWh/m²</span></>)
+                          : !editing && COMPACT_LABEL[c.key] ? t(COMPACT_LABEL[c.key]!) : t(c.label)}
+                        {c.key === "energy_kwh_m2" && isSweden && <HeaderInfo text={t(editing ? SE_EPC_ENERGY_INFO : SE_EPC_HEAT_INFO)} />}
+                        {editing && MODEL_INPUT_COLS.has(c.key) && <span className="ml-1 text-[11px]" style={{ color: "#8B6EAD" }} aria-label={t("Simulation input")}>⚙</span>}
+                        <span className="ml-1 text-[11px]" style={{ opacity: active ? 1 : 0.55 }}>
                           {active ? (tableSort!.asc ? "▲" : "▼") : "↕"}
                         </span>
                       </th>
                       </Fragment>
                     );
                   })}
-                  {EPC_DATE_COLS.map(col => (
+                  {(editing ? EPC_DATE_COLS : EPC_DATE_COLS.filter((c) => c.key === "expires")).map(col => (
                     <th
                       key={col.key}
                       className="px-2 py-1 text-left font-semibold border-b border-white/10 whitespace-nowrap text-white/60"
                       title={t(col.title)}
                     >
-                      {t(col.label)}
+                      {editing ? t(col.label) : t("Certificate valid until")}
                     </th>
                   ))}
                   <th className="px-2 py-1 text-left font-semibold border-b border-white/10 whitespace-nowrap text-white/60" title={t("Current heating system, inferred from the Boverket EPC (energideklaration)")}>
                     {t("Current heating")}
+                    {isSweden && <HeaderInfo text={t(SE_EPC_HEATING_INFO)} />}
                   </th>
                   {/* What no dataset records — entered here, used by Step 4's
                       recommendations and every simulation (BuildingHistoryPanel). */}
@@ -1710,40 +1908,99 @@ function BboxDataBanner({
                           className="w-3 h-3 cursor-pointer accent-violet-600"
                         />
                       </td>
-                      {BBOX_TABLE_COLS.map(c => {
+                      {(editing ? BBOX_TABLE_COLS : BBOX_TABLE_COLS.filter((c) => !FOLDED_IN_COMPACT.has(c.key))).map(c => {
                         const val     = r[c.key];
                         const present = val !== null && val !== undefined;
                         const isBoplats = (c.key as string).startsWith("boplats_");
                         // Estimates must never read as measured data: a TABULA archetype
                         // energy (no certificate) and, in Belgium, a Statbel-sampled year
                         // (and the era/U-values that follow from it) are marked "≈".
-                        const yearEstimated = r.year_source === "statbel_prior";
+                        // An edited year is the user's own, not an estimate any more.
+                        const yearEdited = r.user_edits && "year_built" in r.user_edits;
+                        const yearFromNeighbour = r.year_source === "neighbour" && !yearEdited;
+                        const yearEstimated = r.year_source === "statbel_prior" || yearFromNeighbour;
                         const estimateNote =
                           c.key === "energy_kwh_m2" && r.energy_source === "tabula_estimate"
                             ? t("No energy certificate for this building — typical value of its TABULA archetype (type × era), not a measurement.")
+                          : c.key === "year_built" && yearFromNeighbour
+                            ? t("No recorded construction year for this building — copied from the nearest home with one: {from}. An estimate; correct it in Edit Table if you know the year.", { from: r.year_from ?? "—" })
                           : c.key === "year_built" && yearEstimated
                             ? t("No recorded construction year — drawn from Statbel's construction-period mix for this commune and building type. Indicative only.")
+                          : (c.key === "tabula_period" || c.key === "u_wall" || c.key === "u_window" || c.key === "u_roof") && yearFromNeighbour
+                            ? t("Follows from a construction year copied from a neighbouring home ({from}), not recorded for this building.", { from: r.year_from ?? "—" })
                           : (c.key === "tabula_period" || c.key === "u_wall" || c.key === "u_window" || c.key === "u_roof") && yearEstimated
                             ? t("TABULA archetype value for an ESTIMATED construction era (the year is sampled from Statbel), not measured for this building.")
                           : null;
                         const estimated = present && !!estimateNote;
+                        // Sweden, outside Edit Table: the certificate column shows declared
+                        // SPACE HEATING (the row's own energy_kwh_m2 is the total).
+                        const certHeatCol = c.key === "energy_kwh_m2" && isSweden && !editing;
+                        const ch = certHeatCol ? certHeatOf(r) : null;
+                        const mm = certHeatCol && ch ? areaMismatch(r) : null;
+                        const certHeatNote = certHeatCol
+                          ? [mm ? mismatchNote(mm, r) : null,
+                             ch?.hp ? t("Heat-pump electricity, not heat: the heat delivered is roughly 2–4 times this.") : null,
+                             present ? t("Total declared energy use (heating, hot water, building electricity): {v} kWh/m².", { v: String(val) }) : null,
+                             !ch && present ? t("This declaration does not split heating out (declarations before 2019).") : null,
+                            ].filter(Boolean).join("\n") || null
+                          : null;
+                        // U-values after the renovations recorded under "Past renovations":
+                        // the user's own U (violet), or one estimated from the year (amber ≈).
+                        // Derived, never stored on the row - deleting the record brings the
+                        // data's value back.
+                        const uParts = [["u_wall", "Walls"], ["u_window", "Windows"], ["u_roof", "Roof"]] as const;
+                        // (Edit Table edits the data's own value, so it shows that one.)
+                        const renov = c.key === "u_wall" && !editing
+                          ? uParts.map(([k, comp]) => ({ k, comp, r: renovatedU(buildingHistory[historyKeys[globalIdx] ?? ""], comp, r.building_use) }))
+                          : [];
+                        const renovHit = renov.filter((x) => x.r);
+                        const renovEstimated = renovHit.some((x) => x.r!.source === "estimated");
+                        const renovNote = renovHit.length
+                          ? renovHit.map((x) => x.r!.source === "recorded"
+                              ? t("{part}: U {u} recorded for the {year} renovation.", { part: t(x.comp), u: x.r!.u, year: x.r!.year })
+                              : t("{part}: ≈ U {u}, estimated from the {year} renovation — {basis}. Add the U-value to the renovation if you know it.", { part: t(x.comp), u: x.r!.u, year: x.r!.year, basis: x.r!.basis ?? "" })).join("\n")
+                            + "\n" + t("Remove the renovation to go back to the data's value.")
+                          : null;
                         const cell = isSelected
-                          ? ""
+                          // Ticked rows drop the cell tints, but a renovated U keeps its
+                          // text colour - most rows are ticked when the table loads.
+                          ? (renovHit.length ? (renovEstimated ? "text-amber-300 font-semibold" : "text-violet-200 font-semibold") : "")
+                          : renovHit.length
+                            ? renovEstimated ? "bg-amber-900/20 text-amber-300" : "bg-violet-900/25 text-violet-200"
+                          : certHeatCol
+                            ? ch ? (mm ? "bg-white/[0.04] text-white/40 line-through decoration-white/30" : ch.hp ? "bg-amber-900/20 text-amber-300" : "bg-emerald-900/15 text-white/70") : "bg-red-900/15 text-white/25"
                           : present
                             ? isBoplats || estimated ? "bg-amber-900/20 text-amber-300" : "bg-emerald-900/15 text-white/70"
                             : "bg-red-900/15 text-white/25";
                         // Use codes are the shared (Swedish-schema) keys — show English
                         // labels outside Sweden, where the Swedish words mean nothing.
                         const nonSE = useWizardStore.getState().project.country !== "Sweden";
-                        const display = c.key === "address"
-                          ? (isCadastralId(val as string, r.cadastral_id) ? "—" : formatAddress(val as string))
+                        const fmtV = (v: unknown) => (v === null || v === undefined ? "—" : String(v));
+                        const display = certHeatCol
+                          ? (ch ? `${mm ? "≠ " : ""}${ch.v}${ch.hp ? " el" : ""}` : "—")
+                          : c.key === "address"
+                          ? (isCadastralId(val as string, r.cadastral_id) ? "—" : formatAddress(entranceLabel(val as string, r.all_addresses)))
+                          : c.key === "building_use" && !editing && present
+                            ? t(buildingUseShort(val as string))
                           : c.key === "building_use" && nonSE && present
                             ? buildingUseLabel(val as string)
+                          // compact view: folded columns
+                          : c.key === "height_m" && !editing
+                            ? `${fmtV(r.height_m)}${r.floors != null ? ` · ${r.floors} ${t("fl.")}` : ""}`
+                          : c.key === "u_wall" && !editing
+                            ? (() => {
+                                const v = (k: "u_wall" | "u_window" | "u_roof") => {
+                                  const hit = renov.find((x) => x.k === k)?.r;
+                                  return hit ? `${hit.source === "estimated" ? "≈" : ""}${hit.u}` : fmtV(r[k]);
+                                };
+                                if (!renovHit.length && r.u_wall == null && r.u_window == null && r.u_roof == null) return "—";
+                                return `${estimated && !renovHit.length ? "≈ " : ""}${v("u_wall")} · ${v("u_window")} · ${v("u_roof")}`;
+                              })()
                           : present ? `${estimated ? "≈ " : ""}${String(val)}` : "—";
                         return (
                           <Fragment key={c.key}>
-                          <td title={estimated ? estimateNote! : undefined}
-                              className={`px-2 py-1 ${editing ? "" : cell} whitespace-nowrap`}
+                          <td title={renovNote ?? certHeatNote ?? (estimated ? estimateNote! : c.key === "building_use" && present && !editing ? buildingUseLabel(val as string) : undefined)}
+                              className={`px-1.5 py-1 ${editing ? "" : cell} whitespace-nowrap`}
                               onClick={editing ? (e => e.stopPropagation()) : undefined}>
                             {editing ? (
                               <input
@@ -1756,8 +2013,11 @@ function BboxDataBanner({
                           </Fragment>
                         );
                       })}
-                      {EPC_DATE_COLS.map(col => {
-                        const e = r.address ? heating[r.address] : null;
+                      {(editing ? EPC_DATE_COLS : EPC_DATE_COLS.filter((c) => c.key === "expires")).map(col => {
+                        // Looked up by address text, and an outbuilding shares its street
+                        // address with the house, so it would show the house's certificate.
+                        // Outbuildings never have one of their own.
+                        const e = r.address && r.building_use !== "komplement" ? heating[r.address] : null;
                         const val = col.key === "issued" ? e?.issued : e?.expires;
                         // Expiry status: expired / within 12 months / valid.
                         const today = new Date().toISOString().slice(0, 10);
@@ -1771,9 +2031,12 @@ function BboxDataBanner({
                         return (
                           <td
                             key={col.key}
-                            className={`px-2 py-1 whitespace-nowrap ${isSelected ? "" : tone}`}
-                            title={col.key === "expires" && status === "expired" ? t("This certificate has expired — its energy figure may be out of date.")
-                              : col.key === "expires" && status === "soon" ? t("Expires within 12 months.") : t(col.title)}
+                            className={`px-1.5 py-1 whitespace-nowrap ${isSelected ? "" : tone}`}
+                            title={[
+                              col.key === "expires" && status === "expired" ? t("This certificate has expired — its energy figure may be out of date.")
+                                : col.key === "expires" && status === "soon" ? t("Expires within 12 months.") : t(col.title),
+                              !editing && e?.issued ? `${t("EPC issued")}: ${e.issued}` : "",
+                            ].filter(Boolean).join(" · ")}
                             onClick={editing ? (ev => ev.stopPropagation()) : undefined}
                           >
                             {val ?? "—"}{col.key === "expires" && status === "expired" ? ` · ${t("expired")}` : ""}
@@ -1781,22 +2044,23 @@ function BboxDataBanner({
                         );
                       })}
                       {(() => {
-                        const h = r.address ? heating[r.address] : null;
+                        const h = r.address && r.building_use !== "komplement" ? heating[r.address] : null;   // see above
                         const sys = h?.system ?? null;
                         return (
-                          <td className={`px-2 py-1 whitespace-nowrap ${isSelected ? "" : sys ? "bg-sky-900/15 text-sky-300" : "bg-white/[0.02] text-white/25"}`}
+                          <td className={`px-1.5 py-1 whitespace-nowrap ${isSelected ? "" : sys ? "bg-sky-900/15 text-sky-300" : "bg-white/[0.02] text-white/25"}`}
                               onClick={editing ? (e => e.stopPropagation()) : undefined}>
                             {sys ?? "—"}
                           </td>
                         );
                       })()}
                       {(() => {
-                        const addr = r.address && !isCadastralId(r.address, r.cadastral_id) ? formatAddress(r.address) : null;
-                        const hb = { key: historyKeys[globalIdx] ?? `bldg-${globalIdx}`, label: addr || t("Building {n}", { n: globalIdx + 1 }), yearBuilt: r.year_built };
+                        const addr = r.address && !isCadastralId(r.address, r.cadastral_id) ? formatAddress(entranceLabel(r.address, r.all_addresses)) : null;
+                        const hb = { key: historyKeys[globalIdx] ?? `bldg-${globalIdx}`, label: addr || t("Building {n}", { n: globalIdx + 1 }), yearBuilt: r.year_built, useCat: r.building_use,
+                          ...(isSweden ? { lat: r.lat, lon: r.lon, address: r.address, cityId: seCityId(projectCity) } : {}) };
                         return (<>
                           {/* Typing here must not toggle the row's selection. */}
                           <td className="px-2 py-1" onClick={e => e.stopPropagation()}>
-                            <OwnerCell b={hb} owner={buildingHistory[hb.key]?.owner} width={150} />
+                            <OwnerCell b={hb} owner={buildingHistory[hb.key]?.owner} width={editing ? 150 : 104} />
                           </td>
                           <td className="px-2 py-1" onClick={e => e.stopPropagation()}>
                             <RenovationsCell b={hb} renovations={buildingHistory[hb.key]?.renovations ?? []} />
@@ -1811,7 +2075,7 @@ function BboxDataBanner({
           </div>
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-center gap-2 py-2 border-t border-white/8 text-[11px]">
+            <div className="flex items-center justify-center gap-2 py-2 border-t border-white/8 text-[12px]">
               <button
                 onClick={() => setPage(p => Math.max(0, p - 1))}
                 disabled={page === 0}
@@ -1827,7 +2091,7 @@ function BboxDataBanner({
           )}
           {/* Selection actions — shown after table rows. */}
           {selected.size > 0 && (
-            <div className="flex items-center justify-end gap-3 px-4 py-2 border-t border-white/10 text-[11.5px]">
+            <div className="flex items-center justify-end gap-3 px-4 py-2 border-t border-white/10 text-[12px]">
               <span className="text-white/40">{t("{n} selected", { n: selected.size })}</span>
               <button
                 onClick={clearSelection}
@@ -1846,13 +2110,13 @@ function BboxDataBanner({
         <div className="border-t-2 border-violet-700/50 bg-[#0d1117]">
           {/* Panel header */}
           <div className="flex items-center justify-between px-4 py-2.5 bg-purple-900/20 border-b border-purple-700/30">
-            <span className="text-xs font-bold text-purple-300">
+            <span className="text-xs font-semibold text-purple-300">
               {t("Comparing {n} buildings — ranked best to worst", { n: selectedRows.length })}
             </span>
             <div className="flex items-center gap-3">
               <button
                 onClick={saveSelectedCsv}
-                className="flex items-center gap-1.5 text-[11px] font-medium text-purple-400 hover:text-purple-300"
+                className="flex items-center gap-1.5 text-[12px] font-medium text-purple-400 hover:text-purple-300"
                 title={t("Download selected buildings as CSV")}
               >
                 <Download className="w-3 h-3" /> {t("Export")}
@@ -1866,13 +2130,13 @@ function BboxDataBanner({
 
           {/* Sort-by category pills */}
           <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 border-b border-purple-700/20 bg-purple-900/10">
-            <span className="text-[10px] text-white/40 mr-1">{t("Sort by:")}</span>
+            <span className="text-[11px] text-white/40 mr-1">{t("Sort by:")}</span>
             {COMPARE_COLS.map(c => (
               <button
                 key={c.key}
                 onClick={() => setSortCol(c.key)}
                 title={t(c.betterLabel)}
-                className={`px-2.5 py-1 rounded-full text-[10px] font-medium border transition ${
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${
                   sortCol === c.key
                     ? "bg-violet-600 text-white border-violet-600 shadow-sm"
                     : "bg-white/5 text-white/50 border-white/15 hover:border-purple-500 hover:text-purple-300"
@@ -1881,12 +2145,12 @@ function BboxDataBanner({
                 {t(c.label)}
               </button>
             ))}
-            <span className="ml-1 text-[10px] text-gray-400 italic">({t(cfg.betterLabel)})</span>
+            <span className="ml-1 text-[11px] text-gray-400 italic">({t(cfg.betterLabel)})</span>
           </div>
 
           {/* Ranked table */}
           <div className="overflow-x-auto px-4 py-3">
-            <table className="w-full text-[11px] border-collapse rounded-lg overflow-hidden border border-purple-700/30">
+            <table className="w-full text-[12px] border-collapse rounded-lg overflow-hidden border border-purple-700/30">
               <thead>
                 <tr className="bg-purple-900/30">
                   <th className="px-2 py-1.5 text-left font-semibold text-purple-300 border-b border-purple-700/30 whitespace-nowrap">{t("Address")}</th>
@@ -1913,16 +2177,12 @@ function BboxDataBanner({
                   return (
                     <tr key={i} className={`border-b border-white/6 ${rowBg}`}>
                       {(() => {
-                        const entrances = (r.all_addresses ?? "").split("|").map(s => s.trim()).filter(Boolean);
-                        const extra = entrances.length - 1;
-                        const fullTitle = entrances.length > 1
-                          ? entrances.join(", ")
-                          : (isCadastralId(r.address, r.cadastral_id) ? (r.cadastral_id ?? "—") : formatAddress(r.address));
+                        const cad = isCadastralId(r.address, r.cadastral_id);
+                        const label = cad ? "—" : formatAddress(entranceLabel(r.address, r.all_addresses));
                         return (
-                          <td className="px-2 py-1.5 font-medium whitespace-nowrap max-w-[220px] text-white/75" title={fullTitle}>
+                          <td className="px-2 py-1.5 font-medium whitespace-nowrap max-w-[220px] text-white/75" title={cad ? (r.cadastral_id ?? "—") : label}>
                             <span className="mr-1.5 text-xs text-white/30">{rank + 1}</span>
-                            <span className="truncate">{isCadastralId(r.address, r.cadastral_id) ? "—" : formatAddress(r.address)}</span>
-                            {extra > 0 && <span className="ml-1 text-[10px] text-teal/70" title={entrances.join(", ")}>+{extra}</span>}
+                            <span className="truncate">{label}</span>
                           </td>
                         );
                       })()}
@@ -1967,7 +2227,7 @@ function FieldChip({
 }: { label: string; value: string | number | null | undefined; critical: boolean }) {
   const t = useT();
   const hasVal = value !== null && value !== undefined;
-  const base = "flex flex-col px-2.5 py-2 rounded-lg border text-[11px]";
+  const base = "flex flex-col px-2.5 py-2 rounded-lg border text-[12px]";
   const colors = hasVal
     ? critical ? "bg-purple-900/30 border-purple-700/50 text-purple-300"
                : "bg-emerald-900/30 border-emerald-700/50 text-emerald-300"
@@ -1976,7 +2236,7 @@ function FieldChip({
   return (
     <div className={`${base} ${colors}`}>
       <span className="font-semibold leading-tight">{hasVal ? String(value) : "—"}</span>
-      <span className="text-[10px] opacity-70 mt-0.5">{t(label)}{critical && " ★"}</span>
+      <span className="text-[11px] opacity-70 mt-0.5">{t(label)}{critical && " ★"}</span>
     </div>
   );
 }
@@ -2046,7 +2306,8 @@ function BuildingDataBanner({
     if (isUK) { setHeating(building.heating_system ? { system: building.heating_system } : null); return; }
     if (isBE) { setHeating(null); return; }
     const addr = building.address;
-    if (!addr || isCadastralId(addr)) { setHeating(null); return; }
+    // An outbuilding shares the house's address but never has its own certificate.
+    if (!addr || isCadastralId(addr) || building.use_cat === "komplement") { setHeating(null); return; }
     let alive = true;
     api.epcHeating([addr], seCityId(useWizardStore.getState().project.city))
       .then(res => { if (alive) setHeating(res.results?.[addr] ?? null); })
@@ -2108,7 +2369,7 @@ function BuildingDataBanner({
   };
   const handleSingleFile = async (file: File) => {
     setImportMsg(t("Reading…"));
-    try { applySingleImport(await file.text(), `"${file.name}"`); }
+    try { applySingleImport(await readTextFile(file),`"${file.name}"`); }
     catch (e) { setImportMsg(t("Import failed") + ": " + (e as Error).message); }
   };
 
@@ -2119,18 +2380,18 @@ function BuildingDataBanner({
         <div className="flex items-center gap-2">
           <span className="text-base">🏗️</span>
           <span className="text-xs font-semibold text-purple-300">{t("Data Available")}</span>
-          <span className="px-1.5 py-0.5 rounded-full bg-purple-900/50 text-purple-300 text-[9px] font-bold border border-purple-600/50">{isUK ? "OSM + EUBUCCO" : isBE ? "UrbIS 3D + TABULA BE" : "EUBUCCO"}</span>
+          <span className="px-1.5 py-0.5 rounded-full bg-purple-900/50 text-purple-300 text-[11px] font-semibold border border-purple-600/50">{isUK ? "OSM + EUBUCCO" : isBE ? "UrbIS 3D + TABULA BE" : "EUBUCCO"}</span>
           {building.has_epc && (
             <span title={isUK && building.epc_latest_date ? t("EPC register - newest certificate {d}", { d: building.epc_latest_date }) : undefined}
-              className="px-1.5 py-0.5 rounded-full bg-emerald-900/40 text-emerald-400 text-[9px] font-bold border border-emerald-700/50">EPC</span>
+              className="px-1.5 py-0.5 rounded-full bg-emerald-900/40 text-emerald-400 text-[11px] font-semibold border border-emerald-700/50">EPC</span>
           )}
         </div>
         <div className="flex items-center gap-2">
-          {building.address && !isCadastralId(building.address) && <span className="text-[10px] text-purple-400/70 truncate max-w-[160px]">{formatAddress(building.address)}</span>}
+          {building.address && !isCadastralId(building.address) && <span className="text-[11px] text-purple-400/70 truncate max-w-[160px]">{formatAddress(building.address)}</span>}
           <button
             onClick={() => setEditing(e => !e)}
             title={t("Add or correct this building's data — overrides feed Steps 3-4 (stored for this session only, never written back to the source data).")}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition ring-1 ${editing
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[12px] font-semibold whitespace-nowrap transition ring-1 ${editing
               ? "bg-violet-600/30 text-violet-200 ring-violet-500/60"
               : "bg-white/5 text-white/70 ring-white/15 hover:bg-white/10 hover:text-white"}`}>
             <Plus className="w-3.5 h-3.5" /> {editing ? t("Done") : t("Add / Edit")}
@@ -2140,7 +2401,7 @@ function BuildingDataBanner({
 
       {editing && (
         <div className="mx-3 mt-3 -mb-1 space-y-2.5">
-          <div className="rounded-lg bg-violet-900/20 border border-violet-700/30 px-3 py-2 text-[10.5px] text-violet-200/80">
+          <div className="rounded-lg bg-violet-900/20 border border-violet-700/30 px-3 py-2 text-[11.5px] text-violet-200/80">
             {t("Editing overrides for")} <b className="text-violet-100">{t("this session only")}</b> {t("— they feed the simulation and prioritisation in Steps 3-4 and are never written back to the source datasets. Edit the fields below, or import your own file. Leave a field blank to clear it.")}
           </div>
           {/* Import the user's own data onto this one building */}
@@ -2148,7 +2409,7 @@ function BuildingDataBanner({
             <div className="flex items-center gap-2 flex-wrap">
               <label
                 title={t("Upload a CSV or JSON file to fill in this building's data. Excel: save the sheet as .csv first.")}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold text-violet-200 bg-violet-600/20 ring-1 ring-violet-500/60 hover:bg-violet-600/35 hover:text-white whitespace-nowrap transition cursor-pointer"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-semibold text-violet-200 bg-violet-600/20 ring-1 ring-violet-500/60 hover:bg-violet-600/35 hover:text-white whitespace-nowrap transition cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" /> {t("Import CSV / JSON file")}
                 <input
@@ -2157,23 +2418,23 @@ function BuildingDataBanner({
                   onChange={e => { const f = e.target.files?.[0]; if (f) handleSingleFile(f); e.currentTarget.value = ""; }}
                 />
               </label>
-              <span className="text-[10px] text-white/35">{t("Excel? Save it as")} <b className="text-white/55">.csv</b> {t("first.")}</span>
+              <span className="text-[11px] text-white/35">{t("Excel? Save it as")} <b className="text-white/55">.csv</b> {t("first.")}</span>
             </div>
-            <div className="text-[10px] text-white/35 mt-2">{t("Or paste CSV / JSON — column headers should match the field labels below (Year, Energy (kWh/m²), U-wall, Floors, …):")}</div>
+            <div className="text-[11px] text-white/35 mt-2">{t("Or paste CSV / JSON — column headers should match the field labels below (Year, Energy (kWh/m²), U-wall, Floors, …):")}</div>
             <textarea
               value={pasteText}
               onChange={e => setPasteText(e.target.value)}
               placeholder={'address,Year,Energy (kWh/m²),U-wall\nStorgatan 1,1965,142,0.45\n\n— or JSON —\n{ "year": 1965, "energy": 142, "tabula_u_wall": 0.45 }'}
               rows={4}
-              className="w-full mt-1.5 bg-[#0d1117] border border-white/12 rounded-md px-2.5 py-2 text-[11px] text-white/85 font-mono placeholder:text-white/25 focus:outline-none focus:border-violet-500/60"
+              className="w-full mt-1.5 bg-[#0d1117] border border-white/12 rounded-md px-2.5 py-2 text-[12px] text-white/85 font-mono placeholder:text-white/25 focus:outline-none focus:border-violet-500/60"
             />
             <div className="flex items-center gap-3 mt-2">
               <button
                 onClick={() => applySingleImport(pasteText, t("pasted data"))}
                 disabled={!pasteText.trim()}
-                className="px-3 py-1 rounded-md text-[11px] font-semibold bg-violet-600/25 text-violet-200 ring-1 ring-violet-500/60 hover:bg-violet-600/40 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition"
+                className="px-3 py-1 rounded-md text-[12px] font-semibold bg-violet-600/25 text-violet-200 ring-1 ring-violet-500/60 hover:bg-violet-600/40 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition"
               >{t("Apply pasted data")}</button>
-              {importMsg && <span className="text-[10.5px]" style={{ color: importMsg.startsWith("✓") ? "#2FB477" : importMsg.startsWith("⚠") || importMsg.startsWith(t("Import failed")) ? "#E2483B" : "rgba(255,255,255,0.5)" }}>{importMsg}</span>}
+              {importMsg && <span className="text-[11.5px]" style={{ color: importMsg.startsWith("✓") ? "#2FB477" : importMsg.startsWith("⚠") || importMsg.startsWith(t("Import failed")) ? "#E2483B" : "rgba(255,255,255,0.5)" }}>{importMsg}</span>}
             </div>
             <ImportFormatGuide />
           </div>
@@ -2210,15 +2471,15 @@ function BuildingDataBanner({
           )
         ))}
         {/* Current heating system — inferred from the EPC, read-only */}
-        <div className={`flex flex-col px-2.5 py-2 rounded-lg border text-[11px] ${heating ? "bg-sky-900/25 border-sky-700/50 text-sky-300" : "bg-white/5 border-white/10 text-white/30"}`}>
+        <div className={`flex flex-col px-2.5 py-2 rounded-lg border text-[12px] ${heating ? "bg-sky-900/25 border-sky-700/50 text-sky-300" : "bg-white/5 border-white/10 text-white/30"}`}>
           <span className="font-semibold leading-tight">{heating?.system ?? "—"}</span>
-          <span className="text-[10px] opacity-70 mt-0.5">{t("Current heating")}</span>
+          <span className="text-[11px] opacity-70 mt-0.5">{t("Current heating")}</span>
         </div>
       </div>
 
       {/* UK: which area is simulated, and how old the certificates are */}
       {isUK && building.heated_area_m2 != null && (
-        <div className="mx-3 mb-2 rounded-lg border border-sky-700/30 bg-sky-900/10 px-3 py-2 text-[11px] text-white/70 space-y-1">
+        <div className="mx-3 mb-2 rounded-lg border border-sky-700/30 bg-sky-900/10 px-3 py-2 text-[12px] text-white/70 space-y-1">
           <div title={t("Footprint = OSM outline (may cover a semi pair or terrace row). Heated area = the floor area the energy model simulates, from the homes' EPC total floor areas.")}>
             <b className="text-sky-300">{t("Areas:")}</b>{" "}
             {t("footprint {a} m² (OSM outline)", { a: Math.round(building.footprint_m2 ?? 0).toLocaleString("en-GB") })}
@@ -2240,7 +2501,7 @@ function BuildingDataBanner({
       {/* Wallonia: EPB certificates of similar dwellings - the open data has no
           address, so this is a municipality reference, not this building's certificate */}
       {isBE && building.peb_ref_n != null && (
-        <div className="mx-3 mb-2 rounded-lg border border-emerald-700/30 bg-emerald-900/10 px-3 py-2 text-[11px] text-white/70 space-y-1"
+        <div className="mx-3 mb-2 rounded-lg border border-emerald-700/30 bg-emerald-900/10 px-3 py-2 text-[12px] text-white/70 space-y-1"
           title={t("Open Data Wallonie-Bruxelles EPB certificates (CC BY 4.0). E_spec is the certificate's primary energy per heated m² per year — a calculated rating, not metered use.")}>
           <div>
             <b className="text-emerald-300">{t("EPB certificates of similar homes in {scope}:", { scope: building.peb_ref_scope ?? "" })}</b>{" "}
@@ -2260,7 +2521,7 @@ function BuildingDataBanner({
 
       {/* UK: measured consumption and non-domestic certificates, read-only */}
       {isUK && (building.desnz_gas_median_kwh != null || building.desnz_electricity_median_kwh != null || building.dec_band || building.nd_epc_band) && (
-        <div className="mx-3 mb-3 rounded-lg border border-emerald-700/30 bg-emerald-900/10 px-3 py-2 text-[11px] text-white/70 space-y-1">
+        <div className="mx-3 mb-3 rounded-lg border border-emerald-700/30 bg-emerald-900/10 px-3 py-2 text-[12px] text-white/70 space-y-1">
           {(building.desnz_gas_median_kwh != null || building.desnz_electricity_median_kwh != null) && (
             <div title={t("DESNZ postcode-level domestic gas and electricity statistics (OGL v3.0). Median metered annual use per meter in this postcode — a neighbourhood figure, not this building's own meter.")}>
               <b className="text-emerald-300">{t("Metered use, postcode {pc} ({y}):", { pc: building.desnz_postcode ?? "", y: building.desnz_year ?? "" })}</b>{" "}
@@ -2307,7 +2568,7 @@ function BuildingDataBanner({
       {/* 3D Inspector link */}
       <div className="px-3 pb-3">
         <a href={viewerUrl} target="_blank" rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 text-[11px] font-medium text-purple-400 hover:text-purple-300 underline underline-offset-2">
+          className="inline-flex items-center gap-1.5 text-[12px] font-medium text-purple-400 hover:text-purple-300 underline underline-offset-2">
           📷 {isUK ? t("Open UK 3D viewer") : isBE ? t("Open {city} 3D viewer", { city: projectCity === "Liège" ? "Liège" : "Brussels" }) : t("Open Gothenburg 3D")} →
         </a>
       </div>
@@ -2322,15 +2583,15 @@ function EditableChip({
   const t = useT();
   const hasVal = value !== null && value !== undefined;
   return (
-    <div className={`flex flex-col px-2.5 py-2 rounded-lg border text-[11px] ${
+    <div className={`flex flex-col px-2.5 py-2 rounded-lg border text-[12px] ${
       critical ? "bg-purple-900/20 border-purple-700/50" : "bg-white/5 border-white/12"}`}>
       <input
         value={hasVal ? String(value) : ""}
         onChange={e => onChange(e.target.value)}
         placeholder="—"
-        className="w-full bg-[#0d1117] border border-white/12 rounded px-1 py-0.5 text-[11px] text-white/90 focus:outline-none focus:border-violet-500/60"
+        className="w-full bg-[#0d1117] border border-white/12 rounded px-1 py-0.5 text-[12px] text-white/90 focus:outline-none focus:border-violet-500/60"
       />
-      <span className="text-[10px] opacity-70 mt-1 text-white/50">{t(label)}{critical && " ★"}</span>
+      <span className="text-[11px] opacity-70 mt-1 text-white/50">{t(label)}{critical && " ★"}</span>
     </div>
   );
 }
@@ -2375,36 +2636,36 @@ function MultiBuildingDataBanner({
           <span className="text-xs font-semibold text-purple-300">
             {t("Data Available — {n} buildings", { n: buildings.length })}
           </span>
-          <span className="px-1.5 py-0.5 rounded-full bg-purple-900/50 text-purple-300 text-[9px] font-bold border border-purple-600/50">EUBUCCO</span>
+          <span className="px-1.5 py-0.5 rounded-full bg-purple-900/50 text-purple-300 text-[11px] font-semibold border border-purple-600/50">EUBUCCO</span>
           {withEpc > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full bg-emerald-900/40 text-emerald-400 text-[9px] font-bold border border-emerald-700/50">
+            <span className="px-1.5 py-0.5 rounded-full bg-emerald-900/40 text-emerald-400 text-[11px] font-semibold border border-emerald-700/50">
               EPC ({withEpc}/{buildings.length})
             </span>
           )}
         </div>
-        <span className="text-[10px] text-purple-400/70">{projectType ? t(projectType) : projectType}</span>
+        <span className="text-[11px] text-purple-400/70">{projectType ? t(projectType) : projectType}</span>
       </div>
 
       {/* Building list */}
       <div className="divide-y divide-white/6">
         {shownBuildings.map((b, i) => (
           <div key={i} className="flex items-start gap-2 px-3 py-2">
-            <span className="text-[10px] text-white/25 font-mono mt-0.5 w-4 flex-shrink-0">{i + 1}</span>
+            <span className="text-[11px] text-white/25 font-mono mt-0.5 w-4 flex-shrink-0">{i + 1}</span>
             <div className="flex-1 min-w-0">
               <div className="text-xs font-medium text-white/75 truncate">{isCadastralId(b.address) ? t("EUBUCCO building") : (formatAddress(b.address) ?? t("EUBUCCO building"))}</div>
-              <div className="flex flex-wrap gap-x-3 mt-0.5 text-[10px] text-white/40">
+              <div className="flex flex-wrap gap-x-3 mt-0.5 text-[11px] text-white/40">
                 {b.use_cat    && <span>{b.country === "gb" || b.country === "be" ? buildingUseLabel(b.use_cat) : b.use_cat}</span>}
                 {b.year       && <span>{t("Built {y}", { y: b.year })}</span>}
                 {b.floors     && <span>{t("{n} floors", { n: b.floors })}</span>}
                 {b.eclass     && <span>{t("Class {c}", { c: b.eclass })}</span>}
                 {b.tabula_u_wall && <span>{t("U-wall")} {b.tabula_u_wall} W/m²K</span>}
-                {b.address && heating[b.address]?.system && (
+                {b.address && b.use_cat !== "komplement" && heating[b.address]?.system && (
                   <span className="text-sky-300">🔥 {heating[b.address]!.system}</span>
                 )}
               </div>
             </div>
             {b.has_epc && (
-              <span className="px-1.5 py-0.5 rounded-full bg-emerald-900/40 text-emerald-400 text-[9px] font-bold border border-emerald-700/50 mt-0.5 flex-shrink-0">EPC</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-emerald-900/40 text-emerald-400 text-[11px] font-semibold border border-emerald-700/50 mt-0.5 flex-shrink-0">EPC</span>
             )}
           </div>
         ))}
@@ -2413,7 +2674,7 @@ function MultiBuildingDataBanner({
       {buildings.length > 3 && (
         <button
           onClick={() => setExpanded(e => !e)}
-          className="w-full text-[11px] font-medium text-purple-400 hover:text-purple-300 py-2 border-t border-purple-700/30 hover:bg-purple-900/20 transition-colors"
+          className="w-full text-[12px] font-medium text-purple-400 hover:text-purple-300 py-2 border-t border-purple-700/30 hover:bg-purple-900/20 transition-colors"
         >
           {expanded ? `${t("Show less")} ▲` : `${t("Show all {n} buildings", { n: buildings.length })} ▼`}
         </button>
@@ -2432,6 +2693,14 @@ export default function DataCoverage() {
   const buildings  = project.lookedUpBuildings ?? [];
   const bboxStats  = project.bboxStats ?? null;
   const isMulti    = buildings.length > 1;
+  // Address / CSV projects get the same editable table as an area (owner,
+  // renovations, edits) — one row per address from Step 1.
+  const addressPoints = useMemo<AddressPoint[]>(() => (bboxStats || project.district) ? [] :
+    // A CSV Name is stored as "Name – Address"; only the address part is matched.
+    (project.buildingPoints ?? []).map((p, i) => ({ lat: p.lat, lon: p.lon, address: (p.label ?? "").split(" – ").pop()?.trim() || buildings[i]?.address || null })),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [project.buildingPoints, buildings.length, bboxStats, project.district]);
+  const tableMode = !!(bboxStats || project.district || addressPoints.length);
 
 
 
@@ -2506,7 +2775,8 @@ export default function DataCoverage() {
   const activeCovRows = useMemo<BuildingRecord[]>(() => {
     if (!bboxRows.length) return [];
     if (bboxSelectedIdx.size > 0) return bboxRows.filter((_, i) => bboxSelectedIdx.has(i));
-    return bboxRows;
+    // Nothing ticked: every building except the hidden minor ones.
+    return bboxRows.filter((r) => !isMinorBuilding(r));
   }, [bboxRows, bboxSelectedIdx]);
 
   // Persist the SELECTED buildings downstream (Steps 3-4 read project.bboxRows),
@@ -2679,7 +2949,7 @@ export default function DataCoverage() {
 
       {/* Header */}
       <div>
-        <h2 className="text-2xl font-bold text-white">{t("Building Data & Prioritisation")}</h2>
+        <h2 className="text-2xl font-semibold text-white">{t("Building Data & Prioritisation")}</h2>
         <p className="text-sm text-white/45 mt-1">
           {/* A brief, not a walkthrough — each numbered section below carries its
               own subtitle explaining what it does. */}
@@ -2707,7 +2977,7 @@ export default function DataCoverage() {
       </div>
 
       {/* EUBUCCO building data banner (single building) */}
-      {!isMulti && building && !bboxStats && (
+      {!isMulti && building && !tableMode && (
         <BuildingDataBanner
           building={building}
           projectType={project.projectType}
@@ -2715,7 +2985,7 @@ export default function DataCoverage() {
       )}
 
       {/* EUBUCCO multi-building banner (multiple addresses selected) */}
-      {isMulti && !bboxStats && (
+      {isMulti && !tableMode && (
         <MultiBuildingDataBanner
           buildings={buildings}
           projectType={project.projectType}
@@ -2753,7 +3023,7 @@ export default function DataCoverage() {
               {viewerSelection.eclass  && <span>{t("Class {c}", { c: viewerSelection.eclass })}</span>}
             </span>
           </div>
-          <span className="text-[10px] font-medium text-violet-400 bg-purple-900/30 px-2 py-0.5 rounded shrink-0">{t("3D Viewer")}</span>
+          <span className="text-[11px] font-medium text-violet-400 bg-purple-900/30 px-2 py-0.5 rounded shrink-0">{t("3D Viewer")}</span>
           <button
             onClick={() => { setViewerSelection(null); try { localStorage.removeItem('ppg_selected_building'); } catch { /**/ } }}
             className="text-white/25 hover:text-white/60 shrink-0 text-sm leading-none ml-1"
@@ -2775,12 +3045,14 @@ export default function DataCoverage() {
           peerBuildings={peerBuildings}
           cityId={seCityId(project.city)}
           priorityItems={priorityItems}
-          overview={(bboxStats || project.district) ? (
+          overview={tableMode ? (
             <BboxDataBanner
+              key={addressPoints.length ? `pts-${addressPoints.map((p) => `${p.lat},${p.lon}`).join("|")}` : "area"}
               bboxStats={bboxStats}
-              bbox={project.currentBbox ?? null}
+              bbox={addressPoints.length ? null : project.currentBbox ?? null}
               district={project.district ?? null}
               polygon={project.selectionPolygon ?? null}
+              points={addressPoints.length ? addressPoints : null}
               onRowsChange={setBboxRows}
               onSelectionChange={setBboxSelectedIdx}
             />
@@ -2896,9 +3168,9 @@ function Step2Sections({
         <div style={{
           minWidth: 26, height: 26, padding: "0 7px", borderRadius: 999, flexShrink: 0,
           display: "flex", alignItems: "center", justifyContent: "center",
-          background: isOpen ? "#4ECDC4" : done ? "rgba(47,180,119,0.25)" : "rgba(255,255,255,0.07)",
-          border: `1.5px solid ${isOpen ? "#4ECDC4" : done ? "rgba(47,180,119,0.5)" : "rgba(255,255,255,0.12)"}`,
-          fontSize: 11, fontWeight: 800, letterSpacing: 0.2,
+          background: isOpen ? "#8B6EAD" : done ? "rgba(47,180,119,0.25)" : "rgba(255,255,255,0.07)",
+          border: `1.5px solid ${isOpen ? "#8B6EAD" : done ? "rgba(47,180,119,0.5)" : "rgba(255,255,255,0.12)"}`,
+          fontSize: 12, fontWeight: 700, letterSpacing: 0.2,
           color: isOpen ? "#0b1220" : done ? "#2FB477" : "rgba(255,255,255,0.4)",
         }}>
           {/* Position within the sections actually on screen, so a hidden
@@ -2907,10 +3179,10 @@ function Step2Sections({
         </div>
         {/* Labels */}
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: isOpen ? "#fff" : "rgba(255,255,255,0.55)" }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: isOpen ? "#fff" : "rgba(255,255,255,0.55)" }}>
             {t(label)}
           </div>
-          <div style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", marginTop: 2 }}>{t(subtitle)}</div>
+          <div style={{ fontSize: 12, color: "rgba(255,255,255,0.3)", marginTop: 2 }}>{t(subtitle)}</div>
         </div>
         {/* Chevron */}
         {isOpen
@@ -2928,7 +3200,7 @@ function Step2Sections({
           ref={overviewRef}
           style={{
             borderRadius: 14,
-            border: `1px solid ${openSec === "overview" ? "rgba(78,205,196,0.35)" : "rgba(255,255,255,0.08)"}`,
+            border: `1px solid ${openSec === "overview" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
             transition: "border-color 0.18s",
@@ -2951,7 +3223,7 @@ function Step2Sections({
           ref={peersRef}
           style={{
             borderRadius: 14,
-            border: `1px solid ${openSec === "peers" ? "rgba(78,205,196,0.35)" : "rgba(255,255,255,0.08)"}`,
+            border: `1px solid ${openSec === "peers" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
             transition: "border-color 0.18s",
@@ -2974,7 +3246,7 @@ function Step2Sections({
           ref={heatRef}
           style={{
             borderRadius: 14,
-            border: `1px solid ${openSec === "heat" ? "rgba(78,205,196,0.35)" : "rgba(255,255,255,0.08)"}`,
+            border: `1px solid ${openSec === "heat" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
             transition: "border-color 0.18s",
@@ -2997,7 +3269,7 @@ function Step2Sections({
           ref={historyRef}
           style={{
             borderRadius: 14,
-            border: `1px solid ${openSec === "history" ? "rgba(78,205,196,0.35)" : "rgba(255,255,255,0.08)"}`,
+            border: `1px solid ${openSec === "history" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
             transition: "border-color 0.18s",
@@ -3020,7 +3292,7 @@ function Step2Sections({
           ref={facadeRef}
           style={{
             borderRadius: 14,
-            border: `1px solid ${openSec === "facade" ? "rgba(78,205,196,0.35)" : "rgba(255,255,255,0.08)"}`,
+            border: `1px solid ${openSec === "facade" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
             transition: "border-color 0.18s",
@@ -3049,7 +3321,7 @@ function Step2Sections({
           ref={priorityRef}
           style={{
             borderRadius: 14,
-            border: `1px solid ${openSec === "priority" ? "rgba(78,205,196,0.35)" : "rgba(255,255,255,0.08)"}`,
+            border: `1px solid ${openSec === "priority" ? "rgba(139,110,173,0.35)" : "rgba(255,255,255,0.08)"}`,
             background: "rgba(255,255,255,0.02)",
             overflow: "hidden",
             transition: "border-color 0.18s",

@@ -194,6 +194,22 @@ export const SV_STEP2: Record<string, string> = {
   "Table edits saved for this session.": "Tabelländringarna är sparade för den här sessionen.",
   "{n} buildings": "{n} byggnader",
   "Bounding box": "Avgränsningsruta",
+  "From your address list": "Från er adresslista",
+  "Certificate energy (kWh/m²)": "Energideklaration (kWh/m²)",
+  "From the energy declaration's “Specifik energianvändning” (Boverket field EgiSpecifikEnergianvandning): the energy bought per m² of heated floor area (Atemp) per year for space heating, hot water, comfort cooling and the building's own electricity (fans, pumps, lifts). Household electricity is not included. It is bought energy, not the heat the building needs: with a heat pump it counts the electricity the pump uses, so it reads far below the heat demand. Newest declaration for the building.":
+    "Från energideklarationens ”Specifik energianvändning” (Boverkets fält EgiSpecifikEnergianvandning): köpt energi per m² uppvärmd golvarea (Atemp) och år för uppvärmning, varmvatten, komfortkyla och fastighetsel (fläktar, pumpar, hissar). Hushållsel ingår inte. Det är köpt energi, inte byggnadens värmebehov: med värmepump räknas elen som pumpen använder, så värdet ligger långt under värmebehovet. Byggnadens senaste deklaration.",
+  "Inferred from the energy declaration's energy use per energy carrier: the carrier with the most energy wins. Declarations from 2019 on give space heating per carrier under “Energianvändning för uppvärmning” (Boverket fields EgiFjarrvarmeUPPV, EgiPumpMarkUPPV, EgiPumpFranluftUPPV, EgiElDirektUPPV, …); older declarations give the total per carrier (EgiFjarrvarme, EgiPumpMark, …). If the address has several declarations, the one with the most heating energy is used. Blank when the declaration lists no heating energy or the address is not in the register.":
+    "Härleds från energideklarationens energianvändning per energibärare: bäraren med mest energi avgör. Deklarationer från 2019 och framåt anger uppvärmning per bärare under ”Energianvändning för uppvärmning” (Boverkets fält EgiFjarrvarmeUPPV, EgiPumpMarkUPPV, EgiPumpFranluftUPPV, EgiElDirektUPPV, …); äldre deklarationer anger totalen per bärare (EgiFjarrvarme, EgiPumpMark, …). Har adressen flera deklarationer används den med mest uppvärmningsenergi. Tomt när deklarationen saknar uppvärmningsenergi eller adressen inte finns i registret.",
+  "Simulation input — an edit here changes the simulation in Steps 3–4": "Simuleringsindata – en ändring här ändrar simuleringen i steg 3–4",
+  "Reference only — an edit here does not change the simulation": "Endast referens – en ändring här påverkar inte simuleringen",
+  "Simulation input": "Simuleringsindata",
+  "Columns marked": "Kolumner markerade med",
+  "are simulation inputs: after Save, Steps 3–4 simulate with your values. Year, certificate energy, energy class and era are for reference only.":
+    "är simuleringsindata: efter Spara simulerar steg 3–4 med era värden. Byggår, deklarerad energi, energiklass och byggnadsperiod är endast referens.",
+  "{a} addresses uploaded → {b} buildings.": "{a} adresser uppladdade → {b} byggnader.",
+  "Entrances of the same building are shown once:": "Uppgångar i samma byggnad visas en gång:",
+  "No building found at:": "Ingen byggnad hittades vid:",
+  "Neighbourhood": "Stadsdel",
   "Looking up addresses from OpenStreetMap…": "Slår upp adresser i OpenStreetMap…",
   "Loading…": "Laddar…",
   "Buildings": "Byggnader",
@@ -533,4 +549,89 @@ export const SV_STEP2: Record<string, string> = {
   "Coldest-hour demand: {a} kW in {y}, against {b} kW in a typical year ({sign}{d}%).": "Effektbehov kallaste timmen: {a} kW år {y}, mot {b} kW ett normalår ({sign}{d} %).",
   "{y}: {note}.": "{y}: {note}.",
   "Real weather from SMHI station observations, gaps filled from nearby stations and ERA5 (smhi2epw). Use it to check heating capacity in a hard winter; the typical year stays the basis for annual energy and costs.": "Verkligt väder från SMHI:s stationsobservationer, luckor fyllda från närliggande stationer och ERA5 (smhi2epw). Använd det för att kontrollera värmeeffekten en hård vinter; normalåret är fortfarande grunden för årsenergi och kostnader.",
+  "Height · floors": "Höjd · våningar",
+  "U wall · window · roof": "U vägg · fönster · tak",
+  "Era": "Epok",
+  "Certificate energy": "Deklarerad energi",
+  "fl.": "vån.",
+  "Certificate valid until": "Deklarationen giltig till",
+  "House": "Småhus",
+  "Apartments": "Flerbostadshus",
+  "Commercial": "Verksamhet",
+  "Retail": "Handel",
+  "Office": "Kontor",
+  "Public": "Samhälle",
+  "Industrial": "Industri",
+  "Outbuilding": "Komplement",
+  "Other": "Övrigt",
+
+  /* ── Simulated energy column (EPSM RC) ── */
+  "Simulated energy": "Simulerad energi",
+  "Simulated energy (kWh/m²)": "Simulerad energi (kWh/m²)",
+  "Simulate energy": "Simulera energi",
+  "Simulate selected": "Simulera valda",
+  "Simulating {a}/{b}": "Simulerar {a}/{b}",
+  "Simulate the selected buildings with EPSM RC (outbuildings are skipped). Buildings already simulated with the same inputs are not run again.":
+    "Simulera de valda byggnaderna med EPSM RC (komplementbyggnader hoppas över). Byggnader som redan simulerats med samma indata körs inte igen.",
+  "Simulate every building in the table with EPSM RC (outbuildings are skipped). Buildings already simulated with the same inputs are not run again.":
+    "Simulera alla byggnader i tabellen med EPSM RC (komplementbyggnader hoppas över). Byggnader som redan simulerats med samma indata körs inte igen.",
+  "Simulated with EPSM RC for a normal year, the same baseline as Step 3: space heating and hot water (plus cooling, where the model has any) per m² of heated floor area. Hot water is the building's own certificate figure where it has one, otherwise the Sveby standard. Household electricity is not included, as in an energy declaration. It is the heat the building needs, not energy bought, so with a heat pump it reads higher than the certificate. Press “Simulate energy” to fill it; outbuildings are not simulated.":
+    "Simulerad med EPSM RC för ett normalår, samma nuläge som i steg 3: uppvärmning och varmvatten (samt kyla där modellen har någon) per m² Atemp. Varmvattnet är byggnadens egen siffra från energideklarationen där den finns, annars Svebys schablon. Hushållsel ingår inte, precis som i en energideklaration. Det är byggnadens värmebehov, inte köpt energi, så med värmepump blir det högre än i deklarationen. Tryck på ”Simulera energi” för att fylla i kolumnen; komplementbyggnader simuleras inte.",
+  "Outbuildings are not simulated: they are unheated and need no energy certificate.":
+    "Komplementbyggnader simuleras inte: de är ouppvärmda och behöver ingen energideklaration.",
+  "Not simulated yet — press “Simulate energy” above the table.": "Inte simulerad än – tryck på ”Simulera energi” ovanför tabellen.",
+  "The building's data changed since this was simulated — press “Simulate energy” to update it.":
+    "Byggnadens uppgifter har ändrats sedan simuleringen – tryck på ”Simulera energi” för att uppdatera.",
+  "hot water": "varmvatten",
+  "The energy simulation failed:": "Energisimuleringen misslyckades:",
+
+  /* ── Heating only: certificate vs simulation ── */
+  "Certificate heating": "Uppvärmning enl. deklaration",
+  "Simulated heating": "Simulerad uppvärmning",
+  "Simulated heating (kWh/m²)": "Simulerad uppvärmning (kWh/m²)",
+  "total": "totalt",
+  "Space heating simulated with EPSM RC for a normal year (the same run as the Step 3 baseline), per m² of heated floor area (Atemp). Hot water and electricity are not included here; hover a value for the hot water and the total. It is the heat the building needs, so compare it with the certificate's heating for district heating; with a heat pump the certificate states the pump's electricity, which reads far lower. Press “Simulate energy” to fill it; outbuildings are not simulated.":
+    "Uppvärmning simulerad med EPSM RC för ett normalår (samma körning som nuläget i steg 3), per m² Atemp. Varmvatten och el ingår inte här; håll muspekaren över ett värde för varmvatten och totalen. Det är byggnadens värmebehov, så jämför med deklarationens uppvärmning vid fjärrvärme; med värmepump anger deklarationen pumpens el, som blir mycket lägre. Tryck på ”Simulera energi” för att fylla i kolumnen; komplementbyggnader simuleras inte.",
+  "Space heating from the energy declaration: “Energianvändning för uppvärmning” per energy carrier (Boverket fields EgiFjarrvarmeUPPV, EgiPumpMarkUPPV, EgiElDirektUPPV, …) summed and divided by Atemp. Hot water, comfort cooling and the building's own electricity are left out. Energy bought: with a heat pump it is the pump's electricity, not the heat delivered (marked “el”). Only declarations from 2019 on split heating out; for older ones the cell is blank and the total is in the tooltip. Newest declaration for the address.":
+    "Uppvärmning enligt energideklarationen: ”Energianvändning för uppvärmning” per energibärare (Boverkets fält EgiFjarrvarmeUPPV, EgiPumpMarkUPPV, EgiElDirektUPPV, …) summerad och delad med Atemp. Varmvatten, komfortkyla och fastighetsel ingår inte. Köpt energi: med värmepump är det pumpens el, inte levererad värme (märkt ”el”). Bara deklarationer från 2019 och framåt redovisar uppvärmningen separat; för äldre är cellen tom och totalen visas i verktygstipset. Senaste deklarationen för adressen.",
+  "Heat-pump electricity, not heat: the heat delivered is roughly 2–4 times this.": "Värmepumpens el, inte värme: levererad värme är ungefär 2–4 gånger så mycket.",
+  "Total declared energy use (heating, hot water, building electricity): {v} kWh/m².": "Total deklarerad energianvändning (uppvärmning, varmvatten, fastighetsel): {v} kWh/m².",
+  "This declaration does not split heating out (declarations before 2019).": "Den här deklarationen redovisar inte uppvärmningen separat (deklarationer före 2019).",
+
+  "Not comparable: the certificate covers {a} m² heated floor area, but this outline holds only about {o} m² ({fp} m² × {fl} floors) — {x}× different. The certificate belongs to a larger building, several buildings, or another piece of this one, while the simulation models this outline.":
+    "Inte jämförbart: deklarationen gäller {a} m² Atemp, men den här byggnadskonturen rymmer bara ungefär {o} m² ({fp} m² × {fl} våningar) – {x} gånger skillnad. Deklarationen hör till en större byggnad, flera byggnader eller en annan del av den här, medan simuleringen gäller just den här konturen.",
+
+  /* ── Year copied from a neighbour ── */
+  "No recorded construction year for this building — copied from the nearest home with one: {from}. An estimate; correct it in Edit Table if you know the year.":
+    "Inget registrerat byggår för den här byggnaden – kopierat från närmaste bostadshus som har ett: {from}. En uppskattning; rätta det under Redigera tabell om du vet byggåret.",
+  "Follows from a construction year copied from a neighbouring home ({from}), not recorded for this building.":
+    "Följer av ett byggår kopierat från ett närliggande bostadshus ({from}), inte registrerat för den här byggnaden.",
+
+  /* ── U-values after recorded renovations ── */
+  "{part}: U {u} recorded for the {year} renovation.": "{part}: U {u} angivet för renoveringen {year}.",
+  "{part}: ≈ U {u}, estimated from the {year} renovation — {basis}. Add the U-value to the renovation if you know it.":
+    "{part}: ≈ U {u}, uppskattat från renoveringen {year} – {basis}. Lägg till U-värdet på renoveringen om du vet det.",
+  "Remove the renovation to go back to the data's value.": "Ta bort renoveringen för att gå tillbaka till värdet i underlaget.",
+  "No U-value given: ≈ U {u} is estimated from the year — {basis}.": "Inget U-värde angivet: ≈ U {u} uppskattas från året – {basis}.",
+
+  /* ── Shared renovation database ── */
+  "Shared by {by} on {date}.": "Delad av {by} den {date}.",
+  "Source": "Källa",
+  "Shared": "Delad",
+  "Share": "Dela",
+  "Share with everyone signed in: add this renovation to the shared database for this building":
+    "Dela med alla inloggade: lägg till renoveringen i den gemensamma databasen för den här byggnaden",
+  "Delete from the shared database": "Ta bort från den gemensamma databasen",
+  "Delete this renovation from the shared database? Nobody will see it any more.":
+    "Ta bort renoveringen från den gemensamma databasen? Ingen kommer att se den längre.",
+  "Hide in this project": "Dölj i det här projektet",
+  "Hide in this project (the shared entry stays for others)": "Dölj i det här projektet (den delade uppgiften finns kvar för andra)",
+  "Source, e.g. maintenance plan 2024": "Källa, t.ex. underhållsplan 2024",
+  "Source of this renovation data": "Källa för renoveringsuppgiften",
+
+  /* ── Hidden outbuildings ── */
+  "Show outbuildings ({n})": "Visa komplementbyggnader ({n})",
+  "{n} outbuildings hidden": "{n} komplementbyggnader dolda",
+  "Outbuildings (garages, sheds, waste rooms, parking garages) and unclassified buildings under {m} m². They have no energy certificate, are not simulated, and are not carried to Steps 3–4 unless you tick them.":
+    "Komplementbyggnader (garage, förråd, soprum, parkeringshus) och oklassade byggnader under {m} m². De har ingen energideklaration, simuleras inte och följer inte med till steg 3–4 om du inte bockar i dem.",
 };

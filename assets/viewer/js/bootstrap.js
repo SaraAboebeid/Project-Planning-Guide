@@ -20,7 +20,7 @@
       '<p style="color:#94a3b8;font-size:13px;line-height:1.8">Cesium cannot load its 3D engine from <b>file://</b>.<br><br>' +
       'Open a terminal in the project folder and run:<br><br>' +
       '<code style="background:rgba(255,255,255,0.1);padding:8px 20px;border-radius:8px;font-size:14px">python launch.py</code><br><br>' +
-      'Your browser will open automatically at<br><b style="color:#a78bfa">http://localhost:8765</b></p>' +
+      'Your browser will open automatically at<br><b style="color:#c1afd6">http://localhost:8765</b></p>' +
       '</div>';
     throw new Error('file:// not supported');
   }
@@ -44,7 +44,8 @@
       const r = await fetch('/api/se/cities');
       const hit = r.ok && (await r.json()).cities.find(c => c.id === wanted && c.built && c.center);
       if (hit) {
-        city = { id: hit.id, name: hit.name, lat: hit.center[0], lon: hit.center[1], camera_height: 800, data_file: `buildings_${hit.id}.json` };
+        // center = the densest built-up spot (tools/se/city_view_center.py): look AT it.
+        city = { id: hit.id, name: hit.name, lat: hit.center[0], lon: hit.center[1], camera_height: 800, data_file: `buildings_${hit.id}.json`, aim_at_center: true };
         profile.cities.push(city);
       }
     } catch (_) { /* backend unreachable: fall back to the default city */ }
@@ -56,6 +57,7 @@
   window.VIEWER_CITY = city;
   window.VIEW_CENTER = { lon: city.lon, lat: city.lat };
   window.VIEW_HEIGHT = city.camera_height || 800;
+  window.VIEW_AIM_AT_CENTER = !!city.aim_at_center;
 
   // The Swedish page is built as "Gothenburg 3D"; name the city actually loaded
   // (e.g. ?city=malmo) in the tab, the loading screen and the sidebar header.
@@ -179,6 +181,7 @@
     'viewer/js/sunhours.js',     // direct sun-hours analysis (click a point → coloured disc)
     'viewer/js/incident.js',     // incident solar radiation (EPW sky matrix → kWh/m² disc)
     'viewer/js/comfort.js',      // outdoor thermal comfort (UTCI + solar MRT disc)
+    'viewer/js/scenario.js',     // design scenario: add / remove / replace buildings (analyses use it)
     ...(profile.country === 'se' ? ['viewer/js/scb_layers.js'] : []),
     'viewer/js/city_switcher.js',
     // Wires the Display panel's basemap thumbnails. It was never in this list,

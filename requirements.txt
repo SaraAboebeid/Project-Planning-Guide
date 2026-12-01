@@ -11,13 +11,15 @@ openpyxl==3.1.5
 python-dateutil==2.9.0.post0
 pytz==2025.2
 numpy==2.4.1
-scipy==1.18.1
+scipy==1.18.1           # staged renovation plan MILP (backend/staged_plan.py, HiGHS)
 Pillow==12.3.0          # Street View whole-facade stitching (backend/streetview_rectify.py)
 duckdb==1.5.2
 geopandas==1.1.4
 shapely==2.1.2
 pyproj==3.7.2
 networkx==3.4.2
+ezdxf==1.4.5            # New development: building outlines from CAD drawings (backend/design_import.py)
+ifcopenshell==0.9.0.post1  # New development: outline + storeys from BIM (IFC) models
 
 # Web & Utilities
 requests==2.32.5

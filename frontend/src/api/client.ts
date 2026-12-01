@@ -70,6 +70,24 @@ export interface OptimizeResponse {
   params_used: { annuity_factor: number; q_fixed_kwh_yr: number; study_period_yr: number };
 }
 
+/** POST /api/newdev/import — see backend/design_import.py. */
+export interface DesignImportOutline {
+  id: string; name: string; layer?: string | null; area_m2: number;
+  /** Metres around the whole group's centre (x east, y north in the file). */
+  local: [number, number][];
+  /** Real position, when the file's coordinate system is known. */
+  lonlat: [number, number][] | null;
+  floors?: number | null; floor_height_m?: number | null; wwr?: number | null;
+}
+export interface DesignImport {
+  file_name: string; format: "dxf" | "ifc" | "geojson";
+  crs: string | null; crs_label: string | null;
+  outlines: DesignImportOutline[]; warnings: string[];
+  /** IFC with a site latitude/longitude but no map conversion. */
+  anchor?: { lon: number; lat: number; rotation_deg: number; note: string; origin_offset_m: [number, number] } | null;
+  floors?: number | null; floor_height_m?: number | null; wwr?: number | null; schema?: string;
+}
+
 export interface UkRetailRate {
   unit_gbp_per_kwh: number | null;
   standing_gbp_per_day: number | null;
@@ -77,13 +95,81 @@ export interface UkRetailRate {
   next: { unit_gbp_per_kwh: number | null; standing_gbp_per_day: number | null; valid_from: string } | null;
 }
 
+/** Request body of /simulation-batch-submit (and /simulation-inputs). */
+export interface SimulationBatchBody {
+  country: string; city_id?: string;
+  buildings: Array<{
+    lat: number; lon: number; address?: string | null; building?: Record<string, unknown>;
+    /** This building's own glazed share per facade, as fractions. */
+    wwr_by_orientation?: Record<string, number>;
+    /** U-values recorded for past renovations (Step 2): wall / roof / win / floor. */
+    recorded_u?: Record<string, number>;
+    /** Cells the user changed in the Step 2 table or the Step 3 inputs panel (table field names). */
+    edits?: Record<string, unknown>;
+  }>;
+  wwr_override?: number;
+  u_wall_override?: number; u_roof_override?: number; u_win_override?: number; u_floor_override?: number;
+  /** Components replaced rather than insulated - exempt from the UK/BE never-worse clamp. */
+  replace_components?: string[];
+  package_id?: string; package_label?: string | null;
+}
+
+/** One building's model inputs as the simulation resolves them (backend
+ *  /api/simulation-inputs), with where each value comes from. */
+export interface SimulationInputs {
+  address: string | null;
+  engine: "rc" | "energyplus";
+  use_cat?: string | null; year?: number | null;
+  footprint_m2?: number; floors?: number; floors_source?: string;
+  height_m?: number; outline_height_m?: number | null; height_note?: string | null;
+  heated_area_m2?: number | null; model_floor_area_m2?: number;
+  wall_area_m2?: number; window_area_m2?: number; roof_area_m2?: number;
+  window_share?: number | null; window_share_source?: string;
+  shared_walls?: number; terraced?: string | null; terrace_position?: string | null;
+  attic?: "heated" | "unheated" | null; heated_basement?: boolean;
+  u?: Record<"wall" | "roof" | "win" | "floor", { value: number; source: string }>;
+  ventilation?: { type: string | null; source: string; infiltration_ach: number; ventilation_ach: number; heat_recovery: number; effective_ach: number };
+  hot_water_kwh_m2?: number; hot_water_source?: string;
+  setpoint_c?: number; thermal_mass_j_m2k?: number; weather_file?: string;
+  edited?: string[];
+}
+
 export const api = {
+  /** New development: RC energy simulation of drawn buildings × design options. */
+  newDevSimulate: (body: {
+    city_id: string | null;
+    buildings: { id: string; ring: [number, number][]; floors: number; floor_height_m: number; use_cat: string; atemp_m2: number }[];
+    variants: { id: string; u_wall: number; u_roof: number; u_floor: number; u_win: number; wwr: number;
+                infiltration_ach: number; ventilation_ach: number; heat_recovery: number }[];
+  }) => post<{ engine: string; city_id: string; epw: string; seconds: number;
+               results: import("../utils/newDevCalc").NewDevSimResult[] }>("/newdev/simulate", body),
+
+  /** New development: building outlines from an uploaded DXF / IFC / GeoJSON file.
+   *  `crs`: "auto" (detect), "local" (place by hand) or "EPSG:<code>". */
+  importDesign: async (file: Blob, filename: string, crs: string, cityLon: number | null): Promise<DesignImport> => {
+    const q = new URLSearchParams({ filename, crs, ...(cityLon != null ? { city_lon: String(cityLon) } : {}) });
+    const res = await fetch(`${BASE}/newdev/import?${q}`, { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
+    if (!res.ok) {
+      let msg = await res.text();
+      try { msg = (JSON.parse(msg) as { detail?: string }).detail ?? msg; } catch { /* plain text */ }
+      throw new Error(msg);
+    }
+    return res.json() as Promise<DesignImport>;
+  },
+
   /** Geocode an address → { lat, lon, display_name } */
   geocode: (address: string, country?: string | null) =>
     get<{ lat: number; lon: number; display_name: string }>("/geocode", {
       address,
       ...(country === "United Kingdom" ? { country: "gb" } : country === "Sweden" ? { country: "se" } : country === "Belgium" ? { country: "be" } : {}),
     }),
+
+  /** Match a list of addresses / property designations against the city's own
+   *  building data (Sweden) — instant; unmatched rows have lat = null. */
+  matchAddresses: (addresses: string[], cityId?: string | null) =>
+    // `more`: further buildings when the row was a number range ("Storgatan 9-13").
+    post<{ results: { input: string; lat: number | null; lon: number | null; address?: string; how?: string; more?: { lat: number; lon: number; address: string }[] }[]; matched: number }>(
+      "/buildings/match-addresses", { addresses, city_id: cityId ?? null }),
 
   /** Fetch nearby EPC snapshot */
   epcSnapshot: (lat: number, lon: number, radiusM: number) =>
@@ -265,23 +351,19 @@ export const api = {
   /** Submit one shoebox EnergyPlus simulation per building, all in a single
    * EPSM call (EPSM runs them as independent parallel tasks under one shared
    * batch_id) - see backend's /api/simulation-batch-submit. */
-  simulationBatchSubmit: (body: {
-    country: string; city_id?: string;
-    buildings: Array<{
-      lat: number; lon: number; address?: string | null; building?: Record<string, unknown>;
-      /** This building's own glazed share per facade, as fractions. */
-      wwr_by_orientation?: Record<string, number>;
-      /** U-values recorded for past renovations (Step 2): wall / roof / win / floor. */
-      recorded_u?: Record<string, number>;
-      /** Cells the user changed in the Step 2 table (table field names). */
-      edits?: Record<string, unknown>;
-    }>;
-    wwr_override?: number;
-    u_wall_override?: number; u_roof_override?: number; u_win_override?: number; u_floor_override?: number;
-    /** Components replaced rather than insulated - exempt from the UK/BE never-worse clamp. */
-    replace_components?: string[];
-    package_id?: string; package_label?: string | null;
-  }) => post<{ batch_id: string; task_id: string; total: number; status: string }>("/simulation-batch-submit", body),
+  simulationBatchSubmit: (body: SimulationBatchBody) =>
+    post<{ batch_id: string; task_id: string; total: number; status: string }>("/simulation-batch-submit", body),
+
+  /** What the model will use for each building and where each value comes from,
+   *  resolved exactly as a run (same body as simulationBatchSubmit), without
+   *  simulating - the Step 3 model-inputs panel. */
+  simulationInputs: (body: SimulationBatchBody) =>
+    post<{ city_id: string | null; buildings: SimulationInputs[] }>("/simulation-inputs", body),
+
+  /** One batch from finished results of several batches, without simulating
+   *  (Step 3 keeps a single baseline batch after an incremental run). */
+  simulationBatchMerge: (items: { batch_id: string; idf_idx: number }[]) =>
+    post<{ batch_id: string; total: number }>("/simulation-batch-merge", { items }),
 
   /** Multi-objective renovation optimizer — enumerate material combinations,
    * score on the fast degree-day physics, return the Pareto-optimal front over
@@ -318,8 +400,11 @@ export const api = {
   /* ── Current heating system per building, inferred from the Boverket EPC ── */
   epcHeating: (addresses: string[], cityId?: string) =>
     // system = current heating; issued = newest declaration's approval date,
-    // expires = issued + 10 years (YYYY-MM-DD).
-    post<{ results: Record<string, { system: string | null; issued?: string | null; expires?: string | null } | null>; available: boolean }>("/epc/heating", { addresses, ...(cityId ? { city_id: cityId } : {}) }),
+    // expires = issued + 10 years (YYYY-MM-DD). heating_kwh_m2 = declared space
+    // heating per m² Atemp (2019+ declarations); heating_is_heat_pump_el = that
+    // figure is mostly heat-pump electricity, not heat.
+    post<{ results: Record<string, { system: string | null; issued?: string | null; expires?: string | null;
+      heating_kwh_m2?: number | null; heating_is_heat_pump_el?: boolean | null } | null>; available: boolean }>("/epc/heating", { addresses, ...(cityId ? { city_id: cityId } : {}) }),
 
   /* ── Facade defect detection (ML) — POST raw image bytes to the on-host model ── */
   /** `tiles`: also scan zoomed-in crops (for whole-facade Street View captures). */

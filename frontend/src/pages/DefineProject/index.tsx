@@ -23,6 +23,11 @@ import {
 import LocationMap from "../../components/LocationMap";
 import { useWizardStepNav, setWizardCanNext, setWizardNextError } from "../../components/wizardNav";
 import { useT, translate } from "../../i18n";
+import { geocodeQuery, parseBuildingCsv, readTextFile, type CsvBuildingRow } from "../../utils/buildingCsv";
+import { seCityId } from "../../config/countryNav";
+
+/** Most buildings one building-list CSV may hold. */
+const MAX_CSV_BUILDINGS = 500;
 
 /* ── tiny reusable bits ─────────────────────────────────────────── */
 
@@ -77,6 +82,11 @@ const HIDE_PROJECT_TYPE = true;
 const HIDE_EXPLORATION = true;
 const ALL_EXPLORATION = ["Baseline Assessment", "Comparison of Renovation Packages", "Multi-objective Optimization"];
 
+// "Key Performance Indicators" is hidden too (2026-11-24, user request). Every KPI
+// is recorded as chosen, because Steps 4–5 read them (optimiser axes, material
+// recommendations, report); the question stays behind this flag to bring it back.
+const HIDE_KPIS = true;
+
 /** Example project name that follows the selected city, so the hint never names
  *  somewhere other than where the user is planning. */
 const PROJECT_NAME_EXAMPLE: Record<string, string> = {
@@ -97,6 +107,26 @@ function projectNamePlaceholder(city: string | null | undefined): string {
   return translate("e.g. {name}", {
     name: example ? translate(example) : translate("{city} Retrofit Study", { city }),
   });
+}
+
+/** Example district names for the free-text "District" field, per city. Real
+ *  districts/neighbourhoods only; a city without a list gets a neutral hint
+ *  rather than another city's names (Nacka used to be shown Rotherham's). */
+const DISTRICT_EXAMPLE: Record<string, string> = {
+  Gothenburg: "Askim, Backa, Eriksberg",
+  Malmö: "Västra Hamnen, Limhamn, Rosengård",
+  Stockholm: "Södermalm, Kungsholmen, Vasastan",
+  "Stockholm (central)": "Södermalm, Kungsholmen, Vasastan",
+  Nacka: "Kvarnholmen, Fisksätra, Orminge",
+  Helsingborg: "Tågaborg, Råå, Drottninghög",
+  Rotherham: "Eastwood, Kimberworth, Rawmarsh",
+  Brussels: "Saint-Gilles, Schaerbeek",
+  Liège: "Outremeuse, Saint-Léonard",
+};
+function districtPlaceholder(city: string | null | undefined): string {
+  const example = city ? DISTRICT_EXAMPLE[city] : undefined;
+  if (example) return translate("e.g. {name}", { name: example });
+  return city ? translate("e.g. a neighbourhood in {city}", { city }) : translate("e.g. the neighbourhood's name");
 }
 
 export default function DefineProject() {
@@ -144,14 +174,14 @@ export default function DefineProject() {
   const isBE = project.country === "Belgium";
   // Gothenburg's primärområden are the only named-district list; other Swedish cities
   // (Malmö, ...) select by address or by drawing, like the UK and Belgium.
-  const isSweden = project.country !== "United Kingdom" && !isBE
+  const hasDistrictList = project.country !== "United Kingdom" && !isBE
     && (!project.city || project.city === "Gothenburg");
 
   useEffect(() => {
-    if (project.scale === "Neighborhood" && isSweden && districts.length === 0) {
+    if (project.scale === "Neighborhood" && hasDistrictList && districts.length === 0) {
       api.listDistricts("se").then(r => setDistricts(r.districts)).catch(() => {});
     }
-  }, [project.scale, isSweden, districts.length]);
+  }, [project.scale, hasDistrictList, districts.length]);
 
   const districtMatches = districtQuery.trim()
     ? districts.filter(d => d.name.toLowerCase().includes(districtQuery.trim().toLowerCase()))
@@ -193,54 +223,65 @@ export default function DefineProject() {
     if (!file) return;
 
     try {
-      const text = await file.text();
-      const rawLines = text
-        .replace(/\r/g, "")
-        .split(/\n+/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-
-      if (rawLines.length === 0) {
-        setAddressUploadMessage(t("This file is empty — add one address per line or a single Address column."));
+      // One row per building: Address (or property designation), optional Postcode/City,
+      // optional Lat/Lon, optional Name — see utils/buildingCsv.ts and the example file.
+      const { rows } = parseBuildingCsv(await readTextFile(file));
+      if (rows.length === 0) {
+        setAddressUploadMessage(t("No buildings found in the file. Use a column called Address (or Lat and Lon), or one address per line."));
         return;
       }
+      const seen = new Set<string>();
+      const list = rows.filter((r) => {
+        const k = r.lat != null && r.lon != null ? `${r.lat.toFixed(5)},${r.lon.toFixed(5)}` : (r.address ?? "").toLowerCase();
+        if (!k || seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      }).slice(0, MAX_CSV_BUILDINGS);
+      const label = (r: CsvBuildingRow, fallback: string) => r.name && r.address ? `${r.name} – ${r.address}` : r.name ?? r.address ?? fallback;
 
-      const header = rawLines[0].toLowerCase();
-      let addresses: string[] = rawLines.slice(1);
-      if (header.includes("address") || header.includes("street") || header.includes("name")) {
-        addresses = rawLines
-          .slice(1)
-          .map((line) => {
-            const cells = line.split(",").map((cell) => cell.trim().replace(/^"|"$/g, ""));
-            return cells[0] || line;
-          })
-          .filter(Boolean);
-      } else {
-        addresses = rawLines.flatMap((line) => {
-          const cells = line.split(",").map((cell) => cell.trim().replace(/^"|"$/g, ""));
-          return cells.filter(Boolean);
-        });
+      const points: { lat: number; lon: number; label: string }[] = [];
+      const notFound: string[] = [];
+      // 1) rows with coordinates need no lookup
+      for (const r of list) if (r.lat != null && r.lon != null) points.push({ lat: r.lat, lon: r.lon, label: label(r, `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`) });
+      let todo = list.filter((r) => !(r.lat != null && r.lon != null) && r.address);
+      // 2) Sweden: match against the city's own building data (instant, also property designations)
+      if (todo.length && project.country === "Sweden") {
+        setAddressUploadMessage(t("Matching {n} addresses with the building data…", { n: todo.length }));
+        try {
+          const m = await api.matchAddresses(todo.map((r) => r.address!), seCityId(project.city));
+          const left: CsvBuildingRow[] = [];
+          todo.forEach((r, i) => {
+            const hit = m.results[i];
+            if (hit && hit.lat != null && hit.lon != null) {
+              points.push({ lat: hit.lat, lon: hit.lon, label: label(r, hit.address ?? r.address!) });
+              for (const x of hit.more ?? []) points.push({ lat: x.lat, lon: x.lon, label: label(r, x.address) });
+            } else left.push(r);
+          });
+          todo = left;
+        } catch { /* fall back to the geocoder for everything */ }
+      }
+      // 3) the rest through the public geocoder, one at a time (its limit is one request a second)
+      for (let i = 0; i < todo.length; i++) {
+        const r = todo[i]!;
+        setAddressUploadMessage(t("Looking up address {i} of {n} on the map…", { i: i + 1, n: todo.length }));
+        try {
+          const geo = await api.geocode(geocodeQuery(r), project.country);
+          points.push({ lat: geo.lat, lon: geo.lon, label: label(r, r.address!) });
+        } catch { notFound.push(`${r.address} (${t("row")} ${r.line})`); }
+        if (i < todo.length - 1) await new Promise((res) => setTimeout(res, 1100));
       }
 
-      const uniqueAddresses = [...new Set(addresses.map((address) => address.trim()).filter((address) => address.length > 2))].slice(0, 200);
-      if (uniqueAddresses.length === 0) {
-        setAddressUploadMessage(t("No valid addresses were found. Use a column called Address or one address per line."));
-        return;
-      }
-
-      setAddressUploadMessage(t("Geocoding uploaded addresses…"));
-      const settled = await Promise.allSettled(
-        uniqueAddresses.map(async (address) => {
-          const geo = await api.geocode(address, project.country);
-          return { lat: geo.lat, lon: geo.lon, label: address };
-        })
-      );
-
-      const points = settled.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
       if (points.length === 0) {
         setAddressUploadMessage(t("No uploaded addresses could be matched. Check the spelling or use full street addresses."));
         return;
       }
+      // Rows for entrances of one building ("9A", "9B", "9C") resolve to the same
+      // point; keep the building once.
+      const atPoint = new Set<string>();
+      points.splice(0, points.length, ...points.filter((p) => {
+        const k = `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+        return atPoint.has(k) ? false : (atPoint.add(k), true);
+      }));
 
       setProject({
         district: null,
@@ -253,9 +294,13 @@ export default function DefineProject() {
       });
       setDistrictQuery("");
       setDistrictOpen(false);
-      setAddressUploadMessage(points.length === 1
+      const loaded = points.length === 1
         ? t("Loaded {n} address from the CSV. They will appear in Step 2.", { n: points.length })
-        : t("Loaded {n} addresses from the CSV. They will appear in Step 2.", { n: points.length }));
+        : t("Loaded {n} addresses from the CSV. They will appear in Step 2.", { n: points.length });
+      const capped = rows.length > MAX_CSV_BUILDINGS ? ` ${t("Only the first {n} rows were read.", { n: MAX_CSV_BUILDINGS })}` : "";
+      setAddressUploadMessage(notFound.length
+        ? `${loaded}${capped} ${t("Not found ({n}):", { n: notFound.length })} ${notFound.join("; ")}`
+        : `${loaded}${capped}`);
     } catch {
       setAddressUploadMessage(t("The file could not be processed. Please use a plain CSV or text file with one address per row."));
     }
@@ -398,8 +443,8 @@ export default function DefineProject() {
 
   const scaleOptions = pt ? SCALE_OPTIONS_BY_TYPE[pt] : ["Building", "Neighborhood", "City"];
   const orderedScaleOptions = ["Building", "Neighborhood", "City", "Portfolio"].filter((opt) => scaleOptions.includes(opt));
-  const disabledScales = new Set(["City"]);
-  const comingSoonScales = new Set(["City", "Portfolio"]);
+  // Not available yet: shown greyed out and not clickable (no "Soon" tag).
+  const disabledScales = new Set(["City", "Portfolio"]);
 
   /* ── handlers ────────────────────────────────────────────────── */
 
@@ -464,7 +509,7 @@ export default function DefineProject() {
       missing.push("at least one system in scope");
     }
     if (!HIDE_EXPLORATION && !project.explorationApproaches.length) missing.push("at least one exploration approach");
-    if (!project.selectedKpis.length) missing.push("at least one KPI");
+    if (!HIDE_KPIS && !project.selectedKpis.length) missing.push("at least one KPI");
     if (!project.scale) missing.push("a project scale");
     if (pt === "Energy Community Planning" && !project.ecEnergyFocus.length) {
       missing.push("an energy focus");
@@ -558,7 +603,13 @@ export default function DefineProject() {
   useEffect(() => {
     if (HIDE_EXPLORATION && project.explorationApproaches.length === 0) setProject({ explorationApproaches: ALL_EXPLORATION });
   }, [project.explorationApproaches.length, setProject]);
-  const kpisReady = project.selectedKpis.length > 0;
+  // With the question hidden there is no way to change the choice, so every
+  // project (saved ones with a subset too) uses all KPIs.
+  const kpisIncomplete = HIDE_KPIS && UNIVERSAL_KPIS.some((k) => !project.selectedKpis.includes(k));
+  useEffect(() => {
+    if (kpisIncomplete) setProject({ selectedKpis: [...UNIVERSAL_KPIS] });
+  }, [kpisIncomplete, setProject]);
+  const kpisReady = HIDE_KPIS || project.selectedKpis.length > 0;
   const scaleReady = !!project.scale;
   const locationReady = !!project.address.trim();
 
@@ -583,7 +634,7 @@ export default function DefineProject() {
     ...(pt === "Renovation Planning" ? [] : ["systems"] as Step1Stage[]),
     ...(pt === "Energy Community Planning" ? ["ecFocus"] as Step1Stage[] : []),
     ...(HIDE_EXPLORATION ? [] : ["exploration"] as Step1Stage[]),
-    "kpis",
+    ...(HIDE_KPIS ? [] : ["kpis"] as Step1Stage[]),
     "scale",
     "location",
     "complete",
@@ -644,16 +695,16 @@ export default function DefineProject() {
       {!HIDE_PROJECT_TYPE && <Card>
         {HIDE_PROJECT_TYPE ? (
           <div>
-            <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "1.4px", textTransform: "uppercase", color: "rgba(255,255,255,0.4)", marginBottom: 6 }}>{t("Project type")}</div>
+            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "1.4px", textTransform: "uppercase", color: "rgba(255,255,255,0.4)", marginBottom: 6 }}>{t("Project type")}</div>
             <div style={{ display: "flex", alignItems: "center", gap: 11 }}>
               <svg width="34" height="34" viewBox="0 0 52 52" fill="none" style={{ flexShrink: 0 }}>
                 <rect x="10" y="18" width="32" height="26" rx="1" stroke="var(--brand-deep)" strokeWidth="1.5" fill="none"/>
                 <path d="M6 20L26 6l20 14" stroke="var(--brand-deep)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                 <rect x="20" y="30" width="12" height="14" rx="1" stroke="var(--brand-deep)" strokeWidth="1.5" fill="none"/>
-                <rect x="13" y="24" width="8" height="8" rx="0.5" stroke="#4ECDC4" strokeWidth="1.5" fill="none"/>
-                <rect x="31" y="24" width="8" height="8" rx="0.5" stroke="#4ECDC4" strokeWidth="1.5" fill="none"/>
+                <rect x="13" y="24" width="8" height="8" rx="0.5" stroke="#8B6EAD" strokeWidth="1.5" fill="none"/>
+                <rect x="31" y="24" width="8" height="8" rx="0.5" stroke="#8B6EAD" strokeWidth="1.5" fill="none"/>
               </svg>
-              <div style={{ fontSize: 18, fontWeight: 800, color: "#fff" }}>{t("Renovation Planning")}</div>
+              <div style={{ fontSize: 18, fontWeight: 700, color: "#fff" }}>{t("Renovation Planning")}</div>
             </div>
           </div>
         ) : (<>
@@ -665,10 +716,10 @@ export default function DefineProject() {
             const ICONS: Record<string, React.ReactNode> = {
               "Energy Community Planning": (
                 <svg width="52" height="52" viewBox="0 0 52 52" fill="none">
-                  <rect x="6" y="28" width="10" height="16" rx="1" stroke="#4ECDC4" strokeWidth="1.5" fill="none"/>
-                  <rect x="21" y="20" width="10" height="24" rx="1" stroke="#4ECDC4" strokeWidth="1.5" fill="none"/>
-                  <rect x="36" y="24" width="10" height="20" rx="1" stroke="#4ECDC4" strokeWidth="1.5" fill="none"/>
-                  <path d="M2 44h48" stroke="#4ECDC4" strokeWidth="1.5" strokeLinecap="round"/>
+                  <rect x="6" y="28" width="10" height="16" rx="1" stroke="#8B6EAD" strokeWidth="1.5" fill="none"/>
+                  <rect x="21" y="20" width="10" height="24" rx="1" stroke="#8B6EAD" strokeWidth="1.5" fill="none"/>
+                  <rect x="36" y="24" width="10" height="20" rx="1" stroke="#8B6EAD" strokeWidth="1.5" fill="none"/>
+                  <path d="M2 44h48" stroke="#8B6EAD" strokeWidth="1.5" strokeLinecap="round"/>
                   <circle cx="26" cy="10" r="5" stroke="#2FB477" strokeWidth="1.5" fill="none"/>
                   <path d="M26 5v-3M26 18v-3M17 10h-3M38 10h-3" stroke="#2FB477" strokeWidth="1.5" strokeLinecap="round"/>
                   <path d="M19.5 7.5l-2-2M34.5 12.5l-2-2M19.5 12.5l-2 2M34.5 7.5l-2 2" stroke="#2FB477" strokeWidth="1.5" strokeLinecap="round"/>
@@ -679,17 +730,17 @@ export default function DefineProject() {
                   <rect x="10" y="18" width="32" height="26" rx="1" stroke="var(--brand-deep)" strokeWidth="1.5" fill="none"/>
                   <path d="M6 20L26 6l20 14" stroke="var(--brand-deep)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   <rect x="20" y="30" width="12" height="14" rx="1" stroke="var(--brand-deep)" strokeWidth="1.5" fill="none"/>
-                  <rect x="13" y="24" width="8" height="8" rx="0.5" stroke="#4ECDC4" strokeWidth="1.5" fill="none"/>
-                  <rect x="31" y="24" width="8" height="8" rx="0.5" stroke="#4ECDC4" strokeWidth="1.5" fill="none"/>
+                  <rect x="13" y="24" width="8" height="8" rx="0.5" stroke="#8B6EAD" strokeWidth="1.5" fill="none"/>
+                  <rect x="31" y="24" width="8" height="8" rx="0.5" stroke="#8B6EAD" strokeWidth="1.5" fill="none"/>
                 </svg>
               ),
               "Renewable Energy Planning": (
                 <svg width="52" height="52" viewBox="0 0 52 52" fill="none">
                   <path d="M26 8v6M26 38v6M8 26H2M50 26h-6" stroke="#2FB477" strokeWidth="1.5" strokeLinecap="round"/>
                   <circle cx="26" cy="26" r="10" stroke="#2FB477" strokeWidth="1.5" fill="none"/>
-                  <path d="M32 14c2-4 6-6 8-4s0 6-4 8" stroke="#4ECDC4" strokeWidth="1.5" strokeLinecap="round" fill="none"/>
-                  <path d="M38 32c4 2 6 6 4 8s-6 0-8-4" stroke="#4ECDC4" strokeWidth="1.5" strokeLinecap="round" fill="none"/>
-                  <path d="M14 32c-4 2-6 6-4 8s6 0 8-4" stroke="#4ECDC4" strokeWidth="1.5" strokeLinecap="round" fill="none"/>
+                  <path d="M32 14c2-4 6-6 8-4s0 6-4 8" stroke="#8B6EAD" strokeWidth="1.5" strokeLinecap="round" fill="none"/>
+                  <path d="M38 32c4 2 6 6 4 8s-6 0-8-4" stroke="#8B6EAD" strokeWidth="1.5" strokeLinecap="round" fill="none"/>
+                  <path d="M14 32c-4 2-6 6-4 8s6 0 8-4" stroke="#8B6EAD" strokeWidth="1.5" strokeLinecap="round" fill="none"/>
                 </svg>
               ),
             };
@@ -700,8 +751,8 @@ export default function DefineProject() {
                 disabled={disabled}
                 title={disabled ? translate("Coming soon — not available yet") : undefined}
                 style={{
-                  background: selected ? "#4ECDC4" : "rgba(13,17,40,0.85)",
-                  border: `2px solid ${selected ? "#4ECDC4" : "rgba(255,255,255,0.10)"}`,
+                  background: selected ? "#8B6EAD" : "rgba(13,17,40,0.85)",
+                  border: `2px solid ${selected ? "#8B6EAD" : "rgba(255,255,255,0.10)"}`,
                   borderRadius: 16,
                   padding: "24px 20px",
                   textAlign: "center",
@@ -713,10 +764,10 @@ export default function DefineProject() {
                   flexDirection: "column",
                   alignItems: "center",
                   gap: 12,
-                  boxShadow: selected ? "0 0 0 1px #4ECDC4, 0 4px 20px rgba(78,205,196,0.18)" : "none",
+                  boxShadow: selected ? "0 0 0 1px #8B6EAD, 0 4px 20px rgba(139,110,173,0.18)" : "none",
                 }}
                 onMouseEnter={e => {
-                  if (!selected && !disabled) (e.currentTarget as HTMLButtonElement).style.borderColor = "rgba(78,205,196,0.35)";
+                  if (!selected && !disabled) (e.currentTarget as HTMLButtonElement).style.borderColor = "rgba(139,110,173,0.35)";
                 }}
                 onMouseLeave={e => {
                   if (!selected && !disabled) (e.currentTarget as HTMLButtonElement).style.borderColor = "rgba(255,255,255,0.10)";
@@ -726,7 +777,7 @@ export default function DefineProject() {
                 {disabled ? (
                   <span style={{
                     position: "absolute", top: 12, right: 12,
-                    fontSize: 9, fontWeight: 800, letterSpacing: 0.6, textTransform: "uppercase",
+                    fontSize: 11, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase",
                     padding: "3px 8px", borderRadius: 999,
                     background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.55)",
                     border: "1px solid rgba(255,255,255,0.14)",
@@ -735,8 +786,8 @@ export default function DefineProject() {
                   <div style={{
                     position: "absolute", top: 12, right: 12,
                     width: 22, height: 22, borderRadius: "50%",
-                    border: `2px solid ${selected ? "#4ECDC4" : "rgba(255,255,255,0.25)"}`,
-                    background: selected ? "#4ECDC4" : "transparent",
+                    border: `2px solid ${selected ? "#8B6EAD" : "rgba(255,255,255,0.25)"}`,
+                    background: selected ? "#8B6EAD" : "transparent",
                     display: "flex", alignItems: "center", justifyContent: "center",
                   }}>
                     {selected && (
@@ -753,7 +804,7 @@ export default function DefineProject() {
                 {/* Label + desc */}
                 <div>
                   <div style={{
-                    fontSize: 14, fontWeight: 700,
+                    fontSize: 14, fontWeight: 600,
                     color: selected ? "#0b1220" : "rgba(255,255,255,0.85)",
                     marginBottom: 8, lineHeight: 1.3,
                   }}>
@@ -788,7 +839,7 @@ export default function DefineProject() {
                 nameMissing ? "border-red-400" : "border-gray-300"}`}
             />
             {nameMissing && (
-              <p className="mt-1 text-[11px]" style={{ color: "#fca5a5" }}>
+              <p className="mt-1 text-[12px]" style={{ color: "#fca5a5" }}>
                 {t("A project name is required — it's used to label your project and any data you edit in Step 2.")}
               </p>
             )}
@@ -807,7 +858,7 @@ export default function DefineProject() {
                 onClick={() => setProject({ buildingDevelopmentType: opt.value })}
                 className={`px-3 py-1.5 rounded-full text-sm font-medium border transition ${
                   project.buildingDevelopmentType === opt.value
-                    ? "bg-[#4ECDC4] text-[#0b1220] border-[#4ECDC4]"
+                    ? "bg-[#8B6EAD] text-[#0b1220] border-[#8B6EAD]"
                     : "bg-white text-gray-600 border-gray-300 hover:border-gray-400"
                 }`}
               >
@@ -833,7 +884,7 @@ export default function DefineProject() {
                 onClick={() => toggleSystem(sys)}
                 className={`px-3 py-1.5 rounded-full text-sm font-medium border transition ${
                   systemsSet.has(sys)
-                    ? "bg-[#4ECDC4] text-[#0b1220] border-[#4ECDC4]"
+                    ? "bg-[#8B6EAD] text-[#0b1220] border-[#8B6EAD]"
                     : "bg-white text-gray-600 border-gray-300 hover:border-gray-400"
                 }`}
               >
@@ -876,7 +927,7 @@ export default function DefineProject() {
                       }
                       className={`px-4 py-1 rounded-lg text-sm font-medium border ${
                         (opt === "Yes") === answer
-                          ? "bg-[#4ECDC4] text-[#0b1220] border-[#4ECDC4]"
+                          ? "bg-[#8B6EAD] text-[#0b1220] border-[#8B6EAD]"
                           : "bg-white border-gray-300"
                       }`}
                     >
@@ -908,7 +959,7 @@ export default function DefineProject() {
                         onClick={() => setProject({ ecExistingPv: val })}
                         className={`px-4 py-1 rounded-lg text-sm font-medium border ${
                           project.ecExistingPv === val
-                            ? "bg-[#4ECDC4] text-[#0b1220] border-[#4ECDC4]"
+                            ? "bg-[#8B6EAD] text-[#0b1220] border-[#8B6EAD]"
                             : "bg-white border-gray-300"
                         }`}
                       >
@@ -933,7 +984,7 @@ export default function DefineProject() {
                         onClick={() => setProject({ ecExistingBattery: val })}
                         className={`px-4 py-1 rounded-lg text-sm font-medium border ${
                           project.ecExistingBattery === val
-                            ? "bg-[#4ECDC4] text-[#0b1220] border-[#4ECDC4]"
+                            ? "bg-[#8B6EAD] text-[#0b1220] border-[#8B6EAD]"
                             : "bg-white border-gray-300"
                         }`}
                       >
@@ -963,7 +1014,7 @@ export default function DefineProject() {
                     }
                     className={`px-3 py-1.5 rounded-lg text-sm font-medium border ${
                       project.reElectricityThreshold === opt
-                        ? "bg-[#4ECDC4] text-[#0b1220] border-[#4ECDC4]"
+                        ? "bg-[#8B6EAD] text-[#0b1220] border-[#8B6EAD]"
                         : "bg-white border-gray-300"
                     }`}
                   >
@@ -992,7 +1043,7 @@ export default function DefineProject() {
                 }}
                 className={`px-3 py-1.5 rounded-full text-sm font-medium border ${
                   project.ecEnergyFocus.includes(opt)
-                    ? "bg-[#4ECDC4] text-[#0b1220] border-[#4ECDC4]"
+                    ? "bg-[#8B6EAD] text-[#0b1220] border-[#8B6EAD]"
                     : "bg-white text-gray-600 border-gray-300"
                 }`}
               >
@@ -1018,7 +1069,7 @@ export default function DefineProject() {
                   onClick={() => toggleExploration(approach)}
                   className={`w-full text-left rounded-xl border-2 px-4 py-3 transition ${
                     selected
-                      ? "border-[#4ECDC4] bg-[#4ECDC4]"
+                      ? "border-[#8B6EAD] bg-[#8B6EAD]"
                       : "border-gray-200 hover:border-gray-300"
                   }`}
                 >
@@ -1038,7 +1089,7 @@ export default function DefineProject() {
       )}
 
       {/* ── KPIs ── */}
-      {showKpis && (
+      {!HIDE_KPIS && showKpis && (
         <Card className="animate-fadeIn">
           <Label required>{t("Key Performance Indicators")}</Label>
           <div className="flex flex-wrap gap-2 mt-2">
@@ -1048,7 +1099,7 @@ export default function DefineProject() {
                 onClick={() => toggleKpi(kpi)}
                 className={`px-3 py-1.5 rounded-full text-sm font-medium border transition ${
                   project.selectedKpis.includes(kpi)
-                    ? "bg-[#4ECDC4] text-[#0b1220] border-[#4ECDC4]"
+                    ? "bg-[#8B6EAD] text-[#0b1220] border-[#8B6EAD]"
                     : "bg-white text-gray-600 border-gray-300 hover:border-gray-400"
                 }`}
                 style={{ color: project.selectedKpis.includes(kpi) ? "#0b1220" : "rgba(255,255,255,0.80)" }}
@@ -1077,28 +1128,20 @@ export default function DefineProject() {
                 setProject({ scale: opt, buildingUses: [] });
               }}
               disabled={disabledScales.has(opt)}
+              title={disabledScales.has(opt) ? t("Not available yet") : undefined}
               className={`px-4 py-2 rounded-lg text-sm font-medium border ${
                 project.scale === opt
-                  ? "bg-[#4ECDC4] text-[#0b1220] border-[#4ECDC4]"
+                  ? "bg-[#8B6EAD] text-[#0b1220] border-[#8B6EAD]"
                   : disabledScales.has(opt)
-                    ? "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed"
+                    ? "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed opacity-50 no-hover-shadow"
                     : "bg-white border-gray-300 hover:border-gray-400"
               }`}
             >
-              <span className="inline-flex items-center gap-2">
-                <span>
-                  {opt === "Building"
-                    ? t("Building(s)")
-                    : opt === "Neighborhood"
-                      ? t("Districts")
-                      : t(opt)}
-                </span>
-                {comingSoonScales.has(opt) && (
-                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700">
-                    {t("Soon")}
-                  </span>
-                )}
-              </span>
+              {opt === "Building"
+                ? t("Building(s)")
+                : opt === "Neighborhood"
+                  ? t("Districts")
+                  : t(opt)}
             </button>
           ))}
         </div>
@@ -1108,7 +1151,7 @@ export default function DefineProject() {
         {project.scale === "Neighborhood" && (
           <div className="mt-4">
             <Label>{t("District")}</Label>
-            {isSweden && districts.length > 0 ? (
+            {hasDistrictList && districts.length > 0 ? (
               <div className="relative mt-1">
                 <button
                   type="button"
@@ -1120,7 +1163,7 @@ export default function DefineProject() {
                     setDistrictOpen(true);
                     setDistrictQuery("");
                   }}
-                  className="flex w-full items-center justify-between rounded-xl border border-gray-300 bg-[#0f1721] px-4 py-3 text-left text-sm text-white shadow-sm transition hover:border-[#4ECDC4] focus:outline-none focus:ring-2 focus:ring-teal focus:ring-offset-0"
+                  className="flex w-full items-center justify-between rounded-xl border border-gray-300 bg-[#0f1721] px-4 py-3 text-left text-sm text-white shadow-sm transition hover:border-[#8B6EAD] focus:outline-none focus:ring-2 focus:ring-teal focus:ring-offset-0"
                 >
                   <span className={selectedDistrict ? "text-white" : "text-white/60"}>
                     {districtTriggerLabel}
@@ -1149,7 +1192,7 @@ export default function DefineProject() {
                       }}
                       onFocus={() => setDistrictOpen(true)}
                       placeholder={t("Search district")}
-                      className="w-full rounded-lg border border-white/10 bg-[#0b1118] px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-[#4ECDC4] focus:outline-none"
+                      className="w-full rounded-lg border border-white/10 bg-[#0b1118] px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-[#8B6EAD] focus:outline-none"
                     />
                     {districtMatches.length > 0 ? (
                       <ul className="mt-2 max-h-64 overflow-auto">
@@ -1180,7 +1223,7 @@ export default function DefineProject() {
                 )}
 
                 <div className="mt-3 rounded-xl border border-white/10 bg-[#0b1118] p-3">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-white/70">{t("Or upload a list of addresses")}</div>
+                  <div className="text-[12px] font-semibold uppercase tracking-wide text-white/70">{t("Or upload a list of addresses")}</div>
                   <input
                     type="file"
                     accept=".csv,.txt,text/csv,text/plain"
@@ -1189,18 +1232,18 @@ export default function DefineProject() {
                       void handleAddressCsvUpload(file);
                       e.target.value = "";
                     }}
-                    className="mt-2 block w-full text-xs text-white/80 file:mr-3 file:rounded-lg file:border-0 file:bg-[#4ECDC4] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#0b1220] file:cursor-pointer"
+                    className="mt-2 block w-full text-xs text-white/80 file:mr-3 file:rounded-lg file:border-0 file:bg-[#8B6EAD] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#0b1220] file:cursor-pointer"
                   />
-                  <p className="mt-2 text-[11px] text-white/50">
+                  <p className="mt-2 text-[12px] text-white/50">
                     {t("Use one column named")} <span className="font-mono text-emerald-300">Address</span> {t("or put one address per line. Excel: save as CSV first.")}
                   </p>
-                  <div className="mt-2 rounded-lg border border-white/10 bg-black/20 p-2 font-mono text-[10px] text-emerald-300 whitespace-pre-wrap">
+                  <div className="mt-2 rounded-lg border border-white/10 bg-black/20 p-2 font-mono text-[11px] text-emerald-300 whitespace-pre-wrap">
                     Address
                     Storgatan 1, Gothenburg
                     Kungsgatan 10, Göteborg
                   </div>
                   {addressUploadMessage && (
-                    <p className="mt-2 text-[11px] text-violet-300">{addressUploadMessage}</p>
+                    <p className="mt-2 text-[12px] text-violet-300">{addressUploadMessage}</p>
                   )}
                 </div>
               </div>
@@ -1210,7 +1253,7 @@ export default function DefineProject() {
                   type="text"
                   value={project.neighborhoodName}
                   onChange={(e) => setProject({ neighborhoodName: e.target.value })}
-                  placeholder={t("e.g. {name}", { name: isSweden ? "Askim, Backa, Eriksberg" : isBE ? (project.city === "Liège" ? "Outremeuse, Saint-Léonard" : "Saint-Gilles, Schaerbeek") : "Eastwood, Kimberworth, Rawmarsh" })}
+                  placeholder={districtPlaceholder(project.city)}
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-sm focus:ring-2 focus:ring-teal focus:border-teal mt-1"
                 />
                 <p className="text-xs text-gray-500 mt-1">{t("Name the district or neighborhood this project covers.")}</p>
@@ -1257,7 +1300,7 @@ export default function DefineProject() {
                 nameMissing ? "border-red-400" : "border-gray-300"}`}
             />
             {nameMissing && (
-              <p className="mt-1 text-[11px]" style={{ color: "#fca5a5" }}>
+              <p className="mt-1 text-[12px]" style={{ color: "#fca5a5" }}>
                 {t("A project name is required — it's used to label your project and any data you edit in Step 2.")}
               </p>
             )}
@@ -1272,12 +1315,12 @@ export default function DefineProject() {
         <Card className="animate-fadeIn">
           <Label>{t("Project Location")}</Label>
           <p className="text-sm text-white/65">
-            {isSweden
+            {hasDistrictList
               ? t("District scale uses the district selection above. The map below shows Gothenburg and the selected district boundary.")
               : t("There is no named-district list for this city yet, so a district name can't load buildings on its own.")}
           </p>
           <p className="text-xs text-white/45 mt-2">
-            {isSweden
+            {hasDistrictList
               ? t("Pick a Gothenburg district above to load its buildings in Step 2.")
               : t("To analyse a whole area, switch the scale to Building and use \u201cDraw box\u201d or \u201cDraw shape\u201d on the map \u2014 every building inside is loaded in Step 2.")}
           </p>
@@ -1291,13 +1334,15 @@ export default function DefineProject() {
               onPointsChange={(pts) => setProject({ buildingPoints: pts })}
               onBboxChange={handleBboxChange}
               onPolygonChange={handlePolygonChange}
+              initialSelection={{ mode: project.selectionMode, points: project.buildingPoints, bbox: project.currentBbox, polygon: project.selectionPolygon }}
+              onModeChange={(m) => setProject({ selectionMode: m })}
               onLocationValidityChange={(valid, message) => { setLocationValid(valid); setLocationMsg(message); }}
             />
           </div>
         </Card>
       )}
 
-      {showLocation && project.scale !== "Neighborhood" && !(project.scale === "Neighborhood" && isSweden && project.district) && (
+      {showLocation && project.scale !== "Neighborhood" && !(project.scale === "Neighborhood" && hasDistrictList && project.district) && (
         <Card className="animate-fadeIn">
           <Label>{t("Project Location")}</Label>
           <LocationMap
@@ -1309,6 +1354,8 @@ export default function DefineProject() {
             onPointsChange={(pts) => setProject({ buildingPoints: pts })}
             onBboxChange={handleBboxChange}
             onPolygonChange={handlePolygonChange}
+            initialSelection={{ mode: project.selectionMode, points: project.buildingPoints, bbox: project.currentBbox, polygon: project.selectionPolygon }}
+            onModeChange={(m) => setProject({ selectionMode: m })}
             onBuildingListCsvUpload={handleAddressCsvUpload}
             buildingListCsvMessage={addressUploadMessage}
             onLocationValidityChange={(valid, message) => { setLocationValid(valid); setLocationMsg(message); }}
@@ -1341,13 +1388,21 @@ export default function DefineProject() {
             </div>
           )}
           {locationValid && !buildingLoading && project.lookedUpBuildings && project.lookedUpBuildings.length > 1 && (
-            <div className="mt-2 flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+            <div className="theme-preserve mt-2 flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
               <span>✓</span>
-              <span><span className="font-semibold">{t("{n} buildings found", { n: project.lookedUpBuildings.length })}</span>. {t("Full data shown in Step 2.")}</span>
+              {(() => {
+                // Entrances of one block (Mandolingatan 80, 84, 90 …) resolve to
+                // the same building — say so instead of letting Step 2 look short.
+                const n = project.lookedUpBuildings.length;
+                const d = new Set(project.lookedUpBuildings.map((b, i) => b.address ?? `#${i}`)).size;
+                return d < n
+                  ? <span><span className="font-semibold">{t("{n} addresses found — {d} buildings", { n, d })}</span> ({t("entrances of the same building count once")}). {t("Full data shown in Step 2.")}</span>
+                  : <span><span className="font-semibold">{t("{n} buildings found", { n })}</span>. {t("Full data shown in Step 2.")}</span>;
+              })()}
             </div>
           )}
           {locationValid && !buildingLoading && project.lookedUpBuilding && (!project.lookedUpBuildings || project.lookedUpBuildings.length <= 1) && (
-            <div className="mt-2 flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+            <div className="theme-preserve mt-2 flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
               <span>✓</span>
               <span>{t("Building found —")} <span className="font-semibold">{project.lookedUpBuilding.address ?? t("EUBUCCO match")}</span>. {t("Full data shown in Step 2.")}</span>
             </div>

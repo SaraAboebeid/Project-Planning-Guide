@@ -52,7 +52,26 @@ export const accounts = {
     call<{ id: string; name: string; updated_at: string }>("PUT", `/projects/${id}`, { name, data, summary }),
   renameProject: (id: string, name: string) => call<{ id: string; name: string }>("PATCH", `/projects/${id}`, { name }),
   deleteProject: (id: string) => call<{ ok: boolean }>("DELETE", `/projects/${id}`),
+
+  /* Shared renovation records: seen by every signed-in user, deletable by the author. */
+  sharedRenovations: (cityId: string, points: { key: string; lat: number; lon: number }[]) =>
+    call<{ signed_in: boolean; results: Record<string, SharedRenovationEntry[]> }>("POST", "/shared-renovations/query", { city_id: cityId, points }),
+  shareRenovation: (body: { city_id: string; lat: number; lon: number; address?: string | null; component: string; year: number; u_value?: number | null; note?: string | null }) =>
+    call<SharedRenovationEntry>("POST", "/shared-renovations", body),
+  deleteSharedRenovation: (id: string) => call<{ ok: boolean }>("DELETE", `/shared-renovations/${id}`),
 };
+
+export interface SharedRenovationEntry {
+  id: string;
+  component: string;
+  year: number;
+  u_value: number | null;
+  note: string | null;
+  address: string | null;
+  by: string;      // author's email
+  at: string;      // ISO time added
+  mine: boolean;
+}
 
 /** What a saved project holds: the wizard state, versioned so a later change
  *  to its shape can be migrated rather than silently misread. */

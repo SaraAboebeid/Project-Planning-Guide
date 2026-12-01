@@ -56,6 +56,8 @@ ENV/
 *.xlsx
 !sample_data/*.csv
 !sample_data/*.xlsx
+# Step 1's downloadable building-list example must ship with the app
+!frontend/public/examples/*.csv
 
 # Logs
 *.log
@@ -81,9 +83,11 @@ data/eubucco/
 # Login accounts, sessions and saved projects (personal data) - never commit
 data/accounts.sqlite3*
 
-# Poseidon building list corrections: the .sqlite3 itself is meant to be shared,
-# only SQLite's write-ahead side files stay out
+# Supplier API keys for the Poseidon catalogue: never shared
+data/poseidon_secrets.sqlite3*
+# Poseidon app data lives on the Poseidon_planner branch
 data/poseidon_stock.sqlite3-wal
 data/poseidon_stock.sqlite3-shm
-# Supplier API keys for the Poseidon catalogue: never shared (backend/poseidon_catalogue.py)
-data/poseidon_secrets.sqlite3*
+
+# Local data backups before rebuilds (large)
+data/backups/

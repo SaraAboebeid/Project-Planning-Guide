@@ -54,6 +54,16 @@ EPLUS_GROUND_DEFAULT_C = 18.0
 # shoebox ever gets real constructions.
 RC_CAPACITANCE_J_M2K = 20_000.0
 
+# Swedish homes (2026-12-01): a real building's thermal mass, ISO 13790 Table 12
+# classes per m² floor area - apartment blocks (concrete frame) "heavy" 260,000,
+# houses (timber frame on a slab or basement) "medium" 165,000 J/m²K. Validated
+# against declared space heating of 150 Gothenburg homes (district heating,
+# certificate fits the outline): with Göteborg City weather the median went from
+# 1.23x to 1.10x declared and the share within ±30 % from 49 % to 60 %
+# (tools/se/validate_heating_sample.py). Other uses and countries keep the
+# EnergyPlus-calibrated value above until they are validated the same way.
+SE_HOME_CAPACITANCE_J_M2K = {"bostad_flerfamilj": 260_000.0, "bostad_enfamilj": 165_000.0}
+
 
 @lru_cache(maxsize=16)
 def _weather(epw_path: str) -> dict[str, Any]:
@@ -229,19 +239,37 @@ def model_inputs(building: dict, country: str, overrides: Optional[dict] = None,
         gains = people_w + elec_w
         dhw_kwh_m2 = 0.0 if country == "gb" and not uk_home else (float(building.get("dhw_kwh_m2_epc") or D.SVEBY_DHW_KWH_M2_YR) if country == "se" else 0.0)
 
+    # A building that is still being designed (the new-development pipeline) states
+    # its own airtightness and ventilation instead of an archetype's.
+    def air(key: str, value: float) -> float:
+        return float(o[key]) if o.get(key) is not None else value
+    # Sweden (2026-12-01): the ventilation system the building's energy declaration
+    # states (backend _with_epc_details → vent_declared) beats the archetype's era
+    # default and the generic 0.5 ACH: an FTX block recovers ~75 % of the
+    # ventilation heat, which the generic default never did.
+    dair = None
+    if country == "se" and building.get("vent_declared"):
+        from backend import epsm_archetypes
+        dair = epsm_archetypes.declared_air(building, height / max(1, floors), building["vent_declared"])
+    def pick(k_arch: str, default: float) -> float:
+        if dair is not None:
+            return dair[k_arch]
+        return arch[k_arch] if use_arch("air") else default
     return {
         "floor_area_m2": floor_area, "footprint_m2": footprint, "height_m": height, "floors": floors,
         "wall_area_m2": max(0.0, wall_gross - window_area), "window_by_orientation": win_by,
         "window_area_m2": window_area, "roof_area_m2": footprint, "u": u,
-        "ach_infiltration": arch["infiltration_ach"] if use_arch("air") else (D.UK_INFILTRATION_ACH if uk_home else D.INFILTRATION_ACH),
-        "ach_ventilation": arch["ventilation_ach"] if use_arch("air") else 0.0,
-        "heat_recovery": arch["heat_recovery"] if use_arch("air") else 0.0,
+        "ach_infiltration": air("ach_infiltration_override", pick("infiltration_ach", D.UK_INFILTRATION_ACH if uk_home else D.INFILTRATION_ACH)),
+        "ach_ventilation": air("ach_ventilation_override", pick("ventilation_ach", 0.0)),
+        "heat_recovery": air("heat_recovery_override", pick("heat_recovery", 0.0)),
         "shgc": arch["shgc"] if use_arch("fabric") else D.DEFAULT_SHGC,
         "ground_c": ground_c,
         "gains_w": gains, "electricity_w": elec_w, "dhw_kwh_m2_yr": dhw_kwh_m2,
         "lighting_w": np.broadcast_to(np.asarray(lights_w, dtype=float), (HOURS,)),
         "equipment_w": np.broadcast_to(np.asarray(equip_w, dtype=float), (HOURS,)),
         "setpoint_c": arch["setpoint_c"] if use_arch("setpoint") else D.HEATING_SETPOINT_C,
+        "capacitance_j_m2k": (SE_HOME_CAPACITANCE_J_M2K.get(use_cat or "", RC_CAPACITANCE_J_M2K)
+                              if country == "se" else RC_CAPACITANCE_J_M2K),
         "archetype": (arch["key"] if arch is not None else None) if parts else None,
     }
 
@@ -257,7 +285,7 @@ def simulate(building: dict, country: str, epw_path: str, overrides: Optional[di
     win = m["window_by_orientation"]
     bld = Building5R1C(
         floor_area_m2=m["floor_area_m2"],
-        thermal_capacitance_j_m2k=RC_CAPACITANCE_J_M2K,
+        thermal_capacitance_j_m2k=m["capacitance_j_m2k"],
         u_walls=m["u"]["wall"], u_roof=m["u"]["roof"], u_floor=m["u"]["floor"], u_windows=m["u"]["win"],
         wall_area_m2=m["wall_area_m2"], roof_area_m2=m["roof_area_m2"], floor_area_ground_m2=m["footprint_m2"],
         window_area_m2=m["window_area_m2"],

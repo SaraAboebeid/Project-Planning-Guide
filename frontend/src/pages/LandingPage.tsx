@@ -4,7 +4,7 @@ import { useWizardStore } from "../store/wizard";
 import TopBar, { HOME_TABS_RIGHT_OFFSET } from "../components/TopBar";
 import { COUNTRIES, CITY_COORDS, countryCodeFromName, defaultCityFor, cityEnabled, seCityId, type CountryCode } from "../config/countryNav";
 import ChatWidget from "../components/ChatWidget";
-import { WorkspaceCard } from "../components/WorkspacePanel";
+import { WorkspaceCard, type PlanningPipeline } from "../components/WorkspacePanel";
 import { useT } from "../i18n";
 
 // ── Inline SVG icon set ────────────────────────────────────────────────────
@@ -44,7 +44,7 @@ const WORKFLOW_STEPS = [
     n: 1,
     shortLabel: "Step 1",
     name: "Define Project",
-    desc: "Set the components in scope, the KPIs to optimise for, the scale and the location.",
+    desc: "Name the project, choose what to optimise for, and pick the buildings: an area on the map, a district, single addresses or an uploaded building list (CSV).",
     status: "not-started" as StepStatus,
     path: "/step/1",
     icon: IC.deliverable,
@@ -53,7 +53,7 @@ const WORKFLOW_STEPS = [
     n: 2,
     shortLabel: "Step 2",
     name: "Building Data & Prioritisation",
-    desc: "Review each building’s data and fill gaps, inspect façade photos for defects, and rank the buildings to flag which to renovate first.",
+    desc: "Review and correct each building’s data, add the owner and past renovations, check façade photos for defects, and rank the buildings to see which to renovate first.",
     status: "not-started" as StepStatus,
     path: "/step/2",
     icon: IC.map,
@@ -62,7 +62,7 @@ const WORKFLOW_STEPS = [
     n: 3,
     shortLabel: "Step 3",
     name: "Select & Baseline",
-    desc: "Confirm which of the flagged buildings to carry forward, then run the EnergyPlus baseline — their as-built demand, monthly or hourly.",
+    desc: "Confirm which buildings to carry forward, then simulate their energy use as they are today — the baseline every renovation is compared with.",
     status: "not-started" as StepStatus,
     path: "/step/3",
     icon: IC.database,
@@ -71,7 +71,7 @@ const WORKFLOW_STEPS = [
     n: 4,
     shortLabel: "Step 4",
     name: "Renovation Calculator",
-    desc: "Design component build-ups, combine them into packages, and simulate or optimise each against the baseline for energy, cost and carbon.",
+    desc: "Build renovation packages, compare their energy, cost and carbon, check heating systems and rooftop solar, and plan the work year by year within a budget.",
     status: "not-started" as StepStatus,
     path: "/step/4",
     icon: IC.layers,
@@ -80,7 +80,7 @@ const WORKFLOW_STEPS = [
     n: 5,
     shortLabel: "Step 5",
     name: "Report",
-    desc: "What was analysed, the baseline, façade findings, every package tested and the recommended ones — shareable or saved as PDF.",
+    desc: "What was analysed, the baseline, façade findings, every package tested, the recommended ones, the city climate target and the staged plan — shareable or saved as PDF.",
     status: "not-started" as StepStatus,
     path: "/step/5",
     icon: IC.report,
@@ -94,6 +94,10 @@ const CITY_BG: Record<string, BgView> = {
   Gothenburg: { lat: 57.698500, lon: 11.957000, height: 360, heading: 45 }, // Feskekôrka — from across the Rosenlund canal (SW) looking NE at the church
   Stockholm:  { lat: 59.325100, lon: 18.071100, height: 700, heading: 30 },
   "Malmö":    { lat: 55.605000, lon: 13.003800, height: 650, heading: 20 },
+  // Nacka centrum (Nacka Forum, stadshuset, Järla) seen from the south, looking
+  // north - the municipality's centre point put the camera over Saltsjön, so the
+  // home page showed water and islands instead of Nacka.
+  Nacka:      { lat: 59.302600, lon: 18.163000, height: 450, heading: 0 },
   London:     { lat: 51.503300, lon: -0.078500, height: 700, heading: 345 },
   Rotherham:  { lat: 53.430200, lon: -1.356800, height: 520, heading: 20 },
   "Liège":    { lat: 50.640500, lon: 5.576000, height: 600, heading: 60 },
@@ -154,26 +158,26 @@ export default function LandingPage() {
     ? [
         { label: "3D buildings",   value: beStats ? beStats.buildings.toLocaleString("en-US") : "—",   color: "#4A90E2" },
         { label: "residential",    value: beStats ? beStats.residential.toLocaleString("en-US") : "—", color: "#2FB477" },
-        { label: "TABULA matched", value: beStats ? beStats.tabula.toLocaleString("en-US") : "—",      color: "#4ECDC4" },
+        { label: "TABULA matched", value: beStats ? beStats.tabula.toLocaleString("en-US") : "—",      color: "#8B6EAD" },
         { label: "districts",      value: beStats ? String(beStats.districts) : "—",                  color: "var(--brand)" },
       ]
     : selectedCountry === "gb"
     ? [
         { label: "buildings",      value: ukStats ? ukStats.buildings.toLocaleString("en-US") : "—", color: "#4A90E2" },
         { label: "EPC matched",    value: ukStats ? ukStats.withEpc.toLocaleString("en-US") : "—",   color: "#2FB477" },
-        { label: "EHS estimated",  value: ukStats ? ukStats.estimated.toLocaleString("en-US") : "—", color: "#4ECDC4" },
+        { label: "EHS estimated",  value: ukStats ? ukStats.estimated.toLocaleString("en-US") : "—", color: "#8B6EAD" },
         { label: "districts",      value: ukStats ? String(ukStats.districts) : "—",                 color: "var(--brand)" },
       ]
     : selectedCity !== "Gothenburg"
     ? [
         { label: "3D buildings",     value: seCity?.city === selectedCity ? seCity.buildings.toLocaleString("en-US") : "—",    color: "#4A90E2" },
         { label: "EPC matched",      value: seCity?.city === selectedCity ? seCity.epc_match.toLocaleString("en-US") : "—",    color: "#2FB477" },
-        { label: "TABULA matched",   value: seCity?.city === selectedCity ? seCity.tabula_match.toLocaleString("en-US") : "—", color: "#4ECDC4" },
+        { label: "TABULA matched",   value: seCity?.city === selectedCity ? seCity.tabula_match.toLocaleString("en-US") : "—", color: "#8B6EAD" },
       ]
     : [
         { label: "3D buildings",     value: seVal("buildings", "92,973"),     color: "#4A90E2" },
         { label: "EPC matched",      value: seVal("epc_match", "85,670"),     color: "#2FB477" },
-        { label: "TABULA matched",   value: seVal("tabula_match", "26,257"),  color: "#4ECDC4" },
+        { label: "TABULA matched",   value: seVal("tabula_match", "26,257"),  color: "#8B6EAD" },
       ];
 
   // UK district totals for the country-aware stat pills + per-band data for
@@ -233,13 +237,15 @@ export default function LandingPage() {
   // dedicated pages there's no reason to ask twice. Every entry point into
   // the wizard resets project state first, so country/city must be set
   // *after* reset(), not before.
-  const startAt = (path: string) => {
+  const startAt = (path: string, pipeline: PlanningPipeline = "renovation") => {
     reset();
-    // The toolbox now covers renovation planning only.
-    setProject({ country: country.name, city: selectedCity || null, projectType: "Renovation Planning" });
+    // Two pipelines: renovation of existing buildings (/step/*) and new
+    // development of planned ones (/new/*); buildingDevelopmentType picks the rail.
+    setProject({ country: country.name, city: selectedCity || null, projectType: "Renovation Planning",
+      buildingDevelopmentType: pipeline === "new" ? "new" : "existing" });
     navigate(path);
   };
-  const handleStart = () => startAt("/step/1");
+  const handleStart = (pipeline: PlanningPipeline) => startAt(pipeline === "new" ? "/new/1" : "/step/1", pipeline);
 
   // One selection drives the top bar, the workspace card and the 3D camera.
   const chooseCountry = (id: CountryCode) => {
@@ -312,13 +318,13 @@ export default function LandingPage() {
 
               {/* Badges row */}
               <div className="flex items-center gap-3 mb-5">
-                <span className="text-[10px] font-bold tracking-[0.18em] uppercase text-white/90
-                                 bg-[var(--brand)]/40 border border-[var(--brand)]/50 backdrop-blur-sm
+                <span className="text-[12px] font-medium text-white/85
+                                 bg-black/30 border border-white/20 backdrop-blur-sm
                                  px-2.5 py-1 rounded-md pointer-events-none select-none no-hover-shadow">
                   {t("{place} 3D Viewer", { place: t(selectedCity || country.name) })}
                 </span>
-                <span className="flex items-center gap-1.5 text-[10px] text-white/60">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#2FB477] animate-pulse" />
+                <span className="flex items-center gap-1.5 text-[12px] text-white/60">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#2FB477]" />
                   {t("Live data")}
                 </span>
               </div>
@@ -326,13 +332,13 @@ export default function LandingPage() {
               {/* Main heading */}
               <h1 className="text-[2.6rem] font-black text-white leading-[1.08] tracking-tight mb-2">
                 {t("Renovation Planning Toolbox + EPBD")}
-                <span className="ml-2 align-top relative top-[0.35em] text-[10px] font-bold tracking-[0.14em] uppercase
+                <span className="ml-2 align-top relative top-[0.35em] text-[11px] font-semibold tracking-[0.14em] uppercase
                                  text-white/80 border border-white/30 px-1.5 py-[1px] rounded
                                  select-none whitespace-nowrap">
                   {t("Beta")}
                 </span>
               </h1>
-              <div className="text-[15px] font-semibold mb-3" style={{ color: "#B98BE8" }}>
+              <div className="text-[15px] font-semibold mb-3" style={{ color: "#B8A3D0" }}>
                 {t("Digital Twin Decision Support")}
               </div>
               <p className="text-[13px] text-white/50 leading-relaxed mb-6 max-w-[400px]">
@@ -352,21 +358,20 @@ export default function LandingPage() {
                   key={step.n}
                   className="flex-1 rounded-2xl p-3 text-left border no-hover-shadow"
                   style={{
-                    background: "rgba(13,17,40,0.82)",
-                    borderColor: "rgba(var(--brand-rgb),0.34)",
-                    boxShadow: "0 2px 14px rgba(0,0,0,0.35)",
+                    background: "rgba(12,16,24,0.82)",
+                    borderColor: "rgba(255,255,255,0.10)",
+                    boxShadow: "none",
                     backdropFilter: "blur(12px)",
                   }}
                 >
                   <div className="flex items-center gap-2 mb-1.5">
-                    <span className="w-6 h-6 rounded-full flex items-center justify-center text-[12px] font-bold"
-                          style={{ background: "rgba(var(--brand-rgb),0.38)", border: "1px solid rgba(var(--brand-rgb),0.7)", color: "#fff" }}>
+                    <span className="w-6 h-6 rounded-full flex items-center justify-center text-[12px] font-semibold tabular-nums"
+                          style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.18)", color: "#fff" }}>
                       {step.n}
                     </span>
-                    <span style={{ color: "#8FF0E8" }}><Icon d={step.icon} size={15} /></span>
-                    <span className="text-[11px] font-semibold text-white">{t(step.name)}</span>
+                    <span className="text-[12px] font-semibold text-white">{t(step.name)}</span>
                   </div>
-                  <p className="text-[10px] leading-relaxed text-white/60">{t(step.desc)}</p>
+                  <p className="text-[11px] leading-relaxed text-white/60">{t(step.desc)}</p>
                 </div>
               );
             })}

@@ -3,6 +3,8 @@ export const SV_STEP1: Record<string, string> = {
   // ── Project name ──
   "e.g. {name}": "t.ex. {name}",
   "Neighbourhood Retrofit Study": "Renoveringsstudie för ett område",
+  "e.g. a neighbourhood in {city}": "t.ex. en stadsdel i {city}",
+  "e.g. the neighbourhood's name": "t.ex. stadsdelens namn",
   "{city} Retrofit Study": "Renoveringsstudie {city}",
   "Lindholmen Retrofit Study": "Renoveringsstudie Lindholmen",
   "Rosengård Retrofit Study": "Renoveringsstudie Rosengård",
@@ -121,6 +123,28 @@ export const SV_STEP1: Record<string, string> = {
     "{n} adresser lästes in från CSV-filen. De visas i steg 2.",
   "The file could not be processed. Please use a plain CSV or text file with one address per row.":
     "Filen kunde inte läsas. Använd en vanlig CSV- eller textfil med en adress per rad.",
+  "No buildings found in the file. Use a column called Address (or Lat and Lon), or one address per line.":
+    "Inga byggnader hittades i filen. Använd en kolumn med namnet Address (eller Lat och Lon), eller en adress per rad.",
+  "Matching {n} addresses with the building data…": "Matchar {n} adresser mot byggnadsdatan …",
+  "Looking up address {i} of {n} on the map…": "Söker adress {i} av {n} på kartan …",
+  "row": "rad",
+  "Only the first {n} rows were read.": "Bara de första {n} raderna lästes in.",
+  "Not found ({n}):": "Hittades inte ({n}):",
+  "One row per building, first row = column names (English or Swedish). Each row needs an": "En rad per byggnad, första raden = kolumnnamn (engelska eller svenska). Varje rad behöver en",
+  "(street address or property designation, e.g. JÄRNBROTT 155:1) or": "(gatuadress eller fastighetsbeteckning, t.ex. JÄRNBROTT 155:1) eller",
+  "Optional:": "Valfritt:",
+  "Example:": "Exempel:",
+  "Download example CSV": "Ladda ner exempelfil (CSV)",
+  "Excel: File → Save as → CSV. Semicolons (;) with decimal commas, as Swedish Excel saves, or commas (,) with decimal points — both work. Å, ä and ö are read correctly whichever way Excel saves the file.":
+    "Excel: Arkiv → Spara som → CSV. Semikolon (;) med decimalkomma, som svensk Excel sparar, eller komma (,) med decimalpunkt – båda fungerar. Å, ä och ö läses rätt hur Excel än sparar filen.",
+  "(your own label — shown only in the Step 1 list; leave it out if you like)":
+    "(er egen etikett – visas bara i listan i steg 1; kan utelämnas)",
+  "Several entrances of one building (e.g. Mandolingatan 80 and 84) become one building.":
+    "Flera uppgångar i samma byggnad (t.ex. Mandolingatan 80 och 84) blir en byggnad.",
+  "Swedish addresses are first matched against the planner's own building data (instant); only the rest are looked up on the map, about one per second.":
+    "Svenska adresser matchas först mot planerarens egen byggnadsdata (direkt); bara resten söks upp på kartan, ungefär en per sekund.",
+  "Optional Lat and Lon columns (WGS84, e.g. 57.65735 and 11.91671) skip the address lookup. Up to 500 buildings per file.":
+    "Valfria kolumner Lat och Lon (WGS84, t.ex. 57,65735 och 11,91671) gör att adressökningen hoppas över. Upp till 500 byggnader per fil.",
 
   // ── Validation / Continue ──
   "Pick a location inside the covered area to continue.": "Välj en plats inom det täckta området för att fortsätta.",
@@ -157,6 +181,8 @@ export const SV_STEP1: Record<string, string> = {
   "pick a location inside the highlighted area to continue.": "välj en plats inom det markerade området för att fortsätta.",
   "Looking up building data…": "Hämtar byggnadsdata …",
   "{n} buildings found": "{n} byggnader hittades",
+  "{n} addresses found — {d} buildings": "{n} adresser hittades — {d} byggnader",
+  "entrances of the same building count once": "uppgångar i samma byggnad räknas en gång",
   "Full data shown in Step 2.": "Alla data visas i steg 2.",
   "Building found —": "Byggnad hittad –",
   "EUBUCCO match": "Matchning i EUBUCCO",
@@ -170,6 +196,22 @@ export const SV_STEP1: Record<string, string> = {
   "Address": "Adress",
   "Draw box": "Rita rektangel",
   "Draw shape": "Rita form",
+  "Pick buildings": "Välj byggnader",
+  "Not available yet": "Inte tillgängligt än",
+  "Click buildings on the map to add them one by one - they can be anywhere in the city.":
+    "Klicka på byggnader i kartan för att lägga till dem en i taget – de kan ligga var som helst i staden.",
+  "No building there - click directly on a building.": "Ingen byggnad där – klicka direkt på en byggnad.",
+  "{name} is already selected.": "{name} är redan vald.",
+  "{name} removed.": "{name} borttagen.",
+  "{n} buildings selected - click a building again (or ✕) to remove it.": "{n} byggnader valda – klicka på en byggnad igen (eller ✕) för att ta bort den.",
+  "This building": "Den här byggnaden",
+  "Building at {lat}, {lon}": "Byggnad vid {lat}, {lon}",
+  "Click a building on the map to add it. Zoom in to see the buildings.": "Klicka på en byggnad i kartan för att lägga till den. Zooma in för att se byggnaderna.",
+  "{n} buildings selected - click more on the map, or ✕ to remove one.": "{n} byggnader valda – klicka på fler i kartan, eller ✕ för att ta bort en.",
+  "Clear all": "Rensa alla",
+  "Remove {name}": "Ta bort {name}",
+  "{n} buildings selected - click more to add.": "{n} byggnader valda – klicka på fler för att lägga till.",
+  "Click buildings to add them.": "Klicka på byggnader för att lägga till dem.",
   "Pin one or more specific buildings by address.": "Markera en eller flera specifika byggnader med adress.",
   "Drag a rectangle on the map to grab everything inside it.": "Dra en rektangel på kartan för att välja allt inom den.",
   "Click points on the map to outline any shape around your area.": "Klicka ut punkter på kartan för att rita en valfri form runt ditt område.",

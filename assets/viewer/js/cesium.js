@@ -42,7 +42,7 @@ if (window.location.protocol === 'file:') {
     '<p style="color:#94a3b8;font-size:13px;line-height:1.8">Cesium cannot load its 3D engine from <b>file://</b>.<br><br>' +
     'Open a terminal in the project folder and run:<br><br>' +
     '<code style="background:rgba(255,255,255,0.1);padding:8px 20px;border-radius:8px;font-size:14px">python launch.py</code><br><br>' +
-    'Your browser will open automatically at<br><b style="color:#a78bfa">http://localhost:8765</b></p>' +
+    'Your browser will open automatically at<br><b style="color:#c1afd6">http://localhost:8765</b></p>' +
     '</div>';
   throw new Error('file:// not supported');
 }
@@ -589,7 +589,22 @@ const BUILDING_CHUNK_SIZE = 12000;
 let colorMode = 'use';
 let buildingPrimitives = [];
 
+// "Energy certificate" mode: does the building have certificate data (energy
+// figure or class)? Outbuildings (komplement: garages, sheds, waste rooms) never
+// need a certificate, so they are greyed out and left out of the legend counts.
+const EPC_HAS_COLOR = Cesium.Color.fromBytes(50, 130, 220, 215);
+const EPC_NONE_COLOR = Cesium.Color.fromBytes(240, 140, 30, 215);
+// Light grey, not dark: dark slate read as a third colour ("dark blue") and was the
+// same tone as the "unknown class / era" buckets (legend.js _NONE_CSS).
+const EPC_EXCLUDED_COLOR = Cesium.Color.fromBytes(175, 175, 185, 170);
+function hasCertificateData(b) { return !!b.eclass || b.energy != null; }
+
 function getBuildingColor(b) {
+  if (colorMode === 'epc') {
+    if (b.use_cat === 'komplement') return EPC_EXCLUDED_COLOR;
+    return hasCertificateData(b) ? EPC_HAS_COLOR : EPC_NONE_COLOR;
+  }
+  if ((colorMode === 'eclass' || colorMode === 'year') && b.use_cat === 'komplement') return EPC_EXCLUDED_COLOR;
   if (colorMode === 'eclass')
     return (b.eclass && ECLASS_COLORS[b.eclass]) ? ECLASS_COLORS[b.eclass] : Cesium.Color.fromBytes(60,60,70,140);
   if (colorMode === 'year')
@@ -755,7 +770,7 @@ function setBuildingHighlight(idx, color) {
         vertexFormat: Cesium.PerInstanceColorAppearance.VERTEX_FORMAT,
       }),
       attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(
-        color || Cesium.Color.fromCssColorString('#a78bfa').withAlpha(0.42)) },
+        color || Cesium.Color.fromCssColorString('#c1afd6').withAlpha(0.42)) },
       id: { _dataIdx: idx },
     }),
     appearance: new Cesium.PerInstanceColorAppearance({ closed: true, translucent: true }),
@@ -776,8 +791,8 @@ window.setHighlightVisible = function (visible) {
 // heavier both obscures the building and tints the image the WWR vision model is
 // asked to judge. (It is hidden outright during a capture — see
 // setHighlightVisible below.)
-const HL_HOVER  = Cesium.Color.fromCssColorString('#a78bfa').withAlpha(0.08);
-const HL_SELECT = Cesium.Color.fromCssColorString('#4ECDC4').withAlpha(0.10);
+const HL_HOVER  = Cesium.Color.fromCssColorString('#c1afd6').withAlpha(0.08);
+const HL_SELECT = Cesium.Color.fromCssColorString('#8B6EAD').withAlpha(0.10);
 let _pinnedIdx = null;
 
 window.setSelectedBuilding = function (idx) {
@@ -812,6 +827,23 @@ function waitForPrimitive(primitive, budgetMs) {
     tick();
   });
 }
+
+// Per-building handles for hiding one building without a rebuild (the design
+// scenario removes buildings one click at a time; a rebuild takes seconds).
+const _bldIdObj = [];
+const _bldChunkOf = [];
+window.setBuildingShown = function (idx, shown) {
+  const prim = buildingPrimitives[_bldChunkOf[idx]];
+  const id = _bldIdObj[idx];
+  if (!prim || !id || !prim.ready) return false;
+  try {
+    const a = prim.getGeometryInstanceAttributes(id);
+    if (!a) return false;
+    a.show = Cesium.ShowGeometryInstanceAttribute.toValue(shown);
+    viewer.scene.requestRender && viewer.scene.requestRender();
+    return true;
+  } catch (_) { return false; }
+};
 
 async function rebuildBuildings() {
   // A rebuild requested while one is already running (e.g. ground calibration
@@ -853,6 +885,8 @@ async function rebuildBuildings() {
         const b = DATA[i];
         const ring = b.coordinates && b.coordinates[0];
         if (!ring || ring.length < 3) continue;
+        // Taken away in the design scenario (scenario.js): never drawn or picked.
+        if (window.isScenarioRemoved && window.isScenarioRemoved(i)) continue;
         const flat = [];
         for (const [lo, la] of ring) { flat.push(lo, la); }
         const h = Math.max(3, b.height || (b.floors ? b.floors * 3 : 6));
@@ -866,10 +900,13 @@ async function rebuildBuildings() {
             extrudedHeight: baseH + h,
             vertexFormat: VF,
           }),
-          attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(col) },
-          // Picked as h.id._dataIdx in ui.js — behaviour preserved.
-          id: { _dataIdx: i },
+          attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(col),
+                        show: new Cesium.ShowGeometryInstanceAttribute(true) },
+          // Picked as h.id._dataIdx in ui.js — behaviour preserved. The same
+          // object is kept so a single building can be hidden later.
+          id: (_bldIdObj[i] = { _dataIdx: i }),
         }));
+        _bldChunkOf[i] = chunk;
         // Yield periodically so building the instance list never freezes the UI.
         if ((n & 4095) === 0) {
           // Only while the overlay is still up: once the first chunk is on
@@ -994,9 +1031,16 @@ const VIEW_AT = window.VIEW_CENTER || MAP_CENTER;
 // Pull the default city "first shot" back a bit for a wider establishing view;
 // a bbox-focused entry (?bbox=) keeps its own tighter framing.
 const VIEW_ALT = (window.VIEW_HEIGHT || 800) * (window.FOCUS_BBOX ? 1 : 1.7);
+// The camera looks north, 40 degrees down, so it SEES the ground ~VIEW_ALT/tan(40)
+// north of where it stands. Registry-built cities give the spot to look AT (their
+// densest built-up area), so stand that far south of it - otherwise Nacka opened
+// looking at open water. Gothenburg's hand-picked view is unchanged.
+const VIEW_CAM = (window.VIEW_AIM_AT_CENTER && !window.FOCUS_BBOX)
+  ? { lon: VIEW_AT.lon, lat: VIEW_AT.lat - (VIEW_ALT / Math.tan(Cesium.Math.toRadians(40))) / 111320 }
+  : VIEW_AT;
 
 viewer.camera.flyTo({
-  destination: Cesium.Cartesian3.fromDegrees(VIEW_AT.lon, VIEW_AT.lat, VIEW_ALT),
+  destination: Cesium.Cartesian3.fromDegrees(VIEW_CAM.lon, VIEW_CAM.lat, VIEW_ALT),
   orientation: { heading:0, pitch: Cesium.Math.toRadians(-40), roll:0 },
   duration: 0,
 });
@@ -1102,8 +1146,9 @@ viewer.camera.flyTo({
 // ─────────────────────────────────────────────────────────────────
 function setColorMode(mode) {
   colorMode = mode;
-  ['use','eclass','year'].forEach(m => {
-    document.getElementById('btn-'+m).classList.toggle('active', m === mode);
+  ['use','eclass','year','epc'].forEach(m => {
+    const btn = document.getElementById('btn-'+m);   // 'epc' has no tab, only the Color By option
+    if (btn) btn.classList.toggle('active', m === mode);
   });
   updateLegend(mode);
   rebuildBuildings();
@@ -1120,7 +1165,7 @@ updateLegend('use');
 // ─────────────────────────────────────────────────────────────────
 document.getElementById('btn-reset').addEventListener('click', () => {
   viewer.camera.flyTo({
-    destination: Cesium.Cartesian3.fromDegrees(VIEW_AT.lon, VIEW_AT.lat, VIEW_ALT),
+    destination: Cesium.Cartesian3.fromDegrees(VIEW_CAM.lon, VIEW_CAM.lat, VIEW_ALT),
     orientation: { heading:0, pitch: Cesium.Math.toRadians(-40), roll:0 },
     duration: 1.5,
   });

@@ -4,6 +4,7 @@ import type { RegretResult, RegretOptionInput, RegretConfig } from "../utils/reg
 import type { HvacOutcome } from "../utils/hvacAnalysis";
 import type { ProjectType, BuildingDevelopmentType } from "../config/projectConfig";
 import type { BuildingLookup, BboxStats, WWRRecord, BuildingRecord } from "../types";
+import type { NewDevBuilding, NewDevVariant, NewDevSimResult } from "../utils/newDevCalc";
 
 /* ── Pipeline definitions ── */
 
@@ -23,9 +24,36 @@ const STEPS: StepDef[] = [
   { number: 5, label: "Report",               path: "/step/5" },
 ];
 
+/* The New Development pipeline (planned buildings): its own five steps, chosen
+   on the home page instead of Renovation Planning. */
+export const NEW_DEV_STEPS: StepDef[] = [
+  { number: 1, label: "Site & Buildings",   path: "/new/1" },
+  { number: 2, label: "Design Options",     path: "/new/2" },
+  { number: 3, label: "Energy Performance", path: "/new/3" },
+  { number: 4, label: "Carbon & Cost",      path: "/new/4" },
+  { number: 5, label: "Report",             path: "/new/5" },
+];
+
+export interface NewDevState {
+  buildings: NewDevBuilding[];
+  variants: NewDevVariant[];
+  /** BBR geographic adjustment factor for space heating (1.0 = none). */
+  fgeo: number;
+  sim: { at: string; inputSig: string; epw: string; seconds: number; results: NewDevSimResult[] } | null;
+}
+
+export const DEFAULT_NEW_DEV: NewDevState = { buildings: [], variants: [], fgeo: 1.0, sim: null };
+
 /* ── Renovation simulation result types ── */
 export interface RenovationBaselineResult {
   address: string;
+  /* Where this result lives on the server (batch + position) and the inputs it
+     was simulated with, so Step 3 re-simulates only buildings that are new or
+     whose inputs changed, and merges the rest into one batch (2026-11-24).
+     Absent on results saved before that = treated as needing a run. */
+  batchId?: string;
+  batchIdx?: number;
+  inputSig?: string;
   /* Which building this row IS. Step 4 and the Step 5 report narrow themselves
      to the buildings Step 3 actually simulated, and matching on coordinates is
      exact where matching on an address string is not (a building with no address
@@ -206,6 +234,9 @@ interface ProjectState {
   currentBbox: { north: number; south: number; east: number; west: number } | null;
   /* optional drawn polygon "lon,lat;lon,lat;…" refining the bbox to any shape */
   selectionPolygon: string | null;
+  /* Step 1 map mode the selection was made with, so returning to Step 1 reopens
+     it (address list / picked buildings / box / shape) instead of an empty map. */
+  selectionMode?: "addresses" | "pick" | "bbox" | "polygon" | "area";
   /* all bbox building rows loaded in step 2 */
   bboxRows: BuildingRecord[];
   /* simulation material selections (Step 4, Renovation) */
@@ -297,6 +328,26 @@ interface ProjectState {
   /* Step 4 — the user's own values over the heating-system catalogue defaults,
      keyed by catalogue currency ("SEK" Gothenburg, "GBP" UK). Absent = defaults. */
   hvacOverrides?: Record<string, HvacOverrides>;
+  /* Step 4.5 — the staged plan: the user's settings and the last result (a
+     snapshot the Step 5 report prints). See pages/StagedPlan.tsx. */
+  stagedPlan?: StagedPlanState | null;
+  /* New Development pipeline (buildingDevelopmentType "new"): drawn buildings,
+     design options and their simulation. Absent on renovation projects. */
+  newDev?: NewDevState;
+}
+
+export interface StagedMilestone { id: string; year: number; kind: "building-pct" | "building-level" | "portfolio-pct"; value: number | null; enabled: boolean }
+export interface StagedPlanState {
+  settings: {
+    startYear: number; years: number; budget: number; carbonPriceSekT: number; costGrowthPct: number;
+    maxBuildingsPerYear: number | null; scenario: string; milestones: StagedMilestone[];
+    done: Record<string, number>;          // step id → year it was carried out (rolling re-plan)
+  };
+  result?: {
+    computedAt: string; currency: string; fitted: number; measures: number; fittedCost: number; planCost: number;
+    unscheduled: string[]; milestones: string[]; done: string[]; robustness: string | null;
+    rows: { year: number; spend: number; cum: number; budgetCum: number; done: string; bill: number; co2T: number; final?: boolean }[];
+  } | null;
 }
 
 export interface HvacOverrides {
@@ -345,12 +396,17 @@ export interface RenovationRecord {
    *  era-typical value in the recommendations and in every simulation. */
   uValue?: number;
   note?: string;
+  /** From the shared database (backend accounts.py shared_renovations): who
+   *  added it and whether that is the signed-in user (only they can delete it). */
+  shared?: { id: string; by: string; at: string; mine: boolean };
 }
 
 export interface BuildingHistory {
   label?: string;      // building name, saved for the report (as in FacadeDefectSummary)
   owner?: string;
   renovations: RenovationRecord[];
+  /** Shared-database entries hidden in THIS project (× on someone's entry). */
+  hiddenShared?: string[];
 }
 
 export interface FacadeDefectSummary {
@@ -384,6 +440,8 @@ export interface SavedProjectRef {
   id: string;
   name: string;
   savedAt: string;
+  /** Where the saved copy lives (utils/projectStore.ts). Older refs have none = account. */
+  where?: "account" | "browser";
 }
 
 interface WizardState {
@@ -467,7 +525,7 @@ export const LOCATION_SCOPED_RESET: Partial<ProjectState> = {
   address: DEFAULT_PROJECT.address, lat: null, lon: null, locationLabel: "",
   district: null, neighborhoodName: "",
   buildingPoints: [], lookedUpBuilding: null, lookedUpBuildings: [],
-  bboxStats: null, currentBbox: null, selectionPolygon: null, bboxRows: [],
+  bboxStats: null, currentBbox: null, selectionPolygon: null, selectionMode: undefined, bboxRows: [],
   savedWWR: null, simulationMaterials: {}, renovationPackages: [], selectedPackageId: null,
   renovationCalcPackages: [], supplementaryData: {},
   baselineStatus: "idle", renovationBaselineResults: [], baselineBatchId: null,
@@ -475,6 +533,8 @@ export const LOCATION_SCOPED_RESET: Partial<ProjectState> = {
   buildingHistory: {}, renovationScopeOverrides: {}, buildingEdits: {},
   prioritizedBuildingIndices: [], prioritizedBuildingCount: 0,
   regretAnalysis: null, regretInputs: null, renovationConfigs: {}, selectedPackageByBuilding: {}, heatingAnalysis: null,
+  stagedPlan: null,
+  newDev: { ...DEFAULT_NEW_DEV },
 };
 
 /* sessionStorage wrapper that never throws — if storage is disabled or over

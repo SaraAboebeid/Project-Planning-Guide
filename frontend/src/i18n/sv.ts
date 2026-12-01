@@ -9,6 +9,7 @@ import { SV_STEP2 } from "./sv/step2";
 import { SV_STEP3 } from "./sv/step3";
 import { SV_STEP4 } from "./sv/step4";
 import { SV_STEP5 } from "./sv/step5";
+import { SV_STAGED } from "./sv/stagedPlan";
 
 /** Shared text (home page, top bar, settings, wizard frame); each step's own text lives in ./sv/stepN.ts. */
 const CORE: Record<string, string> = {
@@ -49,16 +50,16 @@ const CORE: Record<string, string> = {
   "Select & Baseline": "Urval och nuläge",
   "Renovation Calculator": "Renoveringskalkylator",
   "Report": "Rapport",
-  "Set the components in scope, the KPIs to optimise for, the scale and the location.":
-    "Välj vilka byggnadsdelar som ingår, vilka nyckeltal som ska optimeras, skala och plats.",
-  "Review each building’s data and fill gaps, inspect façade photos for defects, and rank the buildings to flag which to renovate first.":
-    "Granska varje byggnads data och fyll luckor, inspektera fasadfoton efter skador och rangordna byggnaderna för att se vilka som bör renoveras först.",
-  "Confirm which of the flagged buildings to carry forward, then run the EnergyPlus baseline — their as-built demand, monthly or hourly.":
-    "Bekräfta vilka av de utpekade byggnaderna som går vidare och kör sedan nulägessimuleringen i EnergyPlus – deras nuvarande energibehov, per månad eller timme.",
-  "Design component build-ups, combine them into packages, and simulate or optimise each against the baseline for energy, cost and carbon.":
-    "Utforma konstruktioner för byggnadsdelarna, kombinera dem till åtgärdspaket och simulera eller optimera varje paket mot nuläget för energi, kostnad och klimatpåverkan.",
-  "What was analysed, the baseline, façade findings, every package tested and the recommended ones — shareable or saved as PDF.":
-    "Vad som analyserats, nuläget, fasadfynd, alla testade paket och de rekommenderade – att dela eller spara som PDF.",
+  "Name the project, choose what to optimise for, and pick the buildings: an area on the map, a district, single addresses or an uploaded building list (CSV).":
+    "Namnge projektet, välj vad som ska optimeras och välj byggnaderna: ett område på kartan, en stadsdel, enstaka adresser eller en uppladdad byggnadslista (CSV).",
+  "Review and correct each building’s data, add the owner and past renovations, check façade photos for defects, and rank the buildings to see which to renovate first.":
+    "Granska och rätta varje byggnads data, lägg till ägare och tidigare renoveringar, kontrollera fasadfoton efter skador och rangordna byggnaderna för att se vilka som bör renoveras först.",
+  "Confirm which buildings to carry forward, then simulate their energy use as they are today — the baseline every renovation is compared with.":
+    "Bekräfta vilka byggnader som går vidare och simulera sedan deras energianvändning som de är i dag – nuläget som varje renovering jämförs med.",
+  "Build renovation packages, compare their energy, cost and carbon, check heating systems and rooftop solar, and plan the work year by year within a budget.":
+    "Sätt ihop renoveringspaket, jämför energi, kostnad och klimatpåverkan, titta på värmesystem och solceller, och planera arbetet år för år inom en budget.",
+  "What was analysed, the baseline, façade findings, every package tested, the recommended ones, the city climate target and the staged plan — shareable or saved as PDF.":
+    "Vad som analyserats, nuläget, fasadfynd, alla testade paket, de rekommenderade, stadens klimatmål och den etappvisa planen – att dela eller spara som PDF.",
 
   // Dataset numbers
   "3D buildings": "byggnader",
@@ -108,9 +109,8 @@ const CORE: Record<string, string> = {
   "Complete": "Klart",
   "Fix the highlighted issue to continue": "Åtgärda det markerade problemet för att fortsätta",
   "Step {n} · {label}": "Steg {n} · {label}",
-  "You've reached the final step 🎉": "Du har nått sista steget 🎉",
-  "Your renovation plan is ready — review the report, download it, and share.":
-    "Din renoveringsplan är klar – granska rapporten, ladda ner den och dela den.",
+  "Generating report…": "Rapporten skapas …",
+  "Compiling the baseline, renovation packages and recommendations": "Sammanställer nuläget, renoveringspaketen och rekommendationerna",
   "review each building's data, fill any gaps, and choose which buildings carry forward.":
     "granska varje byggnads data, fyll eventuella luckor och välj vilka byggnader som går vidare.",
   "simulate the as-built performance of the selected buildings — the baseline to compare against.":
@@ -191,6 +191,13 @@ const CORE: Record<string, string> = {
   "Rename": "Byt namn",
   "Delete": "Ta bort",
   "Delete “{name}”? This can't be undone.": "Ta bort ”{name}”? Det går inte att ångra.",
+  "Delete “{name}”": "Ta bort ”{name}”",
+  "Save and finish": "Spara och avsluta",
+  "City": "Stad",
+  "not available yet": "inte tillgänglig än",
+  "Not available yet": "Inte tillgängligt än",
+  "Could not save: {error}": "Kunde inte spara: {error}",
+  "Saving keeps the project in My projects, so you can open and adjust it later.": "Sparade projekt finns kvar under Mina projekt, så att du kan öppna och justera dem senare.",
   "Sign in to save this project": "Logga in för att spara projektet",
   "Save": "Spara",
   "“{name}” is saved to your account — open it again from My projects": "”{name}” är sparat på ditt konto – öppna det igen från Mina projekt",
@@ -199,9 +206,15 @@ const CORE: Record<string, string> = {
   "not saved": "inte sparat",
   "Saved {time}": "Sparat {time}",
   "Save this project to your account": "Spara projektet på ditt konto",
+  "Save this project in this browser": "Spara projektet i den här webbläsaren",
+  "“{name}” is saved in this browser — open it again from My projects": "”{name}” är sparat i den här webbläsaren – öppna det igen från Mina projekt",
+  "Saved in this browser on this computer. Clearing the browser's site data removes them.": "Sparade i den här webbläsaren på den här datorn. Om webbläsarens webbplatsdata rensas försvinner de.",
+  "No saved projects yet. Start a project: once it has a name and you continue past Step 1, it saves itself as you work.": "Inga sparade projekt än. Starta ett projekt: när det har ett namn och du går vidare från steg 1 sparas det automatiskt medan du arbetar.",
+  "Continue a project": "Fortsätt ett projekt",
+  "All projects ({n})": "Alla projekt ({n})",
   "{n} building": "{n} byggnad",
   "{n} buildings": "{n} byggnader",
   "Loading…": "Laddar…",
 };
 
-export const SV: Record<string, string> = { ...SV_STEP1, ...SV_STEP2, ...SV_STEP3, ...SV_STEP4, ...SV_STEP5, ...CORE };
+export const SV: Record<string, string> = { ...SV_STEP1, ...SV_STEP2, ...SV_STEP3, ...SV_STEP4, ...SV_STEP5, ...SV_STAGED, ...CORE };
