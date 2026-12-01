@@ -234,7 +234,7 @@ function ToolCard({ tool }: { tool: typeof TOOLS[number] }) {
 
   return (
     <div style={{
-      borderRadius: 14,
+      borderRadius: 7,
       background: "rgba(255,255,255,0.025)",
       border: "1px solid rgba(255,255,255,0.07)",
       overflow: "hidden",
@@ -254,7 +254,7 @@ function ToolCard({ tool }: { tool: typeof TOOLS[number] }) {
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <div style={{
-              width: 40, height: 40, borderRadius: 10,
+              width: 40, height: 40, borderRadius: 5,
               background: `${tool.color}18`,
               display: "flex", alignItems: "center", justifyContent: "center",
               flexShrink: 0,
@@ -281,7 +281,7 @@ function ToolCard({ tool }: { tool: typeof TOOLS[number] }) {
         {/* Features */}
         <div style={{
           background: "rgba(255,255,255,0.03)",
-          borderRadius: 10,
+          borderRadius: 5,
           padding: "12px 14px",
           border: "1px solid rgba(255,255,255,0.05)",
         }}>
@@ -301,7 +301,7 @@ function ToolCard({ tool }: { tool: typeof TOOLS[number] }) {
         {/* Method & equations (tools that document a formal model) */}
         {meth && (
           <div style={{
-            background: "rgba(255,255,255,0.03)", borderRadius: 10, padding: "12px 14px",
+            background: "rgba(255,255,255,0.03)", borderRadius: 5, padding: "12px 14px",
             border: `1px solid ${tool.color}22`,
           }}>
             <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.4, color: `${tool.color}aa`, marginBottom: 12 }}>
@@ -382,7 +382,7 @@ function ToolCard({ tool }: { tool: typeof TOOLS[number] }) {
           <div style={{
             background: `${tool.color}0d`,
             border: `1px solid ${tool.color}2a`,
-            borderRadius: 10,
+            borderRadius: 5,
             padding: "12px 14px",
           }}>
             <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.4, color: `${tool.color}aa`, marginBottom: 8 }}>
@@ -428,7 +428,7 @@ function ToolCard({ tool }: { tool: typeof TOOLS[number] }) {
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
                   fontSize: 12, fontWeight: 600,
-                  padding: "8px 14px", borderRadius: 8,
+                  padding: "8px 14px", borderRadius: 5,
                   background: tool.color,
                   color: "#fff",
                   textDecoration: "none",

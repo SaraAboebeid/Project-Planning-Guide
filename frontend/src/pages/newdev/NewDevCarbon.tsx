@@ -170,7 +170,7 @@ export default function NewDevCarbon() {
       <Card>
         <SectionTitle right={
           <select value={detail?.variant.id ?? ""} onChange={(e) => setDetailId(e.target.value)}
-            style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.14)", borderRadius: 8, color: "#fff", fontSize: 12, padding: "4px 8px" }}>
+            style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.14)", borderRadius: 5, color: "#fff", fontSize: 12, padding: "4px 8px" }}>
             {summaries.map((s) => <option key={s.variant.id} value={s.variant.id}>{s.variant.name}</option>)}
           </select>}>
           {t("Where the carbon comes from - materials")}

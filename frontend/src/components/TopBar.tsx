@@ -16,7 +16,6 @@ import { Building2, Settings as SettingsIcon, Check, FolderOpen, LogIn, LogOut, 
 import { useState } from "react";
 import { useT, useLang, setLang, LANGS } from "../i18n";
 import SettingsModal from "./SettingsModal";
-import ProjectSaveControl from "./ProjectSaveControl";
 import { useAuth, initialsOf } from "../store/auth";
 import { RETURN_KEY } from "../pages/Login";
 import { LOGIN_ENABLED } from "../config/features";
@@ -135,7 +134,7 @@ export default function TopBar({
     alignItems: "center",
     gap: 2,
     padding: 3,
-    borderRadius: 10,
+    borderRadius: 5,
     background: "rgba(255,255,255,0.05)",
     border: "1px solid rgba(255,255,255,0.08)",
   } as const;
@@ -157,7 +156,7 @@ export default function TopBar({
             className={isActive ? "theme-preserve" : undefined}
             style={{
               border: 0,
-              borderRadius: 8,
+              borderRadius: 5,
               padding: "6px 10px",
               cursor: "pointer",
               fontSize: 11,
@@ -176,7 +175,7 @@ export default function TopBar({
   );
 
   const menuItem: React.CSSProperties = {
-    display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "7px 8px", borderRadius: 8, border: 0, cursor: "pointer",
+    display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "7px 8px", borderRadius: 5, border: 0, cursor: "pointer",
     fontSize: 12.5, fontWeight: 600, textAlign: "left", background: "transparent", color: "rgba(255,255,255,0.8)",
   };
 
@@ -209,7 +208,7 @@ export default function TopBar({
     </button>
     {menuOpen && (<>
       <div onClick={() => setMenuOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 40 }} />
-      <div role="menu" style={{ position: "absolute", right: 0, top: 36, zIndex: 41, width: 230, padding: 8, borderRadius: 12,
+      <div role="menu" style={{ position: "absolute", right: 0, top: 36, zIndex: 41, width: 230, padding: 8, borderRadius: 6,
         background: "#0d1117", border: "1px solid rgba(255,255,255,0.14)", boxShadow: "0 12px 32px rgba(0,0,0,0.5)" }}>
         {/* Projects are saved in this browser when nobody is signed in, so
             "My projects" is always there. */}
@@ -240,7 +239,7 @@ export default function TopBar({
         </div>
         {LANGS.map((l) => (
           <button key={l.id} role="menuitemradio" aria-checked={lang === l.id} onClick={() => { setLang(l.id); setMenuOpen(false); }}
-            style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "7px 8px", borderRadius: 8, border: 0, cursor: "pointer",
+            style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "7px 8px", borderRadius: 5, border: 0, cursor: "pointer",
               fontSize: 12.5, fontWeight: lang === l.id ? 700 : 500, textAlign: "left",
               background: lang === l.id ? "rgba(167,141,197,0.16)" : "transparent", color: lang === l.id ? "#fff" : "rgba(255,255,255,0.75)" }}>
             <span style={{ width: 14, display: "inline-flex" }}>{lang === l.id && <Check size={14} color="#A78DC5" />}</span>
@@ -280,7 +279,7 @@ export default function TopBar({
             tabs and the country/city pills keep their room. */}
         <button onClick={() => navigate("/")} title={t("Renovation Planning Toolbox — home")}
           style={{ display: "flex", alignItems: "center", gap: 9, border: 0, background: "transparent", padding: 0, cursor: "pointer" }}>
-          <span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 30, height: 30, borderRadius: 8,
+          <span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 30, height: 30, borderRadius: 5,
             background: "rgba(167,141,197,0.16)", border: "1px solid rgba(167,141,197,0.4)", flexShrink: 0 }}>
             <Building2 size={16} color="#A78DC5" />
           </span>
@@ -339,7 +338,7 @@ export default function TopBar({
               className={country === c.id ? "theme-preserve" : undefined}
               style={{
                 padding: "4px 10px",
-                borderRadius: 8,
+                borderRadius: 5,
                 border: 0,
                 cursor: enabled ? "pointer" : "not-allowed",
                 fontSize: 12,
@@ -369,7 +368,7 @@ export default function TopBar({
               onChange={(e) => { if (cityEnabled(country, e.target.value)) selectCity(e.target.value); }}
               aria-label={t("City")}
               style={{
-                padding: "6px 28px 6px 10px", borderRadius: 10, fontSize: 12, fontWeight: 600, cursor: "pointer",
+                padding: "6px 28px 6px 10px", borderRadius: 5, fontSize: 12, fontWeight: 600, cursor: "pointer",
                 color: "#fff", backgroundColor: "#11161d", border: "1px solid rgba(255,255,255,0.12)",
                 maxWidth: 200,
               }}>
@@ -386,9 +385,6 @@ export default function TopBar({
           </>
         )}
       </div>}
-
-      {/* Saving belongs to the wizard, where there is a project to save. */}
-      {step && <ProjectSaveControl />}
 
       {tabsRightWidth ? <>{tabs}{avatar}</> : avatar}
     </header>

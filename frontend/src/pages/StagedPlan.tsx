@@ -40,8 +40,8 @@ type Country = "SE" | "UK" | "BE";
 const countryOf = (c: string | null | undefined): Country => (c === "United Kingdom" ? "UK" : c === "Belgium" ? "BE" : "SE");
 const assumption = (c: Country, key: string) => ASSUMPTIONS[c].find((a) => a.key === key)?.value ?? null;
 
-const input = { background: "#0d1117", color: "#fff", border: `1px solid ${white(0.15)}`, borderRadius: 7, padding: "5px 8px", fontSize: 13 } as const;
-const btn = (primary = false) => ({ padding: "6px 12px", borderRadius: 8, border: `1px solid ${primary ? ACCENT : white(0.18)}`, background: primary ? `${ACCENT}22` : "transparent", color: primary ? "#E6DFEF" : white(0.85), fontSize: 12.5, fontWeight: 600, cursor: "pointer" }) as const;
+const input = { background: "#0d1117", color: "#fff", border: `1px solid ${white(0.15)}`, borderRadius: 4, padding: "5px 8px", fontSize: 13 } as const;
+const btn = (primary = false) => ({ padding: "6px 12px", borderRadius: 5, border: `1px solid ${primary ? ACCENT : white(0.18)}`, background: primary ? `${ACCENT}22` : "transparent", color: primary ? "#E6DFEF" : white(0.85), fontSize: 12.5, fontWeight: 600, cursor: "pointer" }) as const;
 
 /** `embedded`: shown as view 4.5 inside Step 4 (no page title of its own). */
 export default function StagedPlan({ embedded = false }: { embedded?: boolean } = {}) {
@@ -234,7 +234,7 @@ export default function StagedPlan({ embedded = false }: { embedded?: boolean } 
       )}
 
       {!buildings.length ? (
-        <div style={{ padding: 18, borderRadius: 12, background: white(0.03), border: `1px solid ${white(0.08)}`, color: white(0.7) }}>
+        <div style={{ padding: 18, borderRadius: 6, background: white(0.03), border: `1px solid ${white(0.08)}`, color: white(0.7) }}>
           {t("No simulated packages yet. In Step 4, simulate at least one renovation package (and pick one per building if you like); the staged plan spreads those over the years.")}
         </div>
       ) : (<>
@@ -294,7 +294,7 @@ export default function StagedPlan({ embedded = false }: { embedded?: boolean } 
       </div>
       {doneSteps.length > 0 && <div style={{ fontSize: 12, color: white(0.6) }}>{t("Already done (kept fixed)")}: {doneSteps.map((s) => `${s.address}: ${partName(s.part)} (${settings.done[s.id]})`).join(" · ")}</div>}
       {unscheduled.length > 0 && (
-        <div style={{ fontSize: 12.5, color: "#FCA5A5", padding: "8px 12px", borderRadius: 10, background: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.25)" }}>
+        <div style={{ fontSize: 12.5, color: "#FCA5A5", padding: "8px 12px", borderRadius: 5, background: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.25)" }}>
           {t("Does not fit within {y} years and {b}: {n} measures for {c} — raise the budget or the number of years:", { y: settings.years, b: money(settings.budget), n: unscheduled.length, c: money(unscheduled.reduce((a, s) => a + s.cost, 0)) })}{" "}
           {unscheduled.map((s) => `${s.address}: ${partName(s.part)}`).join(" · ")}
         </div>
@@ -328,7 +328,7 @@ export default function StagedPlan({ embedded = false }: { embedded?: boolean } 
 
       {timeline && schedule && (
         <div style={{ display: "grid", gridTemplateColumns: "minmax(0,3fr) minmax(0,2fr)", gap: 12 }}>
-          <div style={{ borderRadius: 12, border: `1px solid ${white(0.08)}`, overflow: "auto" }}>
+          <div style={{ borderRadius: 6, border: `1px solid ${white(0.08)}`, overflow: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, color: white(0.85) }}>
               <thead><tr style={{ color: white(0.5), background: white(0.03) }}>
                 <th style={{ textAlign: "left", padding: 7 }}>{t("Year")}</th><th style={{ textAlign: "right", padding: 7 }}>{t("Spend")}</th>
@@ -349,7 +349,7 @@ export default function StagedPlan({ embedded = false }: { embedded?: boolean } 
               </tbody>
             </table>
           </div>
-          <div style={{ borderRadius: 12, border: `1px solid ${white(0.08)}`, overflow: "auto" }}>
+          <div style={{ borderRadius: 6, border: `1px solid ${white(0.08)}`, overflow: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, color: white(0.85) }}>
               <thead><tr style={{ color: white(0.5), background: white(0.03) }}>
                 <th style={{ textAlign: "left", padding: 6 }}>{t("Building")}</th>
@@ -394,7 +394,7 @@ function StageChart({ rows, years, money }: { rows: ReturnType<typeof stageTimel
   const bw = iw / years;
   const yS = (v: number) => T + ih - (v / maxS) * ih, yC = (v: number) => T + ih - (v / maxC) * ih;
   return (
-    <div style={{ borderRadius: 12, border: `1px solid ${white(0.08)}`, background: white(0.02), padding: 8 }}>
+    <div style={{ borderRadius: 6, border: `1px solid ${white(0.08)}`, background: white(0.02), padding: 8 }}>
       <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: 170, display: "block" }} role="img" aria-label={t("Spend and CO₂ per year")}>
         <line x1={L} y1={T + ih} x2={L + iw} y2={T + ih} stroke={white(0.2)} />
         <text x={4} y={T + 9} fontSize="11" fill={ACCENT}>{money(maxS)}</text>

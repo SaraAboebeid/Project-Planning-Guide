@@ -56,7 +56,7 @@ function MemberCard({ m }: { m: Member }) {
   return (
     <div
       style={{
-        borderRadius: 14,
+        borderRadius: 7,
         background: "rgba(255,255,255,0.025)",
         border: "1px solid rgba(255,255,255,0.07)",
         borderLeft: `3px solid ${m.roleColor}`,

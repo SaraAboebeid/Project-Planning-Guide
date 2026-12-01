@@ -19,7 +19,7 @@ export function CollapsibleCard({
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div style={{
-      background: "rgba(255,255,255,0.03)", borderRadius: 12,
+      background: "rgba(255,255,255,0.03)", borderRadius: 6,
       border: `1px solid ${open ? `${color}33` : white(0.08)}`, overflow: "hidden",
       transition: "border-color 0.15s",
     }}>

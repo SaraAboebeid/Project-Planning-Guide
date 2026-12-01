@@ -9,6 +9,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, ReferenceL
 import { ASSUMPTIONS } from "../config/optimizationAssumptions";
 import { useT, useLang } from "../i18n";
 import { C } from "../config/colors";
+import { useWizardStore } from "../store/wizard";
 
 // Validated with the dataviz palette checker against the dark surface (#0d1117).
 const SOLAR = "#644686";
@@ -34,6 +35,42 @@ interface PvResult {
 }
 
 const def = (key: string) => ASSUMPTIONS.SE.find((a) => a.key === key)?.value ?? 0;
+
+/** Keep a sizing result for the Step 5 report, keyed by the building's position. */
+function savePvSizing(b: PvBuilding, r: PvResult) {
+  const bb = r.best;
+  const s = useWizardStore.getState();
+  s.setProject({ pvSizing: { ...(s.project.pvSizing ?? {}), [`${b.lat.toFixed(6)},${b.lon.toFixed(6)}`]: {
+    address: b.address, lat: b.lat, lon: b.lon,
+    kwp: r.profitable && bb ? bb.kwp : null, production_kwh: bb?.production_kwh ?? null, self_used_kwh: bb?.self_used_kwh ?? null,
+    self_use_share: bb?.self_use_share ?? null, demand_coverage: bb?.demand_coverage ?? null,
+    capex_sek: bb?.capex_sek ?? null, npv_sek: bb?.npv_sek ?? null, payback_yr: bb?.payback_yr ?? null,
+    max_kwp: r.max_kwp, profitable: r.profitable && !!bb, demand_kwh: r.demand.total_kwh,
+    monthly: { demand_kwh: r.monthly.demand_kwh, production_kwh: r.monthly.production_kwh },
+    at: new Date().toISOString(),
+  } } });
+}
+
+/** Size rooftop solar for one building at the Step 4 default prices (households
+ *  on the shared meter, owner can't deduct VAT - the panel's starting options)
+ *  and keep the result. The Step 5 report calls this for buildings nobody sized
+ *  in Step 4, so the report always carries a recommended size. */
+export async function sizePvWithDefaults(b: PvBuilding, cityId: string, discountRate: number): Promise<void> {
+  if (!b.footprintM2) return;
+  const buy = (def("pv_spot_price") + def("pv_grid_fee") + def("pv_energy_tax")) * 1.25;
+  const res = await fetch("/api/pv/optimize", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      lat: b.lat, lon: b.lon, address: b.address, city_id: cityId, footprint_m2: b.footprintM2,
+      include_households: true, buy_sek_kwh: buy, sell_sek_kwh: def("pv_spot_price") + def("pv_sell_adder"),
+      capex_small_sek_kwp: def("pv_capex_10_100"), capex_large_sek_kwp: def("pv_capex_100_250"), vat_on_capex: true,
+      discount_rate: discountRate, lifetime_yr: Math.round(def("pv_lifetime")), degradation: def("pv_degradation"), om_pct_capex: def("pv_om"),
+    }),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.detail ?? `API ${res.status}`);
+  savePvSizing(b, body as PvResult);
+}
 
 function Num({ label, value, onChange, step, unit }: { label: string; value: number; onChange: (v: number) => void; step?: number; unit: string }) {
   const [text, setText] = useState(String(value));
@@ -93,6 +130,9 @@ export default function PvOptimizerPanel({ buildings, cityId, discountRate }: { 
       const body = await res.json();
       if (!res.ok) throw new Error(body.detail ?? `API ${res.status}`);
       setResult(body);
+      // Keep the outcome for the Step 5 report (it never reached it before
+      // 2026-12-01): the best size at the prices and options set here.
+      savePvSizing(b, body as PvResult);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setResult(null);
@@ -112,7 +152,7 @@ export default function PvOptimizerPanel({ buildings, cityId, discountRate }: { 
   })) : [];
 
   const tile = (label: string, value: string, sub?: string) => (
-    <div style={{ padding: "10px 12px", borderRadius: 10, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", minWidth: 130, flex: 1 }}>
+    <div style={{ padding: "10px 12px", borderRadius: 5, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", minWidth: 130, flex: 1 }}>
       <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.5)" }}>{label}</div>
       <div style={{ fontSize: 18, fontWeight: 700, color: "#fff", marginTop: 2 }}>{value}</div>
       {sub && <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.4)", marginTop: 1 }}>{sub}</div>}
@@ -120,7 +160,7 @@ export default function PvOptimizerPanel({ buildings, cityId, discountRate }: { 
   );
 
   return (
-    <div style={{ borderRadius: 14, padding: "16px 18px", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", gap: 14 }}>
+    <div style={{ borderRadius: 7, padding: "16px 18px", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
         <Sun size={18} color={SOLAR} style={{ marginTop: 2 }} />
         <div style={{ flex: 1 }}>
@@ -134,7 +174,7 @@ export default function PvOptimizerPanel({ buildings, cityId, discountRate }: { 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "center", fontSize: 12, color: "rgba(255,255,255,0.75)" }}>
         {buildings.length > 1 && (
           <select value={idx} onChange={(e) => setIdx(Number(e.target.value))}
-            style={{ padding: "5px 9px", borderRadius: 8, fontSize: 12, fontWeight: 600, background: "#0d1117", color: "#fff", border: "1px solid rgba(255,255,255,0.15)", maxWidth: 260 }}>
+            style={{ padding: "5px 9px", borderRadius: 5, fontSize: 12, fontWeight: 600, background: "#0d1117", color: "#fff", border: "1px solid rgba(255,255,255,0.15)", maxWidth: 260 }}>
             {buildings.map((x, i) => <option key={`${x.lat},${x.lon}`} value={i}>{x.address ?? t("Building {n}", { n: i + 1 })}</option>)}
           </select>
         )}
@@ -153,7 +193,7 @@ export default function PvOptimizerPanel({ buildings, cityId, discountRate }: { 
       </div>
 
       {showAssumptions && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 14, padding: "12px 14px", borderRadius: 10, background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.07)" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 14, padding: "12px 14px", borderRadius: 5, background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.07)" }}>
           <Num label={t("Spot price, yearly average")} unit="kr/kWh" value={p.spot} step={0.05} onChange={(v) => setP({ ...p, spot: v })} />
           <Num label={t("Grid fee (per kWh)")} unit="kr/kWh" value={p.grid} step={0.01} onChange={(v) => setP({ ...p, grid: v })} />
           <Num label={t("Energy tax")} unit="kr/kWh" value={p.tax} step={0.01} onChange={(v) => setP({ ...p, tax: v })} />
@@ -221,7 +261,7 @@ export default function PvOptimizerPanel({ buildings, cityId, discountRate }: { 
                       <XAxis dataKey="month" tick={{ fontSize: 11, fill: "rgba(255,255,255,0.45)" }} />
                       <YAxis tick={{ fontSize: 11, fill: "rgba(255,255,255,0.45)" }} width={56}
                         tickFormatter={(v: number) => `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k`} />
-                      <Tooltip contentStyle={{ background: "#0d1117", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 8, fontSize: 12 }}
+                      <Tooltip contentStyle={{ background: "#0d1117", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 5, fontSize: 12 }}
                         cursor={{ fill: "rgba(255,255,255,0.05)" }} formatter={(v: number, name: string) => [`${v.toLocaleString(locale)} kWh`, name]} />
                       <Legend wrapperStyle={{ fontSize: 11.5 }} iconType="square" />
                       <Bar dataKey="use" name={t("Electricity use")} fill={DEMAND} radius={[4, 4, 0, 0]} isAnimationActive={false} />
@@ -247,7 +287,7 @@ export default function PvOptimizerPanel({ buildings, cityId, discountRate }: { 
         </div>
       )}
       {!busy && !result && !error && b?.footprintM2 && (
-        <button onClick={run} style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, border: 0, background: "var(--brand-deep)", color: "#fff", fontWeight: 600, cursor: "pointer" }}>
+        <button onClick={run} style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 5, border: 0, background: "var(--brand-deep)", color: "#fff", fontWeight: 600, cursor: "pointer" }}>
           <Play size={13} /> {t("Find best size")}
         </button>
       )}

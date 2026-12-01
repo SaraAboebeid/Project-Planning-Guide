@@ -15,7 +15,7 @@ const COUNTRY_NAME: Record<Country, string> = { SE: "Sweden", UK: "United Kingdo
 
 function AssumptionRow({ a, liveText }: { a: Assumption; liveText?: string | null }) {
   return (
-    <div style={{ background: "rgba(255,255,255,0.03)", border: `1px solid ${white(0.08)}`, borderRadius: 10, padding: "10px 14px" }}>
+    <div style={{ background: "rgba(255,255,255,0.03)", border: `1px solid ${white(0.08)}`, borderRadius: 5, padding: "10px 14px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, flexWrap: "wrap" }}>
         <span style={{ fontSize: 13, fontWeight: 600, color: white(0.85) }}>{a.label}</span>
         <span style={{ fontSize: 13, fontWeight: 700, color: "#8B6EAD", whiteSpace: "nowrap" }}>
@@ -88,7 +88,7 @@ export default function OptimizationAssumptions({ country = "SE" }: { country?: 
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {OPTION_DATA_SOURCES[country].map((s) => (
             <div key={s.label} style={{ display: "flex", gap: 10, fontSize: 12, lineHeight: 1.5,
-              background: "rgba(255,255,255,0.03)", border: `1px solid ${white(0.08)}`, borderRadius: 10, padding: "8px 14px" }}>
+              background: "rgba(255,255,255,0.03)", border: `1px solid ${white(0.08)}`, borderRadius: 5, padding: "8px 14px" }}>
               <span style={{ minWidth: 150, fontWeight: 600, color: white(0.8) }}>{s.label}</span>
               <span style={{ color: white(0.55) }}>{s.text}</span>
             </div>

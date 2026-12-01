@@ -753,7 +753,7 @@ export default function DefineProject() {
                 style={{
                   background: selected ? "#8B6EAD" : "rgba(13,17,40,0.85)",
                   border: `2px solid ${selected ? "#8B6EAD" : "rgba(255,255,255,0.10)"}`,
-                  borderRadius: 16,
+                  borderRadius: 8,
                   padding: "24px 20px",
                   textAlign: "center",
                   cursor: disabled ? "not-allowed" : "pointer",

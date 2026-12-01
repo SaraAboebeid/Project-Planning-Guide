@@ -164,7 +164,7 @@ export default function ClimateGoalPanel({ a }: { a: GoalAssessment }) {
               )}
               {/* Expanded: the assembly on each component of this package */}
               {open && hasMat && (
-                <div style={{ margin: "4px 0 6px 20px", padding: "8px 12px", borderRadius: 8,
+                <div style={{ margin: "4px 0 6px 20px", padding: "8px 12px", borderRadius: 5,
                   background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)",
                   display: "flex", flexDirection: "column", gap: 8 }}>
                   {r.materials!.map((m, i) => (
@@ -302,7 +302,7 @@ export function ClimateGoalRatingPanel({ a }: { a: RatingAssessment }) {
       </div>
 
       {/* Every building: band today → estimated band under each package. */}
-      <div style={{ overflowX: "auto", borderRadius: 10, border: "1px solid rgba(255,255,255,0.08)" }}>
+      <div style={{ overflowX: "auto", borderRadius: 5, border: "1px solid rgba(255,255,255,0.08)" }}>
         <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 12, minWidth: 420 }}>
           <thead>
             <tr style={{ color: "rgba(255,255,255,0.45)", textAlign: "left" }}>

@@ -46,7 +46,7 @@ export default function ModelInputsPanel({ spec, country, cityId, editable, onEd
 
   if (err) return <div className="px-3 py-2 text-[12px] text-red-300">{t("Could not load the model inputs:")} {err}</div>;
   if (!data) return <div className="px-3 py-2 text-[12px] text-white/45">{t("Loading the model inputs…")}</div>;
-  if (data.engine !== "rc") return <div className="px-3 py-2 text-[12px] text-white/45">{t("The input overview is available for Swedish buildings (EPSM RC model).")}</div>;
+  if (data.engine !== "rc") return <div className="px-3 py-2 text-[12px] text-white/45">{t("The input overview is available for Swedish buildings.")}</div>;
 
   const edited = new Set(data.edited ?? []);
   const edits = (spec.edits ?? {}) as Record<string, unknown>;
@@ -74,6 +74,9 @@ export default function ModelInputsPanel({ spec, country, cityId, editable, onEd
       {options.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
     </select>
   ) : <span className="text-white/80">{value ? t(options.find((o) => o[0] === value)?.[1] ?? value) : "—"}</span>;
+  // Walls whose glazing came from Step 2 façade photos, in compass order.
+  const photoDirs = (["north", "east", "south", "west"] as const)
+    .flatMap((d) => (data.window_share_photos?.[d] != null ? [[d, data.window_share_photos[d]!] as const] : []));
   const Src = ({ text, field }: { text?: string | null; field?: string }) => (
     <span className="text-[11px] text-white/40">
       {field && edits[field] != null
@@ -122,7 +125,14 @@ export default function ModelInputsPanel({ spec, country, cityId, editable, onEd
           ? <Choice field="shared_walls" value={edits.shared_walls === "off" ? "off" : "on"} options={[["on", `${data.shared_walls} shared (no heat loss)`], ["off", "Treat all walls as outside walls"]]} />
           : "0"}
       </Row>
-      <Row label="Window share" src={<Src text={data.window_share_source} />}>{data.window_share != null ? `${Math.round(data.window_share * 100)} %` : "—"} <span className="text-white/40">({data.window_area_m2} m²)</span></Row>
+      <Row label="Window share" src={photoDirs.length
+          ? <span className="text-[11px] text-white/40">
+              {t("measured (Street View / 3D city model / photos)")}:{photoDirs.map(([d, v]) => `${t(d)} ${Math.round(v * 100)} %`).join(", ")}
+              {photoDirs.length < 4 && <>; {t("other walls")}: {t(data.window_share_source ?? "typical for the use")}</>}
+            </span>
+          : <Src text={data.window_share_source} />}>
+        {data.window_share != null ? `${Math.round(data.window_share * 100)} %` : "—"} <span className="text-white/40">({data.window_area_m2} m²)</span>
+      </Row>
 
       <Head>Envelope U-values (W/m²K)</Head>
       {([["wall", "u_wall", "Walls"], ["roof", "u_roof", "Roof"], ["win", "u_window", "Windows"], ["floor", "u_floor", "Floor"]] as const).map(([p, f, l]) => (

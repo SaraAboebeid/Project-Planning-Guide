@@ -8,7 +8,7 @@ import TopBar from "./TopBar";
 import ThemeToggle from "./ThemeToggle";
 import { useT } from "../i18n";
 import { Loader2, Save } from "lucide-react";
-import { saveProject } from "../utils/projectSave";
+import { saveProject, useProjectAutosave } from "../utils/projectSave";
 
 // ── Icons ──────────────────────────────────────────────────────────────────
 function Icon({ d, size = 18 }: { d: string; size?: number }) {
@@ -180,6 +180,18 @@ export default function WizardLayout() {
   // Final step's "Save and finish".
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
+  // Autosave keeps a saved project current in the background (2026-12-01: its
+  // "Saved 13:27" status line left the top bar; "Save for later" below replaces it).
+  useProjectAutosave();
+  const [savingForLater, setSavingForLater] = useState(false);
+  const saveForLater = async () => {
+    setSavingForLater(true); setFinishError(null);
+    // Saved under the Step 1 project name; the home page lists it under
+    // "Continue a project", reopening at this step.
+    try { await saveProject(); navigate("/"); }
+    catch (e) { setFinishError(e instanceof Error ? e.message : String(e)); }
+    finally { setSavingForLater(false); }
+  };
   useEffect(() => {
     if (!isLastStep) { setSplash("gone"); return; }
     setSplash("in");
@@ -204,7 +216,7 @@ export default function WizardLayout() {
     4: "compile everything into a shareable report.",
   } : {
     1: "review each building's data, fill any gaps, and choose which buildings carry forward.",
-    2: "simulate the as-built performance of the selected buildings — the baseline to compare against.",
+    2: "check each building's model inputs, then simulate its performance today — the baseline to compare against.",
     3: "design renovation packages and simulate each against the baseline for energy, cost and carbon.",
     4: "compile everything into a shareable report.",
   };
@@ -318,7 +330,7 @@ export default function WizardLayout() {
                 style={{ background: "#0d1117", borderTop: "1px solid rgba(255,255,255,0.07)" }}>
           <button onClick={() => (wizardNav.onBack ? wizardNav.onBack() : goBack())} style={{
             display: "flex", alignItems: "center", gap: 8, padding: "8px 16px",
-            borderRadius: 12, fontSize: 13, fontWeight: 500, color: "rgba(255,255,255,0.65)",
+            borderRadius: 6, fontSize: 13, fontWeight: 500, color: "rgba(255,255,255,0.65)",
             background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.10)",
             cursor: "pointer", transition: "all 0.15s",
           }}>
@@ -328,7 +340,11 @@ export default function WizardLayout() {
               the step blocks Continue; otherwise a preview of the next step. */}
           {!isLastStep ? (
             <div style={{ flex: 1, minWidth: 0, display: "flex", justifyContent: "center", padding: "0 16px" }}>
-              {nextError ? (
+              {finishError ? (
+                <div style={{ maxWidth: 660, fontSize: 12, fontWeight: 600, color: "#fca5a5", textAlign: "center" }}>
+                  ⚠ {t("Could not save: {error}", { error: finishError })}
+                </div>
+              ) : nextError ? (
                 <div style={{ maxWidth: 660, fontSize: 12, fontWeight: 600, color: "#fca5a5", lineHeight: 1.4, textAlign: "center", display: "flex", alignItems: "center", gap: 7 }}>
                   <span style={{ color: "#E2483B", fontSize: 15, lineHeight: 1 }}>⚠</span> {nextError}
                 </div>
@@ -362,11 +378,25 @@ export default function WizardLayout() {
               className="no-hover-shadow theme-preserve"
               style={{
                 display: "flex", alignItems: "center", gap: 8, padding: "8px 24px",
-                borderRadius: 12, fontSize: 13, fontWeight: 600, color: "#fff",
+                borderRadius: 6, fontSize: 13, fontWeight: 600, color: "#fff",
                 background: "var(--brand-deep)", border: 0, cursor: finishing ? "wait" : "pointer",
               }}>
               {finishing ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
               {t("Save and finish")}
+            </button>
+          )}
+          {/* Save and leave: the project reopens from the home page at this step. */}
+          {!isLastStep && (
+            <button onClick={saveForLater} disabled={savingForLater}
+              title={t("Save the project and come back to it later from the home page")}
+              style={{
+                display: "flex", alignItems: "center", gap: 8, padding: "8px 16px",
+                borderRadius: 6, fontSize: 13, fontWeight: 500, color: "rgba(255,255,255,0.75)",
+                background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)",
+                cursor: savingForLater ? "wait" : "pointer", transition: "all 0.15s",
+              }}>
+              {savingForLater ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+              {t("Save for later")}
             </button>
           )}
           {/* No Continue on the final step (Report) — nothing comes after it. */}
@@ -378,7 +408,7 @@ export default function WizardLayout() {
               className="no-hover-shadow theme-preserve"
               style={{
                 display: "flex", alignItems: "center", gap: 8, padding: "8px 24px",
-                borderRadius: 12, fontSize: 13, fontWeight: 600, color: "#fff",
+                borderRadius: 6, fontSize: 13, fontWeight: 600, color: "#fff",
                 background: canNext ? "var(--brand-deep)" : "rgba(255,255,255,0.10)",
                 boxShadow: canNext ? "none" : "none", border: 0,
                 cursor: canNext ? "pointer" : "not-allowed",

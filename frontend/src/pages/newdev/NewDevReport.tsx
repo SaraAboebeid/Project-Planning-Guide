@@ -38,7 +38,7 @@ export default function NewDevReport() {
           <StepHeader step={5} title="Report" intro="What was compared, and how each design option performs on energy, carbon and energy cost." />
         </div>
         <button className="no-print" onClick={() => window.print()}
-          style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, fontWeight: 600, padding: "8px 14px", borderRadius: 10,
+          style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, fontWeight: 600, padding: "8px 14px", borderRadius: 5,
             background: "rgba(255,255,255,0.06)", color: "#fff", border: "1px solid rgba(255,255,255,0.14)", cursor: "pointer" }}>
           <Printer size={15} /> {t("Print / save as PDF")}
         </button>

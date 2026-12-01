@@ -232,7 +232,7 @@ export default function ParallelCoordinates({
         <div style={{
           position: "absolute", left: Math.min(tip.x + 12, (wrapRef.current?.clientWidth ?? 400) - 200), top: tip.y + 8,
           pointerEvents: "none", zIndex: 5, maxWidth: 230,
-          background: "rgba(13,17,23,0.97)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 8, padding: "8px 10px",
+          background: "rgba(13,17,23,0.97)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 5, padding: "8px 10px",
           fontSize: 11.5, color: "rgba(255,255,255,0.8)", boxShadow: "0 4px 20px rgba(0,0,0,0.5)",
         }}>
           <div style={{ display: "flex", gap: 10, marginBottom: 5, fontWeight: 600 }}>

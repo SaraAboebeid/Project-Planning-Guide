@@ -70,7 +70,7 @@ export default function EpcPanel() {
                       <Cell key={d.class} fill={d.color} />
                     ))}
                   </Pie>
-                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 5 }} />
                 </PieChart>
               </ResponsiveContainer>
             </div>
@@ -118,7 +118,7 @@ export default function EpcPanel() {
                 />
                 <Tooltip
                   formatter={(v: number) => [`${v} kWh/m²·yr`, "Avg. Performance"]}
-                  contentStyle={{ fontSize: 12, borderRadius: 8 }}
+                  contentStyle={{ fontSize: 12, borderRadius: 5 }}
                 />
                 <Line
                   type="monotone"
@@ -167,7 +167,7 @@ export default function EpcPanel() {
                     name === "avgPerf" ? `${v} kWh/m²·yr` : `${v} buildings`,
                     name === "avgPerf" ? "Avg. Performance" : "Count",
                   ]}
-                  contentStyle={{ fontSize: 12, borderRadius: 8 }}
+                  contentStyle={{ fontSize: 12, borderRadius: 5 }}
                 />
                 <Legend iconSize={10} wrapperStyle={{ fontSize: 12 }} />
                 <Bar name="Avg Performance (kWh/m²)" dataKey="avgPerf" fill="var(--brand-deep)" radius={[4, 4, 0, 0]} />

@@ -243,7 +243,7 @@ function SourceCard({ source }: { source: Source }) {
 
   return (
     <div style={{
-      borderRadius: 14,
+      borderRadius: 7,
       border: `1px solid ${expanded ? `${source.accent}60` : "rgba(255,255,255,0.10)"}`,
       background: expanded ? `${source.accent}0f` : "rgba(13,17,23,0.8)",
       overflow: "hidden",
@@ -252,7 +252,7 @@ function SourceCard({ source }: { source: Source }) {
         <div style={{
           width: 40,
           height: 40,
-          borderRadius: 10,
+          borderRadius: 5,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -286,7 +286,7 @@ function SourceCard({ source }: { source: Source }) {
         <button
           onClick={togglePreview}
           style={{
-            borderRadius: 8,
+            borderRadius: 5,
             border: `1px solid ${expanded ? `${source.accent}70` : "rgba(255,255,255,0.16)"}`,
             background: expanded ? `${source.accent}2a` : "rgba(255,255,255,0.06)",
             color: expanded ? source.accent : "rgba(255,255,255,0.75)",
@@ -328,7 +328,7 @@ function SourceCard({ source }: { source: Source }) {
             <div style={{ color: "rgba(255,255,255,0.4)", fontSize: 12 }}>No rows returned.</div>
           )}
           {!loading && !error && rows && rows.length > 0 && (
-            <div style={{ overflowX: "auto", borderRadius: 8, border: "1px solid rgba(255,255,255,0.10)" }}>
+            <div style={{ overflowX: "auto", borderRadius: 5, border: "1px solid rgba(255,255,255,0.10)" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                 <thead>
                   <tr style={{ background: "rgba(255,255,255,0.04)" }}>
@@ -424,7 +424,7 @@ export default function UKDataExplorer() {
             <div key={c.id} style={{
               flex: "1 1 180px",
               padding: "12px 14px",
-              borderRadius: 12,
+              borderRadius: 6,
               border: "1px solid rgba(255,255,255,0.10)",
               background: "rgba(13,17,23,0.8)",
             }}>
@@ -442,7 +442,7 @@ export default function UKDataExplorer() {
 
       {cities && cities.length === 0 && (
         <div style={{
-          padding: "12px 16px", marginBottom: 20, borderRadius: 10,
+          padding: "12px 16px", marginBottom: 20, borderRadius: 5,
           border: "1px solid rgba(232,136,12,0.35)", background: "rgba(232,136,12,0.08)",
           fontSize: 12, color: "#E8880C",
         }}>

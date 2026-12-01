@@ -70,7 +70,7 @@ export default function ComponentValuePanel({ input, currency, scopeLabel }: {
   const yrs = (v: number | null) => v == null ? "—" : v > 100 ? t("> 100 yr") : t("{n} yr", { n: v.toFixed(v < 10 ? 1 : 0) });
 
   return (
-    <div style={{ marginTop: 14, borderRadius: 14, background: white(0.03), border: `1px solid ${white(0.08)}`, overflow: "hidden" }}>
+    <div style={{ marginTop: 14, borderRadius: 7, background: white(0.03), border: `1px solid ${white(0.08)}`, overflow: "hidden" }}>
       <button onClick={() => setOpen((o) => !o)}
         style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "12px 18px",
           background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}>

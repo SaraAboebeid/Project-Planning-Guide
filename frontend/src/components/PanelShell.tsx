@@ -19,13 +19,13 @@ export default function PanelShell({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div style={{ borderRadius: 14, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", overflow: "hidden" }}>
+    <div style={{ borderRadius: 7, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", overflow: "hidden" }}>
       <button
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         style={{ width: "100%", display: "flex", alignItems: "center", gap: 11, padding: "14px 18px", background: "transparent", border: 0, cursor: "pointer", textAlign: "left" }}
       >
-        <span style={{ width: 32, height: 32, borderRadius: 9, background: `${iconColor}22`, color: iconColor, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+        <span style={{ width: 32, height: 32, borderRadius: 5, background: `${iconColor}22`, color: iconColor, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
           {icon}
         </span>
         <span style={{ flex: 1, minWidth: 0 }}>

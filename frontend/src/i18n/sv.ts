@@ -24,6 +24,13 @@ const CORE: Record<string, string> = {
   "Renovation Planning Toolbox": "Verktygslåda för renoveringsplanering",
   "Renovation Planning Toolbox — home": "Verktygslåda för renoveringsplanering – startsida",
   "Digital Twin Decision Support": "Beslutsstöd med digital tvilling",
+  // ── Landing page: housing-company interfaces ──
+  "Housing company interfaces": "Gränssnitt för bostadsbolag",
+  "Open the {name} interface in a new tab": "Öppna gränssnittet för {name} i en ny flik",
+  "The {name} interface is not available yet": "Gränssnittet för {name} finns inte än",
+  "The {name} interface is not set up on this server": "Gränssnittet för {name} är inte uppsatt på den här servern",
+  "coming soon": "kommer snart",
+  "not available": "inte tillgängligt",
   "Workflow": "Arbetsflöde",
   "Analysis Tools": "Analysverktyg",
   "Data Explorer": "Datautforskaren",
@@ -50,16 +57,16 @@ const CORE: Record<string, string> = {
   "Select & Baseline": "Urval och nuläge",
   "Renovation Calculator": "Renoveringskalkylator",
   "Report": "Rapport",
-  "Name the project, choose what to optimise for, and pick the buildings: an area on the map, a district, single addresses or an uploaded building list (CSV).":
-    "Namnge projektet, välj vad som ska optimeras och välj byggnaderna: ett område på kartan, en stadsdel, enstaka adresser eller en uppladdad byggnadslista (CSV).",
-  "Review and correct each building’s data, add the owner and past renovations, check façade photos for defects, and rank the buildings to see which to renovate first.":
-    "Granska och rätta varje byggnads data, lägg till ägare och tidigare renoveringar, kontrollera fasadfoton efter skador och rangordna byggnaderna för att se vilka som bör renoveras först.",
-  "Confirm which buildings to carry forward, then simulate their energy use as they are today — the baseline every renovation is compared with.":
-    "Bekräfta vilka byggnader som går vidare och simulera sedan deras energianvändning som de är i dag – nuläget som varje renovering jämförs med.",
+  "Name the project and pick the buildings: addresses (ranges like 9 A–C too), clicks on the map, a drawn box or shape, a district, or an uploaded building list.":
+    "Namnge projektet och välj byggnaderna: adresser (även intervall som 9 A–C), klick i kartan, en ritad ruta eller form, en stadsdel eller en uppladdad byggnadslista.",
+  "Check each building’s data and correct what you know, add owners and past renovations, inspect façade photos for defects, and rank which buildings to renovate first.":
+    "Kontrollera varje byggnads data och rätta det du vet, lägg till ägare och tidigare renoveringar, granska fasadfoton efter skador och rangordna vilka byggnader som bör renoveras först.",
+  "Confirm which buildings to carry forward, open each one to see and edit every input the energy model uses, then simulate today’s heating: the baseline every renovation is compared with.":
+    "Bekräfta vilka byggnader som går vidare, öppna var och en för att se och ändra alla indata energimodellen använder, och simulera sedan dagens uppvärmning: nuläget som varje renovering jämförs med.",
   "Build renovation packages, compare their energy, cost and carbon, check heating systems and rooftop solar, and plan the work year by year within a budget.":
     "Sätt ihop renoveringspaket, jämför energi, kostnad och klimatpåverkan, titta på värmesystem och solceller, och planera arbetet år för år inom en budget.",
-  "What was analysed, the baseline, façade findings, every package tested, the recommended ones, the city climate target and the staged plan — shareable or saved as PDF.":
-    "Vad som analyserats, nuläget, fasadfynd, alla testade paket, de rekommenderade, stadens klimatmål och den etappvisa planen – att dela eller spara som PDF.",
+  "What was analysed, the baseline, façade findings, every package tested, the recommended ones, the city climate target and the staged plan, ready to share or save as PDF.":
+    "Vad som analyserats, nuläget, fasadfynd, alla testade paket, de rekommenderade, stadens klimatmål och den etappvisa planen, klart att dela eller spara som PDF.",
 
   // Dataset numbers
   "3D buildings": "byggnader",
@@ -80,6 +87,10 @@ const CORE: Record<string, string> = {
   "Chalmers Login": "Chalmers-inloggning",
   "Sign in with Chalmers": "Logga in med Chalmers",
   "Partner Login": "Partnerinloggning",
+  // Home-panel access chips (short: the row is three across)
+  "Guest": "Gäst",
+  "Chalmers": "Chalmers",
+  "Partner": "Partner",
   "Sign in with partner": "Logga in som partner",
   "Soon": "Snart",
   "Start Planning": "Börja planera",
@@ -113,8 +124,8 @@ const CORE: Record<string, string> = {
   "Compiling the baseline, renovation packages and recommendations": "Sammanställer nuläget, renoveringspaketen och rekommendationerna",
   "review each building's data, fill any gaps, and choose which buildings carry forward.":
     "granska varje byggnads data, fyll eventuella luckor och välj vilka byggnader som går vidare.",
-  "simulate the as-built performance of the selected buildings — the baseline to compare against.":
-    "simulera de valda byggnadernas nuvarande prestanda – nuläget att jämföra mot.",
+  "check each building's model inputs, then simulate its performance today — the baseline to compare against.":
+    "kontrollera varje byggnads indata till modellen och simulera sedan dess prestanda i dag – nuläget att jämföra mot.",
   "design renovation packages and simulate each against the baseline for energy, cost and carbon.":
     "utforma renoveringspaket och simulera varje paket mot nuläget för energi, kostnad och klimatpåverkan.",
   "compile everything into a shareable report.": "sammanställ allt i en rapport som kan delas.",
@@ -193,6 +204,8 @@ const CORE: Record<string, string> = {
   "Delete “{name}”? This can't be undone.": "Ta bort ”{name}”? Det går inte att ångra.",
   "Delete “{name}”": "Ta bort ”{name}”",
   "Save and finish": "Spara och avsluta",
+  "Save for later": "Spara till senare",
+  "Save the project and come back to it later from the home page": "Spara projektet och fortsätt senare från startsidan",
   "City": "Stad",
   "not available yet": "inte tillgänglig än",
   "Not available yet": "Inte tillgängligt än",

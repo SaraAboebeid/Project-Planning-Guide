@@ -37,7 +37,7 @@ export default function ClimateGoalBuildingTable({ a }: { a: BuildingGoalAssessm
       </div>
 
       {/* Wide matrix scrolls in its own container — never widens the page. */}
-      <div style={{ overflowX: "auto", borderRadius: 10, border: "1px solid rgba(255,255,255,0.08)" }}>
+      <div style={{ overflowX: "auto", borderRadius: 5, border: "1px solid rgba(255,255,255,0.08)" }}>
         <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 12 }}>
           <thead>
             <tr>

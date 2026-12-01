@@ -12,16 +12,16 @@ import { useT } from "../i18n";
 import { C, tint } from "../config/colors";
 
 const card: React.CSSProperties = {
-  maxWidth: 440, margin: "48px auto", padding: "28px 28px 24px", borderRadius: 16,
+  maxWidth: 440, margin: "48px auto", padding: "28px 28px 24px", borderRadius: 8,
   background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.1)",
 };
 const input: React.CSSProperties = {
-  width: "100%", padding: "10px 12px", borderRadius: 10, fontSize: 14, color: "#fff",
+  width: "100%", padding: "10px 12px", borderRadius: 5, fontSize: 14, color: "#fff",
   background: "#0d1117", border: "1px solid rgba(255,255,255,0.15)", outline: "none",
 };
 const primary = (disabled: boolean): React.CSSProperties => ({
   display: "flex", alignItems: "center", justifyContent: "center", gap: 8, width: "100%", padding: "10px 16px",
-  borderRadius: 10, border: 0, fontSize: 14, fontWeight: 700, cursor: disabled ? "not-allowed" : "pointer",
+  borderRadius: 5, border: 0, fontSize: 14, fontWeight: 700, cursor: disabled ? "not-allowed" : "pointer",
   background: disabled ? "rgba(255,255,255,0.08)" : "var(--brand-deep)", color: disabled ? "rgba(255,255,255,0.4)" : "#fff",
 });
 
@@ -68,7 +68,7 @@ export function LoginPage() {
             placeholder="name@chalmers.se" style={{ ...input, marginBottom: 12 }} />
           {error && (
             <div role="alert" style={{ fontSize: 12.5, color: C.bad, background: tint(C.bad, 0.1), border: `1px solid ${tint(C.bad, 0.35)}`,
-              borderRadius: 8, padding: "8px 10px", marginBottom: 12, lineHeight: 1.5 }}>⚠ {error}</div>
+              borderRadius: 5, padding: "8px 10px", marginBottom: 12, lineHeight: 1.5 }}>⚠ {error}</div>
           )}
           <button onClick={send} disabled={!email.trim() || state === "sending"} style={primary(!email.trim() || state === "sending")}>
             {state === "sending" ? <Loader2 size={15} className="animate-spin" /> : <Mail size={15} />}

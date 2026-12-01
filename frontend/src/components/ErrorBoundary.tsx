@@ -22,12 +22,12 @@ export default class ErrorBoundary extends Component<Props, State> {
     if (!error) return this.props.children;
     return (
       <div style={{ minHeight: "100vh", background: "#0d1117", color: "#fff", fontFamily: "Inter, system-ui, sans-serif", padding: 24 }}>
-        <div style={{ maxWidth: 720, margin: "48px auto", background: "rgba(226,72,59,0.07)", border: "1px solid rgba(226,72,59,0.3)", borderRadius: 14, padding: 26 }}>
+        <div style={{ maxWidth: 720, margin: "48px auto", background: "rgba(226,72,59,0.07)", border: "1px solid rgba(226,72,59,0.3)", borderRadius: 7, padding: 26 }}>
           <h2 style={{ color: "#fca5a5", margin: "0 0 6px", fontSize: 18 }}>Something went wrong on this screen</h2>
           <p style={{ color: "rgba(255,255,255,0.6)", fontSize: 13, margin: "0 0 14px", lineHeight: 1.6 }}>
             A component hit an error. Copy the details below so it can be fixed — or reset the session if it keeps happening.
           </p>
-          <pre style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 12, background: "#000", padding: 12, borderRadius: 8, color: "#fca5a5", overflow: "auto", maxHeight: 320, margin: 0 }}>
+          <pre style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 12, background: "#000", padding: 12, borderRadius: 5, color: "#fca5a5", overflow: "auto", maxHeight: 320, margin: 0 }}>
             {error.message}
             {"\n\n"}
             {error.stack}
@@ -37,15 +37,15 @@ export default class ErrorBoundary extends Component<Props, State> {
           </p>
           <div style={{ display: "flex", gap: 10, marginTop: 12, flexWrap: "wrap" }}>
             <button onClick={() => { location.reload(); }}
-              style={{ padding: "8px 16px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(255,255,255,0.06)", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13 }}>
+              style={{ padding: "8px 16px", borderRadius: 5, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(255,255,255,0.06)", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13 }}>
               Reload page
             </button>
             <button onClick={() => { try { sessionStorage.clear(); localStorage.removeItem("ppg-wizard-v1"); } catch { /**/ } location.href = "/"; }}
-              style={{ padding: "8px 16px", borderRadius: 8, border: 0, background: "var(--brand-deep)", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13 }}>
+              style={{ padding: "8px 16px", borderRadius: 5, border: 0, background: "var(--brand-deep)", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13 }}>
               Reset session &amp; reload
             </button>
             <button onClick={() => this.setState({ error: null })}
-              style={{ padding: "8px 16px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.12)", background: "transparent", color: "rgba(255,255,255,0.5)", cursor: "pointer", fontWeight: 500, fontSize: 13 }}>
+              style={{ padding: "8px 16px", borderRadius: 5, border: "1px solid rgba(255,255,255,0.12)", background: "transparent", color: "rgba(255,255,255,0.5)", cursor: "pointer", fontWeight: 500, fontSize: 13 }}>
               Dismiss (keep old code)
             </button>
           </div>

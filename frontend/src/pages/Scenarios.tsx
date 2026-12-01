@@ -207,7 +207,7 @@ function ProjectFlowDiagram({ activeType, onTypeChange }: {
 
   return (
     <div style={{
-      borderRadius: 14,
+      borderRadius: 7,
       background: "rgba(255,255,255,0.015)",
       border: "1px solid rgba(255,255,255,0.07)",
       marginBottom: 20, overflow: "hidden",
@@ -231,7 +231,7 @@ function ProjectFlowDiagram({ activeType, onTypeChange }: {
                 disabled={disabled}
                 title={disabled ? "Coming soon — not available yet" : undefined}
                 style={{
-                padding: "6px 14px", borderRadius: 8, fontSize: 12, fontWeight: 600,
+                padding: "6px 14px", borderRadius: 5, fontSize: 12, fontWeight: 600,
                 cursor: disabled ? "not-allowed" : "pointer",
                 border: `1px solid ${on && !disabled ? col : "rgba(255,255,255,0.10)"}`,
                 background: on && !disabled ? `${col}22` : "transparent",
@@ -277,7 +277,7 @@ function ProjectFlowDiagram({ activeType, onTypeChange }: {
                   key={`node-${step.n}`}
                   onClick={() => !isHere && navigate(`/step/${step.n}`)}
                   style={{
-                    borderRadius: 10, padding: "12px 10px", position: "relative",
+                    borderRadius: 5, padding: "12px 10px", position: "relative",
                     background: isHere ? `${step.color}18` : "rgba(255,255,255,0.03)",
                     border: `1px solid ${isHere ? step.color + "60" : step.color + "32"}`,
                     cursor: isHere ? "default" : "pointer",
@@ -286,7 +286,7 @@ function ProjectFlowDiagram({ activeType, onTypeChange }: {
                   }}
                 >
                   <div style={{
-                    width: 24, height: 24, borderRadius: 7,
+                    width: 24, height: 24, borderRadius: 4,
                     background: `${step.color}22`, border: `1px solid ${step.color}44`,
                     display: "flex", alignItems: "center", justifyContent: "center",
                     fontSize: 12, fontWeight: 700, color: step.color, marginBottom: 8,
@@ -338,7 +338,7 @@ function ProjectFlowDiagram({ activeType, onTypeChange }: {
                     const col = SUB_COLORS[node.type];
                     return (
                       <div key={i} style={{
-                        borderRadius: 7, padding: "5px 8px",
+                        borderRadius: 4, padding: "5px 8px",
                         background: `${col}0d`, border: `1px solid ${col}28`,
                       }}>
                         <div style={{
@@ -386,7 +386,7 @@ function ProjectFlowDiagram({ activeType, onTypeChange }: {
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 7 }}>
                   {pw.outputs.map((o) => (
                     <div key={o.n} style={{
-                      borderRadius: 8, padding: "8px 10px",
+                      borderRadius: 5, padding: "8px 10px",
                       background: `${pw.color}0d`, border: `1px solid ${pw.color}30`,
                     }}>
                       <div style={{
@@ -593,12 +593,12 @@ function ECPathwayDetail() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, marginBottom: 18 }}>
         {scenarios.map((s) => (
           <div key={s.id} style={{
-            borderRadius: 14, padding: "16px 14px",
+            borderRadius: 7, padding: "16px 14px",
             background: `${s.color}0d`, border: `1px solid ${s.color}40`,
           }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
               <div style={{
-                width: 32, height: 32, borderRadius: 9,
+                width: 32, height: 32, borderRadius: 5,
                 background: `${s.color}22`, border: `1px solid ${s.color}55`,
                 display: "flex", alignItems: "center", justifyContent: "center",
                 fontWeight: 900, fontSize: 15, color: s.color,
@@ -618,7 +618,7 @@ function ECPathwayDetail() {
         ))}
       </div>
       <div style={{
-        borderRadius: 12, padding: "14px 16px",
+        borderRadius: 6, padding: "14px 16px",
         background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.07)",
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
@@ -666,12 +666,12 @@ function REPathwayDetail() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, marginBottom: 18 }}>
         {scenarios.map((s) => (
           <div key={s.id} style={{
-            borderRadius: 14, padding: "16px 14px",
+            borderRadius: 7, padding: "16px 14px",
             background: `${s.color}0d`, border: `1px solid ${s.color}40`,
           }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
               <div style={{
-                width: 32, height: 32, borderRadius: 9,
+                width: 32, height: 32, borderRadius: 5,
                 background: `${s.color}22`, border: `1px solid ${s.color}55`,
                 display: "flex", alignItems: "center", justifyContent: "center",
                 fontWeight: 900, fontSize: 15, color: s.color,
@@ -693,7 +693,7 @@ function REPathwayDetail() {
         ))}
       </div>
       <div style={{
-        borderRadius: 12, padding: "14px 16px",
+        borderRadius: 6, padding: "14px 16px",
         background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.07)",
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
@@ -732,7 +732,7 @@ function SensitivityPanel({ activeType }: { activeType: string }) {
 
   return (
     <div style={{
-      borderRadius: 14, overflow: "hidden",
+      borderRadius: 7, overflow: "hidden",
       background: "rgba(255,255,255,0.015)", border: "1px solid rgba(255,255,255,0.07)",
     }}>
       {/* ── Header ── */}
@@ -743,7 +743,7 @@ function SensitivityPanel({ activeType }: { activeType: string }) {
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div style={{
-            width: 34, height: 34, borderRadius: 9, flexShrink: 0,
+            width: 34, height: 34, borderRadius: 5, flexShrink: 0,
             background: `${typeColor}18`, border: `1px solid ${typeColor}40`,
             display: "flex", alignItems: "center", justifyContent: "center",
           }}>
@@ -774,7 +774,7 @@ function SensitivityPanel({ activeType }: { activeType: string }) {
         <div style={{ fontSize: 11, fontWeight: 600, color: "rgba(255,255,255,0.22)", letterSpacing: 1, marginBottom: 6 }}>
           IMPACT DISTRIBUTION — {data.unit.toUpperCase()}
         </div>
-        <div style={{ display: "flex", height: 22, borderRadius: 8, overflow: "hidden", gap: 1 }}>
+        <div style={{ display: "flex", height: 22, borderRadius: 5, overflow: "hidden", gap: 1 }}>
           {params.map((p) => {
             const pct = (p.rangeKwh / total) * 100;
             const col = STATUS_COLOR[p.status];
@@ -818,7 +818,7 @@ function SensitivityPanel({ activeType }: { activeType: string }) {
           const tierCol = TIER_COLOR(i + 1);
           return (
             <div key={p.key} style={{
-              borderRadius: 12, padding: "12px 13px", position: "relative", overflow: "hidden",
+              borderRadius: 6, padding: "12px 13px", position: "relative", overflow: "hidden",
               background: `${tierCol}08`,
               border: `1px solid ${tierCol}30`,
               boxShadow: i === 0 ? `0 0 20px ${tierCol}18` : "none",
@@ -887,7 +887,7 @@ function SensitivityPanel({ activeType }: { activeType: string }) {
       {/* ── Collapsible full list ── */}
       <div style={{ padding: "12px 18px 16px" }}>
         <button onClick={() => setExpanded(!expanded)} style={{
-          width: "100%", padding: "7px 12px", borderRadius: 8, cursor: "pointer",
+          width: "100%", padding: "7px 12px", borderRadius: 5, cursor: "pointer",
           background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.07)",
           color: "rgba(255,255,255,0.40)", fontSize: 11, fontWeight: 600, textAlign: "left",
           display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -1016,12 +1016,12 @@ function ToolRoadmap({ activeType }: { activeType: string | null }) {
 
       {/* ── LAYER 2: Analysis Engine ── */}
       <div style={{
-        borderRadius: 14, padding: "14px 18px",
+        borderRadius: 7, padding: "14px 18px",
         background: "rgba(74,144,226,0.06)", border: "1px solid rgba(74,144,226,0.20)",
         display: "flex", alignItems: "center", gap: 16,
       }}>
         <div style={{
-          width: 44, height: 44, borderRadius: 12, flexShrink: 0,
+          width: 44, height: 44, borderRadius: 6, flexShrink: 0,
           background: "rgba(74,144,226,0.14)", border: "1px solid rgba(74,144,226,0.35)",
           display: "flex", alignItems: "center", justifyContent: "center",
           boxShadow: "0 4px 14px rgba(74,144,226,0.18)",
@@ -1055,7 +1055,7 @@ function ToolRoadmap({ activeType }: { activeType: string | null }) {
 
       {!activeType && (
         <div style={{
-          marginTop: 20, borderRadius: 12, padding: "14px 18px",
+          marginTop: 20, borderRadius: 6, padding: "14px 18px",
           background: "rgba(255,255,255,0.02)", border: "1px dashed rgba(255,255,255,0.12)",
           display: "flex", alignItems: "center", gap: 12,
         }}>

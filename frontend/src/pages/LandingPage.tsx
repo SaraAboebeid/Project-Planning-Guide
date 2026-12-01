@@ -7,6 +7,18 @@ import ChatWidget from "../components/ChatWidget";
 import { WorkspaceCard, type PlanningPipeline } from "../components/WorkspacePanel";
 import { useT } from "../i18n";
 
+/* Housing-company interfaces on the landing page (2026-12-01, user request).
+   Poseidon's app runs separately (Poseidon_planner branch, poseidon/, Vite :5174
+   locally); on a server set VITE_POSEIDON_URL to where it is hosted. Framtiden
+   and HSB have no interface yet. Shown to everyone. */
+const POSEIDON_URL: string | null =
+  (import.meta.env.VITE_POSEIDON_URL as string | undefined) || (import.meta.env.DEV ? "http://localhost:5174" : null);
+const ORG_INTERFACES: { id: string; name: string; url: string | null; color: string; logo?: string; comingSoon?: boolean }[] = [
+  { id: "poseidon", name: "Poseidon", url: POSEIDON_URL, color: "#00505A", logo: "/orgs/poseidon-logo-white.png" },
+  { id: "framtiden", name: "Framtiden", url: null, color: "", comingSoon: true },
+  { id: "hsb", name: "HSB", url: null, color: "", comingSoon: true },
+];
+
 // ── Inline SVG icon set ────────────────────────────────────────────────────
 function Icon({ d, size = 18 }: { d: string; size?: number }) {
   return (
@@ -44,7 +56,7 @@ const WORKFLOW_STEPS = [
     n: 1,
     shortLabel: "Step 1",
     name: "Define Project",
-    desc: "Name the project, choose what to optimise for, and pick the buildings: an area on the map, a district, single addresses or an uploaded building list (CSV).",
+    desc: "Name the project and pick the buildings: addresses (ranges like 9 A–C too), clicks on the map, a drawn box or shape, a district, or an uploaded building list.",
     status: "not-started" as StepStatus,
     path: "/step/1",
     icon: IC.deliverable,
@@ -53,7 +65,7 @@ const WORKFLOW_STEPS = [
     n: 2,
     shortLabel: "Step 2",
     name: "Building Data & Prioritisation",
-    desc: "Review and correct each building’s data, add the owner and past renovations, check façade photos for defects, and rank the buildings to see which to renovate first.",
+    desc: "Check each building’s data and correct what you know, add owners and past renovations, inspect façade photos for defects, and rank which buildings to renovate first.",
     status: "not-started" as StepStatus,
     path: "/step/2",
     icon: IC.map,
@@ -62,7 +74,7 @@ const WORKFLOW_STEPS = [
     n: 3,
     shortLabel: "Step 3",
     name: "Select & Baseline",
-    desc: "Confirm which buildings to carry forward, then simulate their energy use as they are today — the baseline every renovation is compared with.",
+    desc: "Confirm which buildings to carry forward, open each one to see and edit every input the energy model uses, then simulate today’s heating: the baseline every renovation is compared with.",
     status: "not-started" as StepStatus,
     path: "/step/3",
     icon: IC.database,
@@ -80,7 +92,7 @@ const WORKFLOW_STEPS = [
     n: 5,
     shortLabel: "Step 5",
     name: "Report",
-    desc: "What was analysed, the baseline, façade findings, every package tested, the recommended ones, the city climate target and the staged plan — shareable or saved as PDF.",
+    desc: "What was analysed, the baseline, façade findings, every package tested, the recommended ones, the city climate target and the staged plan, ready to share or save as PDF.",
     status: "not-started" as StepStatus,
     path: "/step/5",
     icon: IC.report,
@@ -300,7 +312,8 @@ export default function LandingPage() {
           {/* ── Workspace selection (right) — stops above the step strip,
               scrolling inside itself if the window is short. ───────────── */}
           {/* Right edge at the same offset as the top-bar tabs above it, so the two line up. */}
-          <div className="absolute top-4 bottom-4 xl:bottom-[196px] w-[540px] z-20 overflow-y-auto"
+          {/* xl: stops above the step strip (bottom-20 + the cards' ~4 text lines). */}
+          <div className="absolute top-4 bottom-4 xl:bottom-[240px] w-[540px] z-20 overflow-y-auto"
                style={{ right: HOME_TABS_RIGHT_OFFSET, maxWidth: `calc(100% - ${HOME_TABS_RIGHT_OFFSET + 16}px)` }}>
             <WorkspaceCard
               country={selectedCountry}
@@ -345,13 +358,48 @@ export default function LandingPage() {
                 {t("A decision-support tool for building renovation planning — explore real building and energy data and compare renovation packages by energy, cost, and carbon.")}
               </p>
 
+              {/* Housing-company interfaces (2026-12-01): Poseidon's own app is a
+                  separate front end (Poseidon_planner branch, poseidon/), opened at
+                  VITE_POSEIDON_URL; Framtiden and HSB are not built yet. */}
+              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">
+                {t("Housing company interfaces")}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {ORG_INTERFACES.map((o) => o.url ? (
+                  // theme-preserve: the company's own colour in the light theme too
+                  // (the app-wide inversion would turn Poseidon teal pale cyan).
+                  <a key={o.id} href={o.url} target="_blank" rel="noopener noreferrer"
+                     title={t("Open the {name} interface in a new tab", { name: o.name })}
+                     className="theme-preserve flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-white border whitespace-nowrap transition hover:brightness-110"
+                     style={{ background: o.color, borderColor: "rgba(255,255,255,0.25)" }}>
+                    {o.logo && <img src={o.logo} alt="" className="brand-logo h-5 w-auto" />}
+                    {o.name}
+                    <span aria-hidden className="text-white/70">↗</span>
+                  </a>
+                ) : (
+                  <span key={o.id} aria-disabled="true"
+                        title={o.comingSoon ? t("The {name} interface is not available yet", { name: o.name })
+                          : t("The {name} interface is not set up on this server", { name: o.name })}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-semibold border whitespace-nowrap cursor-not-allowed select-none no-hover-shadow"
+                        style={{ background: "rgba(255,255,255,0.04)", borderColor: "rgba(255,255,255,0.14)", color: "rgba(255,255,255,0.55)" }}>
+                    {o.name}
+                    <span className="text-[9.5px] font-medium uppercase tracking-wide text-white/40">
+                      {o.comingSoon ? t("coming soon") : t("not available")}
+                    </span>
+                  </span>
+                ))}
+              </div>
+
 
             </div>
           </div>
 
           {/* ── Step overview strip (desktop) — sits above the "Ask the data"
               chat button (fixed bottom-5 right-5) so step 5 isn't clipped. ── */}
-          <div className="absolute bottom-20 left-4 right-4 z-10 hidden xl:flex gap-2.5">
+          {/* Lined up with the content above: left edge with the hero text
+              (px-10), right edge with the project panel (HOME_TABS_RIGHT_OFFSET). */}
+          <div className="absolute bottom-20 z-10 hidden xl:flex gap-2.5"
+               style={{ left: 40, right: HOME_TABS_RIGHT_OFFSET }}>
             {WORKFLOW_STEPS.map((step) => {
               return (
                 <div

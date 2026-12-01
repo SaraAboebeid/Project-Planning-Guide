@@ -77,7 +77,7 @@ export function ComponentScopeList({
     const isOpen = open === component;
     const canOpen = included && items.length === 1;
     return (
-      <div key={component} style={{ borderRadius: 10,
+      <div key={component} style={{ borderRadius: 5,
         border: `${isActive ? 2 : 1}px solid ${isActive ? tint(C.selected, 0.75) : included ? tint(C.selected, 0.3) : "rgba(255,255,255,0.07)"}`,
         background: isActive ? tint(C.selected, 0.12) : included ? tint(C.selected, 0.04) : "rgba(255,255,255,0.015)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px" }}>
@@ -130,7 +130,7 @@ export function ComponentScopeList({
               const n = savedCount(li.key);
               return (
                 <button key={li.key} type="button" onClick={() => onSelectItem(li.key)}
-                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 8px", borderRadius: 7, cursor: "pointer",
+                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 8px", borderRadius: 4, cursor: "pointer",
                     border: `1px solid ${on ? `${color}66` : "transparent"}`, background: on ? `${color}18` : "transparent",
                     fontSize: 12, color: on ? "#fff" : "rgba(255,255,255,0.6)", textAlign: "left" }}>
                   <span>{t(li.label)}</span>
@@ -203,7 +203,7 @@ export default function RecommendedMeasuresPanel({
   };
 
   return (
-    <div style={{ borderRadius: 14, padding: "16px 18px", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.08)" }}>
+    <div style={{ borderRadius: 7, padding: "16px 18px", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.08)" }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 12, marginBottom: 12 }}>
         <div style={{ flex: 1 }}>
           <h3 style={{ fontSize: 14, fontWeight: 700, color: "#fff", margin: "0 0 4px" }}>{t("Recommended measures")}</h3>
@@ -227,7 +227,7 @@ export default function RecommendedMeasuresPanel({
           // One building: its reasons are the whole story, so show them inline.
           const single = buildingCount <= 1 ? r.buildings[0] : null;
           return (
-            <div key={r.component} style={{ borderRadius: 10, border: `1px solid ${included ? tint(C.selected, 0.35) : "rgba(255,255,255,0.07)"}`,
+            <div key={r.component} style={{ borderRadius: 5, border: `1px solid ${included ? tint(C.selected, 0.35) : "rgba(255,255,255,0.07)"}`,
               background: included ? tint(C.selected, 0.05) : "rgba(255,255,255,0.015)" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px" }}>
                 <input type="checkbox" checked={included} onChange={(e) => onToggle(r.component, e.target.checked)}
@@ -281,7 +281,7 @@ export default function RecommendedMeasuresPanel({
         {OPTIONAL_COMPONENTS.map((c) => {
           const included = scope.includes(c);
           return (
-            <label key={c} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", borderRadius: 10, cursor: "pointer",
+            <label key={c} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", borderRadius: 5, cursor: "pointer",
               border: `1px dashed ${included ? tint(C.selected, 0.35) : "rgba(255,255,255,0.1)"}` }}>
               <input type="checkbox" checked={included} onChange={(e) => onToggle(c, e.target.checked)}
                 style={{ width: 15, height: 15, accentColor: C.selected, cursor: "pointer", flexShrink: 0 }} />

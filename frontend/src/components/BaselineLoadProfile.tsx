@@ -136,7 +136,7 @@ export default function BaselineLoadProfile({
   });
 
   return (
-    <div style={{ borderRadius: 14, padding: "14px 18px", background: white(0.03), border: `1px solid ${white(0.08)}` }}>
+    <div style={{ borderRadius: 7, padding: "14px 18px", background: white(0.03), border: `1px solid ${white(0.08)}` }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
         <span style={{ fontSize: 13, fontWeight: 600, color: "#fff" }}>{t("Load profile")}</span>
         <span style={{ fontSize: 12, color: white(0.35) }}>
@@ -171,7 +171,7 @@ export default function BaselineLoadProfile({
               key={`${addr}-${i}`}
               onClick={() => setBuildingIdx(i)}
               style={{
-                fontSize: 12, padding: "4px 10px", borderRadius: 8, fontWeight: 600, cursor: "pointer",
+                fontSize: 12, padding: "4px 10px", borderRadius: 5, fontWeight: 600, cursor: "pointer",
                 background: i === buildingIdx ? C.selected : white(0.03),
                 color: i === buildingIdx ? "#0b1220" : white(0.4),
                 border: `1px solid ${i === buildingIdx ? C.selected : white(0.08)}`,
@@ -213,7 +213,7 @@ export default function BaselineLoadProfile({
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: white(0.4) }} stroke={white(0.12)} tickFormatter={localLabel} />
                   <YAxis tick={{ fontSize: 11, fill: white(0.4) }} stroke={white(0.12)}
                          label={{ value: unit, angle: -90, position: "insideLeft", fill: white(0.35), fontSize: 11 }} />
-                  <Tooltip contentStyle={{ background: "#0f1523", border: `1px solid ${white(0.12)}`, borderRadius: 8, fontSize: 12 }}
+                  <Tooltip contentStyle={{ background: "#0f1523", border: `1px solid ${white(0.12)}`, borderRadius: 5, fontSize: 12 }}
                            labelFormatter={localLabel}
                            formatter={(v: number, n: string) => [`${v} ${unit}`, t(END_USES.find((e) => e.key === n)?.label ?? n)]} />
                   <Legend wrapperStyle={{ fontSize: 12 }} formatter={(n: string) => t(END_USES.find((e) => e.key === n)?.label ?? n)} />
@@ -227,7 +227,7 @@ export default function BaselineLoadProfile({
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: white(0.4) }} stroke={white(0.12)} minTickGap={60} tickFormatter={localLabel} />
                   <YAxis tick={{ fontSize: 11, fill: white(0.4) }} stroke={white(0.12)}
                          label={{ value: unit, angle: -90, position: "insideLeft", fill: white(0.35), fontSize: 11 }} />
-                  <Tooltip contentStyle={{ background: "#0f1523", border: `1px solid ${white(0.12)}`, borderRadius: 8, fontSize: 12 }}
+                  <Tooltip contentStyle={{ background: "#0f1523", border: `1px solid ${white(0.12)}`, borderRadius: 5, fontSize: 12 }}
                            labelFormatter={localLabel}
                            formatter={(v: number, n: string) => [`${v} ${unit}`, t(END_USES.find((e) => e.key === n)?.label ?? n)]} />
                   <Legend wrapperStyle={{ fontSize: 12 }} formatter={(n: string) => t(END_USES.find((e) => e.key === n)?.label ?? n)} />

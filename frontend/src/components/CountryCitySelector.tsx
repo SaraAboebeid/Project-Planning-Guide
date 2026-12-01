@@ -36,7 +36,7 @@ export default function CountryCitySelector() {
     alignItems: "center",
     gap: 2,
     padding: 3,
-    borderRadius: 10,
+    borderRadius: 5,
     background: "rgba(255,255,255,0.05)",
     border: "1px solid rgba(255,255,255,0.08)",
   } as const;
@@ -55,7 +55,7 @@ export default function CountryCitySelector() {
             title={enabled ? undefined : "Coming soon — not available yet"}
             style={{
               padding: "4px 10px",
-              borderRadius: 8,
+              borderRadius: 5,
               border: 0,
               cursor: enabled ? "pointer" : "not-allowed",
               fontSize: 12,
@@ -89,7 +89,7 @@ export default function CountryCitySelector() {
                 title={enabled ? undefined : "Coming soon — not available yet"}
                 style={{
                   padding: "4px 10px",
-                  borderRadius: 8,
+                  borderRadius: 5,
                   border: 0,
                   cursor: enabled ? "pointer" : "not-allowed",
                   fontSize: 12,

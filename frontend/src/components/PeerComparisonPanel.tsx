@@ -81,7 +81,7 @@ export default function PeerComparisonPanel({ buildings, cityId }: { buildings: 
             ? t("Uses {pct}% less energy than a typical similar building ({group}).", { pct: Math.abs(diff), group })
             : t("Uses {pct}% more energy than a typical similar building ({group}).", { pct: diff, group });
         return (
-          <div key={b.key} style={{ padding: "12px 14px", borderRadius: 12, background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.08)" }}>
+          <div key={b.key} style={{ padding: "12px 14px", borderRadius: 6, background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.08)" }}>
             <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginBottom: 4 }}>
               <span style={{ fontSize: 14, fontWeight: 700, color: "#fff" }}>{b.label}</span>
               <span style={{ fontSize: 12.5, fontWeight: 700, color: v.color }}>{v.icon} {t(v.label)}</span>
@@ -92,7 +92,7 @@ export default function PeerComparisonPanel({ buildings, cityId }: { buildings: 
             <div style={{ fontSize: 12.5, color: "rgba(255,255,255,0.8)", marginBottom: 10 }}>{sentence}</div>
 
             {/* Rating bar: least energy (left) → most energy (right). */}
-            <div style={{ position: "relative", height: 14, borderRadius: 7, overflow: "hidden", display: "flex" }}
+            <div style={{ position: "relative", height: 14, borderRadius: 4, overflow: "hidden", display: "flex" }}
               title={t("{e} kWh/m² — {n}% of {total} similar buildings use more", { e, n: betterThan, total: r.n!.toLocaleString(locale) })}>
               <div style={{ width: "25%", background: tint(C.good, 0.35) }} />
               <div style={{ width: "50%", background: "rgba(255,255,255,0.12)" }} />

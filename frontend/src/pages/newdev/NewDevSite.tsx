@@ -187,7 +187,7 @@ export default function NewDevSite() {
     const active = tool === key;
     return (
       <button onClick={() => { setTool(active ? "none" : key); setDraft([]); }}
-        style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, padding: "6px 12px", borderRadius: 8, cursor: "pointer",
+        style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, padding: "6px 12px", borderRadius: 5, cursor: "pointer",
           background: active ? "#A78DC5" : "rgba(255,255,255,0.05)", color: active ? "#0b1220" : "rgba(255,255,255,0.8)",
           border: `1px solid ${active ? "#A78DC5" : "rgba(255,255,255,0.14)"}` }}>
         <Icon size={14} /> {t(label)}
@@ -218,7 +218,7 @@ export default function NewDevSite() {
           {toolBtn("block", Square, "Place block")}
           <button onClick={() => fileRef.current?.click()} disabled={impBusy}
             title={t("A CAD drawing (DXF), a BIM model (IFC) or a GeoJSON map file")}
-            style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, padding: "6px 12px", borderRadius: 8, cursor: impBusy ? "wait" : "pointer",
+            style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, padding: "6px 12px", borderRadius: 5, cursor: impBusy ? "wait" : "pointer",
               background: tool === "import" ? "#A78DC5" : "rgba(255,255,255,0.05)", color: tool === "import" ? "#0b1220" : "rgba(255,255,255,0.8)",
               border: `1px solid ${tool === "import" ? "#A78DC5" : "rgba(255,255,255,0.14)"}` }}>
             {impBusy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />} {t("Upload drawing or BIM")}
@@ -231,17 +231,17 @@ export default function NewDevSite() {
                 {t("Click the corners on the map ({n} so far).", { n: draft.length })}
               </span>
               <button onClick={finishOutline} disabled={draft.length < 3}
-                style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 600, padding: "5px 10px", borderRadius: 8,
+                style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 600, padding: "5px 10px", borderRadius: 5,
                   cursor: draft.length < 3 ? "not-allowed" : "pointer", opacity: draft.length < 3 ? 0.5 : 1,
                   background: "#2FB477", color: "#0b1220", border: 0 }}>
                 <Check size={13} /> {t("Finish outline")}
               </button>
               <button onClick={() => setDraft((d) => d.slice(0, -1))} disabled={!draft.length}
-                style={{ fontSize: 12, padding: "5px 10px", borderRadius: 8, background: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.7)", border: "1px solid rgba(255,255,255,0.14)", cursor: "pointer" }}>
+                style={{ fontSize: 12, padding: "5px 10px", borderRadius: 5, background: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.7)", border: "1px solid rgba(255,255,255,0.14)", cursor: "pointer" }}>
                 {t("Undo point")}
               </button>
               <button onClick={() => { setDraft([]); setTool("none"); }}
-                style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, padding: "5px 10px", borderRadius: 8, background: "transparent", color: "rgba(255,255,255,0.5)", border: 0, cursor: "pointer" }}>
+                style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, padding: "5px 10px", borderRadius: 5, background: "transparent", color: "rgba(255,255,255,0.5)", border: 0, cursor: "pointer" }}>
                 <X size={13} /> {t("Cancel")}
               </button>
             </>
@@ -293,7 +293,7 @@ export default function NewDevSite() {
               {imp.res.outlines.map((o) => {
                 const on = imp.selected.has(o.id);
                 return (
-                  <label key={o.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, padding: "4px 9px", borderRadius: 8, cursor: "pointer",
+                  <label key={o.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, padding: "4px 9px", borderRadius: 5, cursor: "pointer",
                     background: on ? "rgba(47,180,119,0.12)" : "rgba(255,255,255,0.03)", border: `1px solid ${on ? "rgba(47,180,119,0.5)" : "rgba(255,255,255,0.1)"}`,
                     color: "rgba(255,255,255,0.8)" }}>
                     <input type="checkbox" checked={on} onChange={() => {
@@ -317,12 +317,12 @@ export default function NewDevSite() {
 
             <div style={{ display: "flex", gap: 8 }}>
               <button onClick={confirmImport} disabled={!preview.length}
-                style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, padding: "6px 14px", borderRadius: 8, border: 0,
+                style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, padding: "6px 14px", borderRadius: 5, border: 0,
                   background: "#2FB477", color: "#0b1220", cursor: preview.length ? "pointer" : "not-allowed", opacity: preview.length ? 1 : 0.5 }}>
                 <Check size={14} /> {preview.length === 1 ? t("Add 1 building") : t("Add {n} buildings", { n: preview.length })}
               </button>
               <button onClick={() => { setImp(null); setTool("none"); }}
-                style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, padding: "6px 10px", borderRadius: 8, background: "transparent", color: "rgba(255,255,255,0.55)", border: 0, cursor: "pointer" }}>
+                style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, padding: "6px 10px", borderRadius: 5, background: "transparent", color: "rgba(255,255,255,0.55)", border: 0, cursor: "pointer" }}>
                 <X size={13} /> {t("Cancel")}
               </button>
             </div>

@@ -117,12 +117,12 @@ function ECPathwayDetail() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, marginBottom: 18 }}>
         {scenarios.map((s) => (
           <div key={s.id} style={{
-            borderRadius: 14, padding: "16px 14px",
+            borderRadius: 7, padding: "16px 14px",
             background: `${s.color}0d`, border: `1px solid ${s.color}40`,
           }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
               <div style={{
-                width: 32, height: 32, borderRadius: 9,
+                width: 32, height: 32, borderRadius: 5,
                 background: `${s.color}22`, border: `1px solid ${s.color}55`,
                 display: "flex", alignItems: "center", justifyContent: "center",
                 fontWeight: 900, fontSize: 15, color: s.color,
@@ -142,7 +142,7 @@ function ECPathwayDetail() {
         ))}
       </div>
       <div style={{
-        borderRadius: 12, padding: "14px 16px",
+        borderRadius: 6, padding: "14px 16px",
         background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.07)",
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
@@ -190,12 +190,12 @@ function REPathwayDetail() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, marginBottom: 18 }}>
         {scenarios.map((s) => (
           <div key={s.id} style={{
-            borderRadius: 14, padding: "16px 14px",
+            borderRadius: 7, padding: "16px 14px",
             background: `${s.color}0d`, border: `1px solid ${s.color}40`,
           }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
               <div style={{
-                width: 32, height: 32, borderRadius: 9,
+                width: 32, height: 32, borderRadius: 5,
                 background: `${s.color}22`, border: `1px solid ${s.color}55`,
                 display: "flex", alignItems: "center", justifyContent: "center",
                 fontWeight: 900, fontSize: 15, color: s.color,
@@ -217,7 +217,7 @@ function REPathwayDetail() {
         ))}
       </div>
       <div style={{
-        borderRadius: 12, padding: "14px 16px",
+        borderRadius: 6, padding: "14px 16px",
         background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.07)",
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
@@ -246,14 +246,14 @@ function REPathwayDetail() {
 function SensitivityPanel() {
   return (
     <div style={{
-      borderRadius: 14, padding: "16px 18px",
+      borderRadius: 7, padding: "16px 18px",
       background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.07)",
     }}>
       {/* Header row */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div style={{
-            width: 34, height: 34, borderRadius: 9, flexShrink: 0,
+            width: 34, height: 34, borderRadius: 5, flexShrink: 0,
             background: "rgba(74,144,226,0.14)", border: "1px solid rgba(74,144,226,0.30)",
             display: "flex", alignItems: "center", justifyContent: "center",
           }}>
@@ -430,7 +430,7 @@ function ToolRoadmap({ activeType }: { activeType: string | null }) {
           const Ic = pw.Icon;
           return (
             <div key={pw.key} style={{
-              borderRadius: 16, padding: "16px 14px",
+              borderRadius: 8, padding: "16px 14px",
               background: isActive ? pw.bgActive : "rgba(255,255,255,0.02)",
               border: `2px solid ${isActive ? pw.borderActive : "rgba(255,255,255,0.06)"}`,
               transition: "all 0.2s", position: "relative",
@@ -445,7 +445,7 @@ function ToolRoadmap({ activeType }: { activeType: string | null }) {
               )}
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
                 <div style={{
-                  width: 38, height: 38, borderRadius: 11, flexShrink: 0,
+                  width: 38, height: 38, borderRadius: 6, flexShrink: 0,
                   background: isActive ? pw.color : "rgba(255,255,255,0.05)",
                   border: isActive ? "none" : "1px solid rgba(255,255,255,0.08)",
                   display: "flex", alignItems: "center", justifyContent: "center",
@@ -475,7 +475,7 @@ function ToolRoadmap({ activeType }: { activeType: string | null }) {
               </div>
               {!isActive && (
                 <button onClick={() => navigate("/step/1")} style={{
-                  marginTop: 12, width: "100%", padding: "5px 0", borderRadius: 7,
+                  marginTop: 12, width: "100%", padding: "5px 0", borderRadius: 4,
                   border: "1px solid rgba(255,255,255,0.07)", background: "transparent",
                   color: "rgba(255,255,255,0.25)", fontSize: 11, fontWeight: 600,
                   cursor: "pointer", letterSpacing: 0.5,
@@ -490,12 +490,12 @@ function ToolRoadmap({ activeType }: { activeType: string | null }) {
 
       {/* ΓöÇΓöÇ LAYER 2: Analysis Engine ΓöÇΓöÇ */}
       <div style={{
-        borderRadius: 14, padding: "14px 18px",
+        borderRadius: 7, padding: "14px 18px",
         background: "rgba(74,144,226,0.06)", border: "1px solid rgba(74,144,226,0.20)",
         display: "flex", alignItems: "center", gap: 16,
       }}>
         <div style={{
-          width: 44, height: 44, borderRadius: 12, flexShrink: 0,
+          width: 44, height: 44, borderRadius: 6, flexShrink: 0,
           background: "rgba(74,144,226,0.14)", border: "1px solid rgba(74,144,226,0.35)",
           display: "flex", alignItems: "center", justifyContent: "center",
           boxShadow: "0 4px 14px rgba(74,144,226,0.18)",
@@ -529,7 +529,7 @@ function ToolRoadmap({ activeType }: { activeType: string | null }) {
 
       {!activeType && (
         <div style={{
-          marginTop: 20, borderRadius: 12, padding: "14px 18px",
+          marginTop: 20, borderRadius: 6, padding: "14px 18px",
           background: "rgba(255,255,255,0.02)", border: "1px dashed rgba(255,255,255,0.12)",
           display: "flex", alignItems: "center", gap: 12,
         }}>
