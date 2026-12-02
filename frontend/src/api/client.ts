@@ -146,6 +146,18 @@ export const api = {
   }) => post<{ engine: string; city_id: string; epw: string; seconds: number;
                results: import("../utils/newDevCalc").NewDevSimResult[] }>("/newdev/simulate", body),
 
+  /** New development: existing buildings (with outlines) inside a map view,
+   *  to pick the ones the development demolishes and replaces. */
+  newDevExisting: (bbox: { north: number; south: number; east: number; west: number }, cityId?: string | null) =>
+    get<{ city_id: string; too_many: boolean; count: number; buildings: {
+      key: string; address: string | null; ring: [number, number][]; use_cat: string | null; year: number | null;
+      floors: number | null; height_m: number | null; footprint_m2: number | null; atemp_m2: number | null;
+      energy_kwh_m2: number | null; eclass: string | null;
+    }[] }>("/newdev/existing", {
+      north: String(bbox.north), south: String(bbox.south), east: String(bbox.east), west: String(bbox.west),
+      ...(cityId ? { city_id: cityId } : {}),
+    }),
+
   /** New development: building outlines from an uploaded DXF / IFC / GeoJSON file.
    *  `crs`: "auto" (detect), "local" (place by hand) or "EPSG:<code>". */
   importDesign: async (file: Blob, filename: string, crs: string, cityLon: number | null): Promise<DesignImport> => {

@@ -8,9 +8,9 @@ import { Printer } from "lucide-react";
 import { useWizardStore } from "../../store/wizard";
 import {
   BOVERKET_VERSION, BBR_SOURCE, ENERGY_LEVELS, FRAME_TYPES, NEW_HEATING_LABEL, STUDY_PERIOD_YR,
-  USES, BUILDING_SERVICES_NOTE, ENERGY_LEVEL_NOTE, THERMAL_BRIDGE_NOTE,
+  USES, BUILDING_SERVICES_NOTE, ENERGY_LEVEL_NOTE, THERMAL_BRIDGE_NOTE, VENTILATION_NOTE,
 } from "../../config/newDevelopment";
-import { outlineGeometry, stageTotal, summarise, simInputSig } from "../../utils/newDevCalc";
+import { outlineGeometry, stageTotal, summarise, simInputSig, ventOf, heatingIdOf } from "../../utils/newDevCalc";
 import { useT } from "../../i18n";
 import { useNewDev, StepHeader, Card, SectionTitle, Notice, fmt, th, td, tdNum } from "./shared";
 
@@ -91,11 +91,12 @@ export default function NewDevReport() {
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead><tr>
-              <th style={th}>{t("Option")}</th><th style={th}>{t("Energy level")}</th><th style={th}>{t("Frame")}</th><th style={th}>{t("Heating")}</th>
+              <th style={th}>{t("Option")}</th><th style={th}>{t("Energy level")}</th><th style={th}>{t("Frame")}</th><th style={th}>{t("Ventilation")}</th><th style={th}>{t("Heating")}</th>
               <th style={{ ...th, textAlign: "right" }}>{t("Primary energy (kWh/m²)")}</th>
               <th style={{ ...th, textAlign: "right" }}>{t("A1–A5 (kg CO₂e/m²)")}</th>
               <th style={{ ...th, textAlign: "right" }}>{t("{n}-year carbon (t CO₂e)", { n: STUDY_PERIOD_YR })}</th>
               <th style={{ ...th, textAlign: "right" }}>{t("Energy cost (kSEK/yr)")}</th>
+              <th style={{ ...th, textAlign: "right" }}>{t("Construction, Wikells (MSEK)")}</th>
             </tr></thead>
             <tbody>
               {summaries.map((s) => (
@@ -104,11 +105,14 @@ export default function NewDevReport() {
                     <span style={{ width: 9, height: 9, borderRadius: 99, background: s.variant.color }} />{s.variant.name}</span></td>
                   <td style={td}>{t(ENERGY_LEVELS.find((l) => l.id === s.variant.energyLevelId)?.name ?? "")}</td>
                   <td style={td}>{t(FRAME_TYPES.find((f) => f.id === s.variant.frameId)?.name ?? "")}{s.variant.climateConcrete ? ` · ${t("climate-improved concrete")}` : ""}</td>
-                  <td style={td}>{t(NEW_HEATING_LABEL[s.variant.heatingId] ?? "")}</td>
+                  <td style={td}>{t(ventOf(s.variant).name)}</td>
+                  <td style={td}>{t(NEW_HEATING_LABEL[heatingIdOf(s.variant)] ?? "")}</td>
                   <td style={{ ...tdNum, color: s.meetsBbr === false ? "#E2483B" : tdNum.color }}>{fmt(s.epKwhM2)}</td>
                   <td style={tdNum}>{fmt(s.embodiedPerBta)}</td>
                   <td style={tdNum}>{s.lifeCycleKg != null ? fmt(s.lifeCycleKg / 1000) : "—"}</td>
                   <td style={tdNum}>{fresh ? fmt(s.costSekYr / 1000) : "—"}</td>
+                  <td style={tdNum}>{s.constructionSek != null
+                    ? `${fmt(s.constructionSek / 1e6, 1)}${s.constructionParts.length < 4 ? ` (${s.constructionParts.length}/4)` : ""}` : "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -125,6 +129,8 @@ export default function NewDevReport() {
           <li>{t(BUILDING_SERVICES_NOTE)} {t(THERMAL_BRIDGE_NOTE)}</li>
           <li>{t("Embodied carbon: A1–A3, A4 and A5 (incl. site waste) from {v}, applied to typical material quantities per frame type (provisional). Covers the load-bearing structure, envelope and inner walls; piling, balconies, stairs, building services and finishes are not included.", { v: BOVERKET_VERSION })}</li>
           <li>{t("Life cycle: A1–A5 plus operational energy (B6) over {n} years, not discounted. Replacements (B4) and end of life (C) are not included yet.", { n: STUDY_PERIOD_YR })}</li>
+          <li>{t("Constructions picked from Wikells Sektionsdata replace the typical build-up for their element: their price (excl. VAT) gives the construction cost, Wikells' A1–A3 figure the material carbon, plus A4/A5 as a share from Boverket's factors for the main material. (2/4) = only some of walls, roof, ground slab and windows priced.")}</li>
+          <li>{t(VENTILATION_NOTE)}</li>
         </ul>
       </Card>
 

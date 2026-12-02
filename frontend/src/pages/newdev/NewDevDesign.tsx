@@ -9,8 +9,19 @@ import { useEffect, useMemo } from "react";
 import { Plus, Copy, Trash2 } from "lucide-react";
 import {
   ENERGY_LEVELS, ENERGY_LEVEL_NOTE, FRAME_TYPES, NEW_HEATING_IDS, NEW_HEATING_LABEL, AREA_RATIOS,
+  VENTILATION_SYSTEMS, VENTILATION_NOTE,
 } from "../../config/newDevelopment";
-import { embodied, stageTotal, type NewDevVariant } from "../../utils/newDevCalc";
+import { embodied, stageTotal, constructionCost, ventOf, heatingIdOf, type NewDevVariant } from "../../utils/newDevCalc";
+import { WIKELLS_NEW_BUILD, PART_LABEL, type ConstructionPart, type WikellsPick } from "../../utils/newDevWikells";
+import { WIKELLS_SOURCE } from "../../config/wikellsData";
+
+const PARTS: ConstructionPart[] = ["wall", "roof", "floor", "win"];
+/** Wikells items grouped as the catalogue groups them, for the pickers. */
+const GROUPED: Record<ConstructionPart, [string, WikellsPick[]][]> = Object.fromEntries(PARTS.map((p) => {
+  const m = new Map<string, WikellsPick[]>();
+  for (const it of WIKELLS_NEW_BUILD[p]) m.set(it.group, [...(m.get(it.group) ?? []), it]);
+  return [p, [...m.entries()]];
+})) as Record<ConstructionPart, [string, WikellsPick[]][]>;
 import { useT } from "../../i18n";
 import {
   useNewDev, StepHeader, Card, SectionTitle, Notice, NumField, Provisional, inputStyle, fmt,
@@ -44,16 +55,35 @@ export default function NewDevDesign() {
   };
   const remove = (id: string) => update({ variants: variants.filter((v) => v.id !== id) });
 
+  /* Ventilation and heating must agree: an exhaust-air heat pump needs exhaust
+     ventilation, and that ventilation choice brings the heat pump with it. */
+  const setVent = (v: NewDevVariant, ventId: string) => {
+    const sys = VENTILATION_SYSTEMS.find((s) => s.id === ventId)!;
+    patch(v.id, { ventId, heatingId: sys.heatingId ?? (v.heatingId === "eahp" ? "dh_keep" : v.heatingId) });
+  };
+  const setHeating = (v: NewDevVariant, heatingId: string) =>
+    patch(v.id, heatingId === "eahp" ? { heatingId, ventId: "fvp" } : { heatingId, ...(ventOf(v).heatingId ? { ventId: "f" } : {}) });
+
+  /** Pick (or clear) a Wikells construction: it brings its U-value, which can
+   *  still be overridden in the field above. */
+  const pickConstruction = (v: NewDevVariant, part: ConstructionPart, code: string) => {
+    const pick = WIKELLS_NEW_BUILD[part].find((p) => p.code === code);
+    const constructions = { ...(v.constructions ?? {}) };
+    if (pick) constructions[part] = pick; else delete constructions[part];
+    patch(v.id, { constructions, ...(pick?.u != null ? { u: { ...v.u, [part]: pick.u } } : {}) });
+  };
+
   // Live embodied carbon (A1–A5) per option, kg CO₂e per m² gross floor area.
   const embodiedOf = useMemo(() => Object.fromEntries(variants.map((v) => {
-    let kg = 0, bta = 0;
+    let kg = 0, bta = 0, cost = 0;
     const ins: Record<string, number> = {};
     for (const b of buildings) {
       const e = embodied(b, v);
       kg += stageTotal(e.total); bta += e.btaM2;
       Object.assign(ins, e.insulationMm);
+      cost += constructionCost(b, v).totalSek;
     }
-    return [v.id, { perBta: bta > 0 ? kg / bta : 0, totalT: kg / 1000, ins }];
+    return [v.id, { perBta: bta > 0 ? kg / bta : 0, totalT: kg / 1000, ins, costSek: cost }];
   })), [buildings, variants]);
 
   return (
@@ -63,7 +93,9 @@ export default function NewDevDesign() {
 
       <Notice>
         {t(ENERGY_LEVEL_NOTE)}{" "}
-        {t("Material quantities per m² of each frame are typical build-ups, not a bill of quantities - they are marked provisional. Insulation thickness follows from the U-value you set.")}
+        {t("Material quantities per m² of each frame are typical build-ups, not a bill of quantities - they are marked provisional. Insulation thickness follows from the U-value you set.")}{" "}
+        {t("Or pick a real construction from Wikells for the walls, roof, ground slab and windows: it sets the U-value (which you can still change), prices that element and replaces the typical build-up in the carbon count.")}{" "}
+        {t(VENTILATION_NOTE)}
       </Notice>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))", gap: 14 }}>
@@ -98,9 +130,30 @@ export default function NewDevDesign() {
                 <NumField label={t("Glazing share")} value={Math.round(v.wwr * 100)} step={1} min={5} max={80} suffix="%" width={86} onChange={(x) => patch(v.id, { wwr: x / 100 })} />
                 <NumField label={t("Air leakage")} value={v.infiltrationAch} step={0.01} min={0} suffix={t("ach")} width={92} onChange={(x) => patch(v.id, { infiltrationAch: x })} />
                 <NumField label={t("Ventilation")} value={v.ventilationAch} step={0.05} min={0} suffix={t("ach")} width={92} onChange={(x) => patch(v.id, { ventilationAch: x })} />
-                <NumField label={t("Heat recovery")} value={Math.round(v.heatRecovery * 100)} step={1} min={0} max={95} suffix="%" width={92} onChange={(x) => patch(v.id, { heatRecovery: x / 100 })} />
               </div>
               <div style={{ fontSize: 11, color: "rgba(255,255,255,0.35)", marginTop: 4 }}>{t("U-values in W/m²K · ach = air changes per hour")}</div>
+              {/* Which U-values were changed from the Wikells construction's own. */}
+              {PARTS.some((p) => v.constructions?.[p]?.u != null && v.constructions[p]!.u !== v.u[p]) && (
+                <div style={{ fontSize: 11, color: "#E8880C", marginTop: 3 }}>
+                  {PARTS.filter((p) => v.constructions?.[p]?.u != null && v.constructions[p]!.u !== v.u[p])
+                    .map((p) => t("{part}: your U {u} (Wikells {w})", { part: t(PART_LABEL[p]), u: v.u[p], w: v.constructions![p]!.u! })).join(" · ")}
+                </div>
+              )}
+
+              {/* Ventilation system */}
+              <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: "rgba(255,255,255,0.35)", margin: "14px 0 6px" }}>{t("Ventilation system")}</div>
+              <select value={ventOf(v).id} onChange={(e) => setVent(v, e.target.value)} style={{ ...inputStyle, marginBottom: 6 }}>
+                {VENTILATION_SYSTEMS.map((s) => <option key={s.id} value={s.id}>{t(s.name)}</option>)}
+              </select>
+              <p style={{ fontSize: 11.5, color: "rgba(255,255,255,0.4)", margin: "0 0 6px", lineHeight: 1.45 }}>{t(ventOf(v).description)}</p>
+              <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+                {ventOf(v).recovers && (
+                  <NumField label={t("Heat recovery")} value={Math.round(v.heatRecovery * 100)} step={1} min={0} max={95} suffix="%" width={92} onChange={(x) => patch(v.id, { heatRecovery: x / 100 })} />
+                )}
+                <span style={{ fontSize: 11.5, color: "rgba(255,255,255,0.45)", paddingBottom: 6 }}>
+                  {t("Fan power {sfp} kW per m³/s", { sfp: ventOf(v).sfp })}
+                </span>
+              </div>
 
               {/* Frame */}
               <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: "rgba(255,255,255,0.35)", margin: "14px 0 6px" }}>
@@ -116,11 +169,50 @@ export default function NewDevDesign() {
                 {t("Climate-improved concrete")}
               </label>
 
+              {/* Constructions from Wikells (optional, per element) */}
+              <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: "rgba(255,255,255,0.35)", margin: "14px 0 6px" }}>
+                {t("Constructions (Wikells)")}
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {PARTS.map((part) => {
+                  const cur = v.constructions?.[part];
+                  return (
+                    <label key={part} style={{ display: "grid", gridTemplateColumns: "92px 1fr", alignItems: "center", gap: 8, fontSize: 12, color: "rgba(255,255,255,0.6)" }}>
+                      {t(PART_LABEL[part])}
+                      <select value={cur?.code ?? ""} onChange={(e) => pickConstruction(v, part, e.target.value)}
+                        title={cur ? `${cur.code} ${cur.desc}` : undefined} style={{ ...inputStyle, padding: "5px 7px", fontSize: 12 }}>
+                        <option value="">{part === "win" ? t("Typical triple-glazed window (U-value above)") : t("Typical build-up for the frame (U-value above)")}</option>
+                        {GROUPED[part].map(([group, items]) => (
+                          <optgroup key={group} label={group}>
+                            {items.map((it) => (
+                              <option key={it.code} value={it.code}>
+                                {`${it.code} ${it.desc} · ${it.u != null ? `U ${it.u}` : t("no U-value")} · ${fmt(it.costSekM2)} SEK/m²`}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                })}
+              </div>
+              {PARTS.some((p) => v.constructions?.[p]) && (
+                <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.45)", marginTop: 5, lineHeight: 1.5 }}>
+                  {PARTS.filter((p) => v.constructions?.[p]).map((p) => {
+                    const c = v.constructions![p]!;
+                    return `${t(PART_LABEL[p])}: ${fmt(c.costSekM2)} SEK/m², ${fmt(c.a13KgM2, 1)} kg CO₂e/m²${c.u == null ? ` · ${t("no Wikells U-value - set it above")}` : ""}`;
+                  }).join(" · ")}
+                </div>
+              )}
+
               {/* Heating */}
               <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: "rgba(255,255,255,0.35)", margin: "14px 0 6px" }}>{t("Heating system")}</div>
-              <select value={v.heatingId} onChange={(e) => patch(v.id, { heatingId: e.target.value })} style={inputStyle}>
+              <select value={heatingIdOf(v)} onChange={(e) => setHeating(v, e.target.value)} style={inputStyle}>
                 {NEW_HEATING_IDS.map((id) => <option key={id} value={id}>{t(NEW_HEATING_LABEL[id]!)}</option>)}
               </select>
+              {ventOf(v).heatingId && (
+                <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.45)", marginTop: 4 }}>{t("Set by the ventilation system above.")}</div>
+              )}
 
               {/* Live embodied */}
               <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.07)", display: "flex", gap: 18, flexWrap: "wrap" }}>
@@ -132,11 +224,23 @@ export default function NewDevDesign() {
                   <div style={{ fontSize: 20, fontWeight: 700, color: "rgba(255,255,255,0.85)", fontVariantNumeric: "tabular-nums" }}>{buildings.length ? fmt(emb?.totalT) : "—"}</div>
                   <div style={{ fontSize: 11, color: "rgba(255,255,255,0.45)" }}>{t("tonnes CO₂e, all buildings")}</div>
                 </div>
+                <div>
+                  <div style={{ fontSize: 20, fontWeight: 700, color: "rgba(255,255,255,0.85)", fontVariantNumeric: "tabular-nums" }}>
+                    {buildings.length && PARTS.some((p) => v.constructions?.[p]) ? fmt((emb?.costSek ?? 0) / 1e6, 1) : "—"}
+                  </div>
+                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.45)", maxWidth: 190 }}>
+                    {PARTS.some((p) => v.constructions?.[p])
+                      ? t("million SEK to build: {parts} (Wikells, excl. VAT)", { parts: PARTS.filter((p) => v.constructions?.[p]).map((p) => t(PART_LABEL[p]).toLowerCase()).join(", ") })
+                      : t("construction cost - pick Wikells constructions to price them")}
+                  </div>
+                </div>
               </div>
               {emb && Object.keys(emb.ins).length > 0 && (
                 <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.45)", marginTop: 6 }}>
-                  {t("Insulation to reach these U-values: walls {w} mm, roof {r} mm, under the slab {g} mm.",
-                    { w: emb.ins.walls ?? "—", r: emb.ins.roof ?? "—", g: emb.ins.ground ?? "—" })}
+                  {t("Insulation to reach these U-values: walls {w}, roof {r}, under the slab {g}.", {
+                    w: v.constructions?.wall ? t("in the Wikells wall") : `${emb.ins.walls ?? "—"} mm`,
+                    r: v.constructions?.roof ? t("in the Wikells roof") : `${emb.ins.roof ?? "—"} mm`,
+                    g: v.constructions?.floor ? t("in the Wikells slab") : `${emb.ins.ground ?? "—"} mm` })}
                 </div>
               )}
             </Card>
@@ -155,7 +259,8 @@ export default function NewDevDesign() {
       <Card>
         <SectionTitle>{t("What the carbon estimate covers")}</SectionTitle>
         <p style={{ fontSize: 12.5, color: "rgba(255,255,255,0.55)", margin: 0, lineHeight: 1.6 }}>
-          {t("Ground slab and footings, frame, floors, external and inner walls, partitions, roof, insulation and windows: product manufacture (A1–A3), transport to site (A4) and construction including material wasted on site (A5), with Boverket's climate database factors. These are the parts a Swedish climate declaration covers (load-bearing structure, building envelope and inner walls). Not included: piling, balconies, stairs and lifts, building services (pipes, ducts, wiring) and interior finishes. Quantities are typical build-ups, so use the figures to compare the options rather than as a declared value.")}
+          {t("Ground slab and footings, frame, floors, external and inner walls, partitions, roof, insulation and windows: product manufacture (A1–A3), transport to site (A4) and construction including material wasted on site (A5), with Boverket's climate database factors. These are the parts a Swedish climate declaration covers (load-bearing structure, building envelope and inner walls). Not included: piling, balconies, stairs and lifts, building services (pipes, ducts, wiring) and interior finishes. Quantities are typical build-ups, so use the figures to compare the options rather than as a declared value.")}{" "}
+          {t("A Wikells construction counts with Wikells' own A1–A3 figure for that construction, plus transport and construction (A4, A5) as a share taken from Boverket's factors for its main material - the same method as the renovation steps. Prices: {src}", { src: WIKELLS_SOURCE })}
         </p>
       </Card>
     </div>

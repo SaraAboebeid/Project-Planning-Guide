@@ -320,7 +320,29 @@ export const BBR_SOURCE = "BBR 29 (BFS 2020:4), table 9:2a and 9:2b. Geographic 
 export const BUILDING_SERVICES_EL_KWH_M2: Record<string, number> = {
   bostad_flerfamilj: 12, bostad_enfamilj: 6, verksamhet: 20,
 };
-export const BUILDING_SERVICES_NOTE = "Building-services electricity (fans, pumps, lifts, shared lighting) is not simulated: a typical new-build value is added (provisional).";
+/** The same WITHOUT the ventilation fans, which are now calculated from the
+ *  ventilation system (2026-12-02). The totals above held balanced-ventilation
+ *  fans of about 5 kWh/m² (SFP 1.5 at 0.5 air changes, all year). Provisional. */
+export const BUILDING_SERVICES_EXCL_FANS_KWH_M2: Record<string, number> = {
+  bostad_flerfamilj: 7, bostad_enfamilj: 2, verksamhet: 14,
+};
+export const BUILDING_SERVICES_NOTE = "Building-services electricity (pumps, lifts, shared lighting) is not simulated: a typical new-build value is added (provisional). Ventilation fans are calculated from the ventilation system: its specific fan power × the air flow, all year.";
+
+/* ── Ventilation systems (Step 2, 2026-12-02) ────────────────────────────────
+   Specific fan power (SFP, kW per m³/s of air moved) - typical design values for
+   new Swedish buildings (provisional). Heat recovery applies to balanced
+   ventilation only; with an exhaust-air heat pump the heat in the outgoing air
+   is used by the heat pump, so that option also fixes the heating system. */
+export interface VentilationSystem { id: string; name: string; description: string; sfp: number; recovers: boolean; heatingId?: string }
+export const VENTILATION_SYSTEMS: VentilationSystem[] = [
+  { id: "ftx", name: "Balanced ventilation with heat recovery",
+    description: "Supply and exhaust fans; a heat exchanger warms the incoming air with the outgoing air. Two fans, so more fan electricity.", sfp: 1.5, recovers: true },
+  { id: "f", name: "Exhaust air only",
+    description: "One exhaust fan; fresh air comes in through vents. No heat recovery, low fan electricity.", sfp: 0.6, recovers: false },
+  { id: "fvp", name: "Exhaust air with an exhaust-air heat pump",
+    description: "An exhaust fan whose outgoing air feeds a heat pump that heats the building and its hot water. Sets the heating system to the exhaust-air heat pump.", sfp: 0.6, recovers: false, heatingId: "eahp" },
+];
+export const VENTILATION_NOTE = "Specific fan power: balanced ventilation 1.5, exhaust air 0.6 kW per m³/s (typical design values, provisional).";
 
 export const USES = [
   { value: "bostad_flerfamilj", label: "Apartment building" },

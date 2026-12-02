@@ -9,17 +9,40 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { MapContainer, TileLayer, Polygon, Polyline, CircleMarker, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import type { LatLngTuple } from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { PenTool, Square, Trash2, X, Check, Building2, Upload, Loader2 } from "lucide-react";
+import { PenTool, Square, Trash2, X, Check, Building2, Upload, Loader2, Eraser, Undo2, Copy } from "lucide-react";
 import { api, type DesignImport } from "../../api/client";
-import { useWizardStore } from "../../store/wizard";
-import { countryCodeFromName, mapCenterFor } from "../../config/countryNav";
+import { useWizardStore, type NewDevExisting } from "../../store/wizard";
+import { countryCodeFromName, mapCenterFor, seCityId } from "../../config/countryNav";
 import { USES } from "../../config/newDevelopment";
 import { outlineGeometry, type NewDevBuilding } from "../../utils/newDevCalc";
 import { setWizardCanNext, setWizardNextError } from "../../components/wizardNav";
 import { useT } from "../../i18n";
 import { useNewDev, StepHeader, Card, SectionTitle, Notice, NumField, inputStyle, fmt, newId, th, td, tdNum } from "./shared";
 
-type Tool = "none" | "outline" | "block" | "import";
+type Tool = "none" | "outline" | "block" | "import" | "remove";
+
+/** Existing buildings are fetched only this close in - a whole district would be
+ *  thousands of outlines (the backend refuses more than 2 500). */
+const EXISTING_MIN_ZOOM = 16;
+
+/** Reports the map view (on load and after every pan / zoom). */
+function ViewWatcher({ onView }: { onView: (b: { north: number; south: number; east: number; west: number }, zoom: number) => void }) {
+  const map = useMap();
+  const report = () => {
+    const b = map.getBounds();
+    onView({ north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest() }, map.getZoom());
+  };
+  useMapEvents({ moveend: report });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { report(); }, []);
+  return null;
+}
+
+type ExistingRow = Awaited<ReturnType<typeof api.newDevExisting>>["buildings"][number];
+const toDemolished = (e: ExistingRow): NewDevExisting => ({
+  key: e.key, address: e.address, ring: e.ring, use: e.use_cat, year: e.year, floors: e.floors, heightM: e.height_m,
+  footprintM2: e.footprint_m2, atempM2: e.atemp_m2, energyKwhM2: e.energy_kwh_m2, eclass: e.eclass,
+});
 
 /** Local metres (x east, y north) placed at a point, rotated `deg` clockwise. */
 function placeLocal(lat: number, lon: number, pts: [number, number][], deg: number): [number, number][] {
@@ -83,6 +106,31 @@ export default function NewDevSite() {
   const [satellite, setSatellite] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const isSweden = project.country === "Sweden";
+
+  /* ── Existing buildings: shown for context, and picked to demolish ── */
+  const [existing, setExisting] = useState<ExistingRow[]>([]);
+  const [existingNote, setExistingNote] = useState<string | null>(null);
+  const viewSeq = useRef(0);
+  const onView = (b: { north: number; south: number; east: number; west: number }, zoom: number) => {
+    const seq = ++viewSeq.current;
+    if (zoom < EXISTING_MIN_ZOOM) {
+      setExisting([]);
+      setExistingNote(t("Zoom in to see the existing buildings."));
+      return;
+    }
+    api.newDevExisting(b, isSweden ? seCityId(project.city) : null)
+      .then((r) => {
+        if (seq !== viewSeq.current) return;          // a newer view has been asked for
+        setExisting(r.buildings);
+        setExistingNote(r.too_many ? t("Zoom in to see the existing buildings.") : null);
+      })
+      .catch(() => { if (seq === viewSeq.current) setExistingNote(t("Existing buildings could not be loaded.")); });
+  };
+  const demolished = nd.demolished ?? [];
+  const demolishedKeys = useMemo(() => new Set(demolished.map((d) => d.key)), [demolished]);
+  const toggleDemolish = (e: ExistingRow) =>
+    update({ demolished: demolishedKeys.has(e.key) ? demolished.filter((d) => d.key !== e.key) : [...demolished, toDemolished(e)] });
+  const keep = (key: string) => update({ demolished: demolished.filter((d) => d.key !== key) });
 
   /* ── Import from a drawing or model ── */
   const fileRef = useRef<HTMLInputElement>(null);
@@ -174,6 +222,18 @@ export default function NewDevSite() {
     setTool("none");
   };
 
+  /** Replace a removed building with a new one on exactly its outline (its use
+   *  and storeys where the new-building options allow, else the defaults). */
+  const buildOnOutline = (d: NewDevExisting) => {
+    const use = USES.some((u) => u.value === d.use) ? d.use! : defaults.use;
+    const b: NewDevBuilding = {
+      id: newId("bld"), name: d.address ? t("New {address}", { address: d.address }) : t("Building {n}", { n: buildings.length + 1 }),
+      ring: d.ring, floors: d.floors && d.floors > 0 ? d.floors : defaults.floors, floorHeightM: defaults.floorHeightM, use,
+    };
+    setBuildings([...buildings, b]);
+    setSelected(b.id);
+  };
+
   const patch = (id: string, p: Partial<NewDevBuilding>) => setBuildings(buildings.map((b) => (b.id === id ? { ...b, ...p } : b)));
   const remove = (id: string) => setBuildings(buildings.filter((b) => b.id !== id));
 
@@ -198,7 +258,7 @@ export default function NewDevSite() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20, width: "100%" }}>
       <StepHeader step={1} title="Site & Buildings"
-        intro="Name the project and draw the planned buildings on the map: trace an outline, or drop a block of a set size. Give each one its use and number of storeys - that is all the energy and carbon models need to start." />
+        intro="Name the project, mark any existing buildings the development removes, and add the planned buildings: trace an outline, drop a block of a set size, or upload a drawing. Give each one its use and number of storeys - that is all the energy and carbon models need to start." />
 
       {!isSweden && (
         <Notice tone="warn">{t("New development uses Swedish data (Boverket's climate database, BBR energy rules and Swedish weather files), so it is available for Swedish cities only for now.")}</Notice>
@@ -214,6 +274,8 @@ export default function NewDevSite() {
 
       <Card style={{ padding: 0, overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 14px", flexWrap: "wrap", borderBottom: "1px solid rgba(255,255,255,0.07)" }}>
+          {toolBtn("remove", Eraser, "Remove existing")}
+          <span style={{ width: 1, alignSelf: "stretch", background: "rgba(255,255,255,0.1)", margin: "0 2px" }} />
           {toolBtn("outline", PenTool, "Draw outline")}
           {toolBtn("block", Square, "Place block")}
           <button onClick={() => fileRef.current?.click()} disabled={impBusy}
@@ -245,6 +307,11 @@ export default function NewDevSite() {
                 <X size={13} /> {t("Cancel")}
               </button>
             </>
+          )}
+          {tool === "remove" && (
+            <span style={{ fontSize: 12, color: "rgba(255,255,255,0.55)" }}>
+              {existingNote ?? t("Click existing buildings to remove them (red); click again to keep one. Then draw, place or upload what replaces them.")}
+            </span>
           )}
           {tool === "block" && (
             <div style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
@@ -338,6 +405,24 @@ export default function NewDevSite() {
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
             )}
             <MapClicks onClick={onMapClick} />
+            <ViewWatcher onView={onView} />
+            {/* Existing buildings: grey for context; red = to be demolished.
+                Clickable only with "Remove existing" on. */}
+            {existing.filter((e) => !demolishedKeys.has(e.key)).map((e) => (
+              <Polygon key={`ex-${e.key}`} positions={e.ring.map(([lon, lat]) => [lat, lon] as LatLngTuple)}
+                pathOptions={{ color: tool === "remove" ? "#cbd5e1" : "#94a3b8", weight: tool === "remove" ? 1.5 : 1,
+                  fillColor: "#94a3b8", fillOpacity: tool === "remove" ? 0.25 : 0.12 }}
+                eventHandlers={{ click: () => { if (tool === "remove") toggleDemolish(e); } }}>
+                {tool === "remove" && <Tooltip direction="top" opacity={0.9}>{e.address ?? t("Building")}{e.year ? ` · ${e.year}` : ""}</Tooltip>}
+              </Polygon>
+            ))}
+            {demolished.map((d) => (
+              <Polygon key={`dm-${d.key}`} positions={d.ring.map(([lon, lat]) => [lat, lon] as LatLngTuple)}
+                pathOptions={{ color: "#E2483B", weight: 2, dashArray: "5 4", fillColor: "#E2483B", fillOpacity: 0.3 }}
+                eventHandlers={{ click: () => { if (tool === "remove") keep(d.key); } }}>
+                <Tooltip direction="top" opacity={0.9}>{t("To be demolished")}: {d.address ?? t("Building")}</Tooltip>
+              </Polygon>
+            ))}
             {buildings.map((b) => (
               <Polygon key={b.id} positions={b.ring.map(([lon, lat]) => [lat, lon] as LatLngTuple)}
                 pathOptions={{ color: selected === b.id ? "#fff" : "#A78DC5", weight: selected === b.id ? 3 : 2, fillColor: "#A78DC5", fillOpacity: 0.45 }}
@@ -379,6 +464,65 @@ export default function NewDevSite() {
           <NumField label={t("Floor-to-floor")} value={defaults.floorHeightM} step={0.1} min={2.4} max={6} suffix="m" width={96} onChange={(v) => setDefaults({ ...defaults, floorHeightM: v })} />
         </div>
       </Card>
+
+      {demolished.length > 0 && (
+        <Card>
+          <SectionTitle right={
+            <span style={{ fontSize: 12, color: "rgba(255,255,255,0.5)" }}>
+              {t("{n} to remove · {fp} m² footprint · {a} m² heated area", {
+                n: demolished.length,
+                fp: fmt(demolished.reduce((a, d) => a + (d.footprintM2 ?? 0), 0)),
+                a: fmt(demolished.reduce((a, d) => a + (d.atempM2 ?? 0), 0)) })}
+            </span>}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}><Eraser size={15} color="#E2483B" /> {t("Existing buildings to remove")}</span>
+          </SectionTitle>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead><tr>
+                <th style={th}>{t("Address")}</th><th style={th}>{t("Use")}</th><th style={th}>{t("Built")}</th>
+                <th style={{ ...th, textAlign: "right" }}>{t("Storeys")}</th><th style={{ ...th, textAlign: "right" }}>{t("Footprint (m²)")}</th>
+                <th style={{ ...th, textAlign: "right" }}>{t("Heated area (m²)")}</th><th style={{ ...th, textAlign: "right" }}>{t("Energy (kWh/m²·yr)")}</th>
+                <th style={th} />
+              </tr></thead>
+              <tbody>
+                {demolished.map((d) => {
+                  // By coordinates, not object identity: a saved project reloads new arrays.
+                  const outline = JSON.stringify(d.ring);
+                  const replaced = buildings.some((b) => JSON.stringify(b.ring) === outline);
+                  return (
+                    <tr key={d.key}>
+                      <td style={td}>{d.address ?? "—"}</td>
+                      <td style={td}>{t(USES.find((u) => u.value === d.use)?.label ?? (d.use ?? "—"))}</td>
+                      <td style={td}>{d.year ?? "—"}</td>
+                      <td style={tdNum}>{d.floors ?? "—"}</td>
+                      <td style={tdNum}>{fmt(d.footprintM2)}</td>
+                      <td style={tdNum}>{fmt(d.atempM2)}</td>
+                      <td style={tdNum}>{fmt(d.energyKwhM2)}{d.eclass ? ` (${d.eclass})` : ""}</td>
+                      <td style={{ ...td, display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                        <button onClick={() => buildOnOutline(d)} disabled={replaced}
+                          title={replaced ? t("A new building already stands on this outline") : t("Add a new building with exactly this outline")}
+                          style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 600, padding: "4px 9px", borderRadius: 5,
+                            cursor: replaced ? "default" : "pointer", opacity: replaced ? 0.45 : 1,
+                            background: "rgba(167,141,197,0.12)", color: "#c4b0dc", border: "1px solid rgba(167,141,197,0.4)" }}>
+                          <Copy size={12} /> {replaced ? t("Replaced") : t("Build on the same outline")}
+                        </button>
+                        <button onClick={() => keep(d.key)} title={t("Keep this building (undo the removal)")}
+                          style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, padding: "4px 8px", borderRadius: 5,
+                            background: "transparent", color: "rgba(255,255,255,0.55)", border: "1px solid rgba(255,255,255,0.12)", cursor: "pointer" }}>
+                          <Undo2 size={12} /> {t("Keep")}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p style={{ fontSize: 12, color: "rgba(255,255,255,0.4)", margin: "8px 0 0" }}>
+            {t("Replace them with Build on the same outline, or draw, place or upload new buildings anywhere on the site.")}
+          </p>
+        </Card>
+      )}
 
       <Card>
         <SectionTitle right={buildings.length ? (

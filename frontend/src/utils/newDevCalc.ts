@@ -11,10 +11,11 @@
 import {
   BOVERKET, EPS_DENSITY_KG_M3, INSULATION_LAMBDA, AREA_RATIOS, ATEMP_PER_BTA,
   FRAME_TYPES, CLIMATE_IMPROVED_SWAP, BBR_WEIGHTING, BBR_EP_LIMIT,
-  BUILDING_SERVICES_EL_KWH_M2, STUDY_PERIOD_YR, ELEMENT_LABEL,
-  type ElementKey, type BoverketFactor,
+  BUILDING_SERVICES_EXCL_FANS_KWH_M2, STUDY_PERIOD_YR, ELEMENT_LABEL, VENTILATION_SYSTEMS,
+  type ElementKey, type BoverketFactor, type VentilationSystem,
 } from "../config/newDevelopment";
 import { CARRIERS, HVAC_SYSTEMS, GOTHENBURG_EFLH } from "../config/hvacSystems";
+import { a4a5Shares, type ConstructionPart, type WikellsPick } from "./newDevWikells";
 
 /* ── Types (also the shape persisted in the wizard store) ─────────────────── */
 export interface NewDevBuilding {
@@ -40,7 +41,22 @@ export interface NewDevVariant {
   frameId: string;
   climateConcrete: boolean;
   heatingId: string;
+  /** Ventilation system (VENTILATION_SYSTEMS id). Absent on older saves = balanced with heat recovery. */
+  ventId?: string;
+  /** Wikells constructions chosen per element; an absent part keeps the frame's typical build-up. */
+  constructions?: Partial<Record<ConstructionPart, WikellsPick>>;
 }
+
+/* ── Ventilation ───────────────────────────────────────────────────────────── */
+export const ventOf = (v: NewDevVariant): VentilationSystem =>
+  VENTILATION_SYSTEMS.find((s) => s.id === (v.ventId ?? "ftx")) ?? VENTILATION_SYSTEMS[0]!;
+/** Heat recovery the simulation sees: only balanced ventilation recovers heat. */
+export const effectiveHeatRecovery = (v: NewDevVariant) => (ventOf(v).recovers ? v.heatRecovery : 0);
+/** An exhaust-air heat pump IS the heating system when that ventilation is chosen. */
+export const heatingIdOf = (v: NewDevVariant) => ventOf(v).heatingId ?? v.heatingId;
+
+/** Which embodied-carbon element a Wikells construction replaces. */
+const PART_ELEMENT: Record<ConstructionPart, ElementKey> = { wall: "walls", roof: "roof", floor: "ground", win: "windows" };
 
 export interface NewDevSimResult {
   building_id: string;
@@ -147,7 +163,23 @@ export function embodied(b: NewDevBuilding, v: NewDevVariant): EmbodiedResult {
     lines.push({ element, material: f.name, note, kg, carbon: c });
   };
 
+  // Wikells constructions replace the frame's typical build-up for their element
+  // (its structure, insulation and cladding are all in the Wikells item).
+  const picked = new Map<ElementKey, WikellsPick>(
+    Object.entries(v.constructions ?? {}).filter(([, p]) => !!p).map(([part, p]) => [PART_ELEMENT[part as ConstructionPart], p!]));
+  for (const [element, p] of picked) {
+    const area = q.areas[element];
+    if (!(area > 0)) continue;
+    const s = a4a5Shares(p.desc);
+    const a13 = p.a13KgM2 * area;
+    const c = { a13, a4: a13 * s.a4, a5: a13 * s.a5 };
+    byElement[element] = addStage(byElement[element], c);
+    lines.push({ element, material: `Wikells ${p.code} ${p.desc}`, note: `A1–A3 from Wikells; A4/A5 from Boverket "${s.material}"`,
+                 kg: (p.weightKgM2 ?? 0) * area, carbon: c });
+  }
+
   for (const [key, bu] of Object.entries(frame.elements) as [Exclude<ElementKey, "windows">, typeof frame.elements.ground][]) {
+    if (picked.has(key)) continue;
     for (const l of bu.layers) push(key, swap(l.mat), l.kgM2, l.note);
     const u = uOf[key];
     if (bu.insulation && u && u > 0) {
@@ -159,9 +191,28 @@ export function embodied(b: NewDevBuilding, v: NewDevVariant): EmbodiedResult {
       push(key, bu.insulation.mat, thickness * density, `${Math.round(thickness * 1000)} mm insulation for U ${u.toFixed(2)}`);
     }
   }
-  push("windows", "window", BOVERKET.window!.kgPerM2!, "triple-glazed wood/aluminium windows");
+  if (!picked.has("windows")) push("windows", "window", BOVERKET.window!.kgPerM2!, "triple-glazed wood/aluminium windows");
   const total = Object.values(byElement).reduce(addStage, { ...ZERO });
   return { total, byElement, lines, insulationMm, btaM2: q.btaM2 };
+}
+
+/* ── Construction cost (Wikells-priced elements only) ──────────────────────── */
+export interface ConstructionCost {
+  /** SEK per element that has a Wikells construction; absent = not priced. */
+  byPart: Partial<Record<ConstructionPart, number>>;
+  totalSek: number;
+}
+
+/** Installed cost (excl. VAT) of the elements built from Wikells constructions:
+ *  price per m² × the element's area. Elements left on the typical build-up,
+ *  and everything else in the building, are not priced. */
+export function constructionCost(b: NewDevBuilding, v: NewDevVariant): ConstructionCost {
+  const q = quantities(b, v);
+  const byPart: Partial<Record<ConstructionPart, number>> = {};
+  for (const [part, p] of Object.entries(v.constructions ?? {}) as [ConstructionPart, WikellsPick | undefined][]) {
+    if (p) byPart[part] = p.costSekM2 * q.areas[PART_ELEMENT[part]];
+  }
+  return { byPart, totalSek: Object.values(byPart).reduce((a, x) => a + (x ?? 0), 0) };
 }
 
 /* ── Operational energy ────────────────────────────────────────────────────── */
@@ -187,10 +238,14 @@ export interface OperationalResult {
 export function operational(b: NewDevBuilding, v: NewDevVariant, sim: NewDevSimResult, fgeo = 1.0): OperationalResult {
   const q = quantities(b, v);
   const atemp = sim.floor_area_m2 || q.atempM2;
-  const sys = HVAC_SYSTEMS.find((s) => s.id === v.heatingId) ?? HVAC_SYSTEMS[0]!;
+  const sys = HVAC_SYSTEMS.find((s) => s.id === heatingIdOf(v)) ?? HVAC_SYSTEMS[0]!;
   const heat = sim.heating_kwh ?? 0, dhw = sim.dhw_kwh ?? 0;
   const household = (sim.lighting_kwh ?? 0) + (sim.equipment_kwh ?? 0);
-  const services = (BUILDING_SERVICES_EL_KWH_M2[b.use] ?? 12) * atemp;
+  // Fans from the ventilation system: SFP (kW per m³/s) × air flow × hours.
+  // Flow = air changes × room volume (clear height = floor-to-floor − 0.3 m).
+  const flowM3s = (v.ventilationAch * atemp * Math.max(2.2, b.floorHeightM - 0.3)) / 3600;
+  const fans = ventOf(v).sfp * flowM3s * 8760;
+  const services = (BUILDING_SERVICES_EXCL_FANS_KWH_M2[b.use] ?? 7) * atemp + fans;
   const eff = sys.spf.base;
   const heatDelivered = (heat + dhw) / eff;
   const isDh = sys.carrier === "district_heating";
@@ -232,6 +287,10 @@ export interface VariantSummary {
   costSekYr: number; carbonKgYr: number;
   lifeCycleKg: number | null;             // A1–A5 + B6 over the study period
   heatingCapexSek: number;
+  /** Installed cost of the Wikells-priced elements, all buildings (null = none picked). */
+  constructionSek: number | null;
+  /** Which elements that cost covers. */
+  constructionParts: ConstructionPart[];
 }
 
 export function summarise(buildings: NewDevBuilding[], v: NewDevVariant, sims: NewDevSimResult[], fgeo = 1.0): VariantSummary {
@@ -262,6 +321,9 @@ export function summarise(buildings: NewDevBuilding[], v: NewDevVariant, sims: N
     costSekYr: cost, carbonKgYr: carbon,
     lifeCycleKg: simulated ? stageTotal(emb) + carbon * STUDY_PERIOD_YR : null,
     heatingCapexSek: ops.reduce((a, o) => a + o.heatingCapexSek, 0),
+    constructionSek: Object.keys(v.constructions ?? {}).length
+      ? buildings.reduce((a, b) => a + constructionCost(b, v).totalSek, 0) : null,
+    constructionParts: (Object.keys(v.constructions ?? {}) as ConstructionPart[]).filter((p) => !!v.constructions?.[p]),
   };
 }
 
@@ -270,6 +332,6 @@ export function summarise(buildings: NewDevBuilding[], v: NewDevVariant, sims: N
 export function simInputSig(buildings: NewDevBuilding[], variants: NewDevVariant[]): string {
   return JSON.stringify([
     buildings.map((b) => [b.id, b.ring, b.floors, b.floorHeightM, b.use]),
-    variants.map((v) => [v.id, v.u, v.wwr, v.infiltrationAch, v.ventilationAch, v.heatRecovery]),
+    variants.map((v) => [v.id, v.u, v.wwr, v.infiltrationAch, v.ventilationAch, effectiveHeatRecovery(v)]),
   ]);
 }

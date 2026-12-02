@@ -34,15 +34,32 @@ export const NEW_DEV_STEPS: StepDef[] = [
   { number: 5, label: "Report",             path: "/new/5" },
 ];
 
+/** An existing building the new development removes (demolish and replace). */
+export interface NewDevExisting {
+  key: string;                         // "lat,lon" of its outline centroid
+  address: string | null;
+  ring: [number, number][];            // [lon, lat]
+  use: string | null;
+  year: number | null;
+  floors: number | null;
+  heightM: number | null;
+  footprintM2: number | null;
+  atempM2: number | null;              // heated area from its energy declaration
+  energyKwhM2: number | null;
+  eclass: string | null;
+}
+
 export interface NewDevState {
   buildings: NewDevBuilding[];
+  /** Existing buildings to demolish (Step 1, 2026-12-02). Optional: older saves have none. */
+  demolished?: NewDevExisting[];
   variants: NewDevVariant[];
   /** BBR geographic adjustment factor for space heating (1.0 = none). */
   fgeo: number;
   sim: { at: string; inputSig: string; epw: string; seconds: number; results: NewDevSimResult[] } | null;
 }
 
-export const DEFAULT_NEW_DEV: NewDevState = { buildings: [], variants: [], fgeo: 1.0, sim: null };
+export const DEFAULT_NEW_DEV: NewDevState = { buildings: [], demolished: [], variants: [], fgeo: 1.0, sim: null };
 
 /* ── Renovation simulation result types ── */
 export interface RenovationBaselineResult {
