@@ -4630,6 +4630,10 @@ class NewDevBuilding(BaseModel):
     floor_height_m: float = 3.0
     use_cat: str = "bostad_flerfamilj"
     atemp_m2: Optional[float] = None         # heated floor area; default footprint x floors
+    # Glazed share per facade direction (north/east/south/west, fractions) from
+    # the building's own design model (e.g. a Rhino file's windows, 2026-12-02).
+    # Directions it names override the design option's single glazing share.
+    wwr_by_orientation: Optional[dict[str, float]] = None
 
 
 class NewDevVariant(BaseModel):
@@ -4688,6 +4692,89 @@ def newdev_existing(
             "eclass": b.get("eclass"),
         })
     return {"city_id": city, "too_many": False, "count": len(out), "buildings": out}
+
+
+@app.get("/api/newdev/context")
+def newdev_context(
+    north: float = Query(...), south: float = Query(...), east: float = Query(...), west: float = Query(...),
+    city_id: Optional[str] = Query(None),
+):
+    """The surroundings of a new development for its 3D model (Framtiden Step 2,
+    2026-12-02): existing buildings (outline + height) and trees from the DTCC
+    LiDAR vegetation layer (Gothenburg; the full file is ~50 MB, so it is cut to
+    the site here rather than sent to the browser)."""
+    from backend.incident_radiation import _load_trees
+    ex = newdev_existing(north=north, south=south, east=east, west=west, city_id=city_id)
+    buildings = [{"key": b["key"], "ring": b["ring"], "height_m": b["height_m"], "floors": b["floors"]} for b in ex["buildings"]]
+    veg = PROJECT_ROOT / "frontend" / "public" / "dtcc_vegetation.json"
+    trees = [{"lon": round(lo, 7), "lat": round(la, 7), "h": round(h, 1), "crown": round(c, 1)}
+             for lo, la, h, c in _load_trees(str(veg)) if south <= la <= north and west <= lo <= east]
+    return {"buildings": buildings, "too_many": ex.get("too_many", False), "trees": trees[:6000],
+            "tree_source": "DTCC LiDAR vegetation (Gothenburg)" if veg.exists() else None}
+
+
+# ── Per-apartment EnergyPlus (Framtiden Step 3, 2026-12-02) ─────────────────────
+_UNIT_JOBS: dict[str, dict] = {}
+
+
+@app.get("/api/newdev/units/weather")
+def newdev_units_weather():
+    """Weather files that can drive the per-apartment simulation: Gothenburg's
+    typical year, plus any other EPW in data/epw (e.g. future-climate files)."""
+    files = sorted(p.name for p in EPW_DIR.glob("*.epw"))
+    typical = CITY_TO_EPW["gothenburg"]
+    se = [f for f in files if f.startswith("SWE") or _re.search(r"(?i)future|rcp|ssp|20[5-9]0|framtid", f)]
+    return {"typical": typical, "files": [{"file": f, "typical": f == typical,
+                                           "future": bool(_re.search(r"(?i)future|rcp|ssp|20[5-9]0|framtid", f))} for f in se]}
+
+
+@app.post("/api/newdev/units/run")
+async def newdev_units_run(request: Request):
+    """Start the per-apartment simulation for every design option and building
+    (backend/newdev_multizone.py). Returns a job id; follow it with
+    GET /api/newdev/units/job/{id}. Identical inputs come straight from the cache."""
+    import hashlib, threading, json as _json
+    payload = await request.json()
+    from backend import newdev_multizone as MZ
+    weather = payload.get("weather") or CITY_TO_EPW["gothenburg"]
+    epw = EPW_DIR / Path(weather).name
+    if not epw.exists():
+        raise HTTPException(422, f"Weather file not found: {weather}")
+    if not MZ.EPLUS_EXE.exists():
+        raise HTTPException(503, f"EnergyPlus not found at {MZ.EPLUS_EXE}")
+    body = {k: payload.get(k) for k in ("buildings", "context", "north_deg", "options")}
+    key = hashlib.sha1((_json.dumps(body, sort_keys=True) + epw.name + "v1").encode("utf-8")).hexdigest()[:16]
+    MZ.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached = MZ.CACHE_DIR / f"{key}.json"
+    if cached.exists():
+        _UNIT_JOBS[key] = {"status": "done", "done": 1, "total": 1, "result": _json.loads(cached.read_text(encoding="utf-8")), "weather": epw.name}
+        return {"job": key, "status": "done", "cached": True}
+    if key in _UNIT_JOBS and _UNIT_JOBS[key]["status"] == "running":
+        return {"job": key, "status": "running"}
+    if payload.get("only_cached"):           # just checking for earlier results (page opened)
+        return {"job": key, "status": "none"}
+    job = {"status": "running", "done": 0, "total": len(body["options"] or []) * len(body["buildings"] or []) * len(MZ.SCENARIOS),
+           "result": None, "error": None, "weather": epw.name}
+    _UNIT_JOBS[key] = job
+
+    def work():
+        try:
+            res = MZ.run_all(body, str(epw), progress=lambda d, t: job.update(done=d, total=t))
+            res["weather"] = epw.name
+            cached.write_text(_json.dumps(res), encoding="utf-8")
+            job.update(status="done", result=res)
+        except Exception as e:  # noqa: BLE001
+            job.update(status="error", error=str(e))
+    threading.Thread(target=work, daemon=True).start()
+    return {"job": key, "status": "running", "total": job["total"]}
+
+
+@app.get("/api/newdev/units/job/{job_id}")
+def newdev_units_job(job_id: str):
+    job = _UNIT_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "Unknown job (the server may have restarted - run it again).")
+    return {k: v for k, v in job.items() if k != "result" or job["status"] == "done"}
 
 
 @app.post("/api/newdev/import")
@@ -4756,6 +4843,8 @@ def newdev_simulate(req: NewDevRequest):
                   "u_win_override": v.u_win, "wwr_override": max(0.02, min(0.9, v.wwr)),
                   "ach_infiltration_override": v.infiltration_ach, "ach_ventilation_override": v.ventilation_ach,
                   "heat_recovery_override": max(0.0, min(0.95, v.heat_recovery)), "epsm_parts": ()}
+            if b.wwr_by_orientation:
+                ov["wwr_by_orientation"] = {k: max(0.02, min(0.9, float(x))) for k, x in b.wwr_by_orientation.items()}
             jobs.append((rec, "se", epw, ov))
             keys.append((b.id, v.id))
 
@@ -8250,7 +8339,10 @@ if _FRONTEND_DIST.exists():
             try:
                 return await super().get_response(path, scope)
             except StarletteHTTPException as exc:
-                if exc.status_code == 404:
+                # An unknown /api/... address is a real 404, never the app page: a
+                # cached HTML "200" for an endpoint that did not exist yet kept the
+                # browser from ever reaching it once it did (2026-12-02).
+                if exc.status_code == 404 and not str(scope.get("path", "")).startswith("/api/"):
                     return await super().get_response("index.html", scope)
                 raise
 
