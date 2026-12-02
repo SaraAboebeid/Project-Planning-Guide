@@ -12,6 +12,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, Cart
 import { BOVERKET_VERSION, ELEMENT_LABEL, STUDY_PERIOD_YR, type ElementKey } from "../../config/newDevelopment";
 import { CARRIERS } from "../../config/hvacSystems";
 import { embodied, stageTotal, summarise, simInputSig, type MaterialLine } from "../../utils/newDevCalc";
+import { PART_LABEL } from "../../utils/newDevWikells";
 import { useT } from "../../i18n";
 import { useNewDev, StepHeader, Card, SectionTitle, Notice, Pill, Provisional, fmt, th, td, tdNum } from "./shared";
 
@@ -131,6 +132,8 @@ export default function NewDevCarbon() {
               <th style={{ ...th, textAlign: "right" }}>{t("Energy cost per year")}</th>
               <th style={{ ...th, textAlign: "right" }}>{t("Heating plant")}</th>
               <th style={{ ...th, textAlign: "right" }}>{t("Energy cost, {n} yr (present value)", { n: STUDY_PERIOD_YR })}</th>
+              <th style={{ ...th, textAlign: "right" }}>{t("Construction (Wikells)")}</th>
+              <th style={{ ...th, textAlign: "right" }}>{t("Total cost, {n} yr", { n: STUDY_PERIOD_YR })}</th>
             </tr></thead>
             <tbody>
               {summaries.map((s) => {
@@ -151,6 +154,13 @@ export default function NewDevCarbon() {
                     <td style={tdNum}>{fresh ? `${fmt(s.costSekYr / 1000)} kSEK` : "—"}</td>
                     <td style={tdNum}>{fresh ? `${fmt(s.heatingCapexSek / 1000)} kSEK` : "—"}</td>
                     <td style={tdNum}>{fresh ? `${fmt((s.costSekYr * annuity(DISCOUNT, STUDY_PERIOD_YR)) / 1e6, 1)} MSEK` : "—"}</td>
+                    <td style={tdNum} title={s.constructionParts.length ? t("Priced: {parts}", { parts: s.constructionParts.map((p) => t(PART_LABEL[p])).join(", ") }) : undefined}>
+                      {s.constructionSek != null ? `${fmt(s.constructionSek / 1e6, 1)} MSEK` : "—"}
+                      {s.constructionSek != null && s.constructionParts.length < 4 && <span style={{ color: "rgba(255,255,255,0.4)" }}> ({s.constructionParts.length}/4)</span>}
+                    </td>
+                    {/* Construction + heating plant + discounted energy: only with all four elements priced, else it would flatter the option with fewer picks. */}
+                    <td style={{ ...tdNum, fontWeight: 700 }}>{fresh && s.constructionSek != null && s.constructionParts.length === 4
+                      ? `${fmt((s.constructionSek + s.heatingCapexSek + s.costSekYr * annuity(DISCOUNT, STUDY_PERIOD_YR)) / 1e6, 1)} MSEK` : "—"}</td>
                   </tr>
                 );
               })}
@@ -158,7 +168,7 @@ export default function NewDevCarbon() {
           </table>
         </div>
         <p style={{ fontSize: 11.5, color: "rgba(255,255,255,0.4)", margin: "10px 0 0", lineHeight: 1.55 }}>
-          {t("Operational carbon counts the building's own energy (heating, hot water, building services) with {dh} kg CO₂e/kWh for district heating and {el} kg CO₂e/kWh for electricity; household electricity is left out. Carbon is not discounted; energy cost is, at 3 % real over {n} years. Energy prices: district heating {dhp} SEK/kWh, electricity {elp} SEK/kWh. Construction cost is not estimated - only the heating plant's investment.",
+          {t("Operational carbon counts the building's own energy (heating, hot water, building services) with {dh} kg CO₂e/kWh for district heating and {el} kg CO₂e/kWh for electricity; household electricity is left out. Carbon is not discounted; energy cost is, at 3 % real over {n} years. Energy prices: district heating {dhp} SEK/kWh, electricity {elp} SEK/kWh. Construction: the installed price (excl. VAT) of the walls, roof, ground slab and windows picked from Wikells in Step 2, × their areas; (2/4) means only two of the four are priced. The total is shown when all four are, and covers those four plus the heating plant and energy - not the frame, floors, inner walls or building services.",
             { dh: CARRIERS.district_heating.carbonKgPerKwh, el: CARRIERS.electricity.carbonKgPerKwh, n: STUDY_PERIOD_YR,
               dhp: CARRIERS.district_heating.tariffSek, elp: CARRIERS.electricity.tariffSek })}{" "}
           {t("Replacements during the life cycle (B4) and end of life (C) are not included yet.")}

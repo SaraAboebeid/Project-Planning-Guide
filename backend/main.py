@@ -4650,6 +4650,46 @@ class NewDevRequest(BaseModel):
     city_id: Optional[str] = None
 
 
+_NEWDEV_BBOX_INDEX: dict[str, list[tuple[float, float, float, float, int]]] = {}
+
+
+@app.get("/api/newdev/existing")
+def newdev_existing(
+    north: float = Query(...), south: float = Query(...), east: float = Query(...), west: float = Query(...),
+    city_id: Optional[str] = Query(None),
+):
+    """Existing buildings inside a map view, with their outlines - for New
+    Development Step 1, where the user picks buildings to demolish and replace
+    (2026-12-02). Kept lean: outline + what the report needs about each one."""
+    city = city_id or _se_city_at((north + south) / 2, (east + west) / 2)
+    rows = _se_buildings(city)
+    idx = _NEWDEV_BBOX_INDEX.get(city)
+    if idx is None:                       # outline bounding boxes, built once per city
+        idx = []
+        for i, b in enumerate(rows):
+            ring = _sv_outer_ring(b.get("coordinates") or [])
+            if ring:
+                xs, ys = [p[0] for p in ring], [p[1] for p in ring]
+                idx.append((min(xs), min(ys), max(xs), max(ys), i))
+        _NEWDEV_BBOX_INDEX[city] = idx
+    hits = [i for (x0, y0, x1, y1, i) in idx if x1 >= west and x0 <= east and y1 >= south and y0 <= north]
+    if len(hits) > 2500:
+        return {"city_id": city, "too_many": True, "count": len(hits), "buildings": []}
+    out = []
+    for i in hits:
+        b = rows[i]
+        ring = _sv_outer_ring(b.get("coordinates") or [])
+        lat_c = sum(p[1] for p in ring) / len(ring)
+        lon_c = sum(p[0] for p in ring) / len(ring)
+        out.append({
+            "key": f"{lat_c:.6f},{lon_c:.6f}", "address": b.get("address"), "ring": [[round(x, 7), round(y, 7)] for x, y in ring],
+            "use_cat": b.get("use_cat"), "year": b.get("year"), "floors": b.get("floors"), "height_m": b.get("height"),
+            "footprint_m2": b.get("footprint_m2"), "atemp_m2": b.get("area"), "energy_kwh_m2": b.get("energy"),
+            "eclass": b.get("eclass"),
+        })
+    return {"city_id": city, "too_many": False, "count": len(out), "buildings": out}
+
+
 @app.post("/api/newdev/import")
 async def newdev_import(request: Request, filename: str = Query(...), crs: str = Query("auto"),
                         city_lon: Optional[float] = Query(None)):

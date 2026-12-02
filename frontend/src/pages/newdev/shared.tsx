@@ -28,7 +28,7 @@ export function variantFromLevel(levelId: string, extra: Partial<NewDevVariant> 
   return {
     id: newId("opt"), energyLevelId: lv.id, u: { ...lv.u }, wwr: 0.2,
     infiltrationAch: lv.infiltrationAch, ventilationAch: lv.ventilationAch, heatRecovery: lv.heatRecovery,
-    frameId: "concrete", climateConcrete: false, heatingId: "dh_keep",
+    frameId: "concrete", climateConcrete: false, heatingId: "dh_keep", ventId: "ftx",
     ...extra,
   };
 }

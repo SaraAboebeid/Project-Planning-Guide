@@ -12,7 +12,7 @@ import { api } from "../../api/client";
 import { useWizardStore } from "../../store/wizard";
 import { seCityId } from "../../config/countryNav";
 import { BBR_SOURCE, BUILDING_SERVICES_NOTE, NEW_HEATING_LABEL, BBR_EP_LIMIT, THERMAL_BRIDGE_ALLOWANCE, THERMAL_BRIDGE_NOTE } from "../../config/newDevelopment";
-import { quantities, summarise, simInputSig } from "../../utils/newDevCalc";
+import { quantities, summarise, simInputSig, effectiveHeatRecovery, heatingIdOf } from "../../utils/newDevCalc";
 import { setWizardCanNext, setWizardNextError } from "../../components/wizardNav";
 import { useT } from "../../i18n";
 import { useNewDev, StepHeader, Card, SectionTitle, Notice, NumField, Provisional, fmt, th, td, tdNum } from "./shared";
@@ -44,7 +44,8 @@ export default function NewDevEnergy() {
         variants: variants.map((v) => ({
           id: v.id, u_wall: v.u.wall * (1 + THERMAL_BRIDGE_ALLOWANCE), u_roof: v.u.roof * (1 + THERMAL_BRIDGE_ALLOWANCE),
           u_floor: v.u.floor * (1 + THERMAL_BRIDGE_ALLOWANCE), u_win: v.u.win, wwr: v.wwr,
-          infiltration_ach: v.infiltrationAch, ventilation_ach: v.ventilationAch, heat_recovery: v.heatRecovery,
+          // Only balanced ventilation recovers heat (exhaust-only and exhaust-air heat pump: 0).
+          infiltration_ach: v.infiltrationAch, ventilation_ach: v.ventilationAch, heat_recovery: effectiveHeatRecovery(v),
         })),
       });
       update({ sim: { at: new Date().toISOString(), inputSig: sig, epw: r.epw, seconds: r.seconds, results: r.results } });
@@ -134,7 +135,7 @@ export default function NewDevEnergy() {
                       <tr key={s.variant.id}>
                         <td style={td}><span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
                           <span style={{ width: 9, height: 9, borderRadius: 99, background: s.variant.color }} />{s.variant.name}</span></td>
-                        <td style={td}>{t(NEW_HEATING_LABEL[s.variant.heatingId] ?? s.variant.heatingId)}</td>
+                        <td style={td}>{t(NEW_HEATING_LABEL[heatingIdOf(s.variant)] ?? heatingIdOf(s.variant))}</td>
                         <td style={tdNum}>{fmt(sum((o) => o.heatNeedKwh) / a, 1)}</td>
                         <td style={tdNum}>{fmt(sum((o) => o.dhwNeedKwh) / a, 1)}</td>
                         <td style={tdNum}>{fmt(sum((o) => o.delivered.district_heating) / a, 1)}</td>
