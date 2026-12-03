@@ -37,6 +37,62 @@ const FRAMTIDEN_SV: Record<string, string> = {
   "Rhino model": "Rhino-modell",
   // Design in 3D (Step 2)
   "Design in 3D": "Gestalta i 3D",
+  // Energy rules (BFS 2026:9 / 2026:10) and the option shortlist, 2026-12-03
+  "Compare the options": "Jämför alternativen",
+  "Create your own": "Skapa eget",
+  "Attic floor: blown wool on a concrete slab": "Vindsbjälklag: lösull på betongbjälklag",
+  "Attic floor: blown wool on a CLT slab": "Vindsbjälklag: lösull på KL-träbjälklag",
+  "My option {n}": "Mitt alternativ {n}",
+  "A copy of the selected option that you can change freely": "En kopia av det valda alternativet som du kan ändra fritt",
+  "At most 8 options": "Högst 8 alternativ",
+  "Section through {b}": "Sektion genom {b}",
+  "{o} · cut {w} m wide · {f} storeys · details A-C to scale below": "{o} · snitt {w} m brett · {f} våningar · detaljer A–C skalenligt nedan",
+  "Attic floor (cold attic above)": "Vindsbjälklag (kallvind ovanför)",
+  "Cold attic": "Kallvind",
+  "Outside layer first. Click a detail to edit that build-up. The overview is schematic (cut width, storeys, roof); the details are the option's layers to thickness.":
+    "Yttersta skiktet först. Klicka på en detalj för att ändra den uppbyggnaden. Översikten är schematisk (snittbredd, våningar, tak); detaljerna visar alternativets skikt i rätt tjocklek.",
+  "Move the section slider until the cut passes through a building to see its section and layer details.":
+    "Flytta snittreglaget tills snittet går genom en byggnad för att se sektionen och skiktdetaljerna.",
+  "Simulate": "Simulera",
+  "Simulating all options…": "Simulerar alla alternativ…",
+  "Updating after your changes…": "Uppdaterar efter dina ändringar…",
+  "simulating…": "simulerar…",
+  "EPSM RC model · {s} s": "EPSM RC-modell · {s} s",
+  "Rules": "Regler",
+  "Boverket BFS 2026:9 (from 1 Oct 2026)": "Boverket BFS 2026:9 (från 1 okt 2026)",
+  "BBR 29 (permits applied for before 1 Oct 2027)": "BBR 29 (bygglov sökta före 1 okt 2027)",
+  "Fgeo {f} ({k})": "Fgeo {f} ({k})",
+  "municipality unknown - 1.0 assumed": "okänd kommun – 1,0 antas",
+  "Geographic adjustment factor, BFS 2026:9 appendix 3": "Geografisk justeringsfaktor, BFS 2026:9 bilaga 3",
+  "Take forward": "Gå vidare",
+  "Take forward to Steps 3-5": "Ta med till steg 3–5",
+  "At most {n} options can be taken forward": "Högst {n} alternativ kan tas vidare",
+  "Energy performance number": "Energiprestandatal",
+  "Requirement": "Krav",
+  "Energy class": "Energiklass",
+  "Average U (Um)": "Genomsnittligt U (Um)",
+  "Electric power (Pel)": "Eleffekt (Pel)",
+  "Regulation": "Regelverk",
+  "Meets": "Uppfyller",
+  "Above the limit": "Över gränsen",
+  "reference": "referens",
+  "mine": "mitt",
+  "Make my own copy": "Gör en egen kopia",
+  "A fixed starting point. Change anything here or in the 3D layers and it becomes your own option; this one stays as it is.":
+    "En fast utgångspunkt. Ändra något här eller i 3D-skikten så blir det ditt eget alternativ; det här förblir som det är.",
+  "Taken forward to Steps 3-5: {names}.": "Tas vidare till steg 3–5: {names}.",
+  "Tick up to {n} options to take forward to Steps 3-5 (apartment simulations, carbon and cost, report). With none ticked, all options go forward.":
+    "Kryssa i upp till {n} alternativ att ta vidare till steg 3–5 (lägenhetssimuleringar, klimat och kostnad, rapport). Utan kryss går alla vidare.",
+  "Energy rules": "Energikrav",
+  "Energy performance number and class per building": "Energiprestandatal och energiklass per byggnad",
+  "Energy performance number (kWh/m²)": "Energiprestandatal (kWh/m²)",
+  "Energy performance number, requirement and energy class: {s}. Geographic factor used: {f}.": "Energiprestandatal, krav och energiklass: {s}. Geografisk justeringsfaktor: {f}.",
+  "kWh per m² heated floor area (Atemp) per year, with the Swedish standard user values (Sveby) - what the building is expected to use. The energy rules above use Boverket's standard use for the building type instead.":
+    "kWh per m² Atemp och år, med svenska brukarindata (Sveby) – det byggnaden väntas använda. Energikraven ovan räknas i stället med Boverkets kategoritypiska användning.",
+  "Energy performance number (kWh/m² Atemp a year): bought energy for heating, hot water, ventilation and building services × weighting factor (electricity 1.8, district heating 0.7) ÷ Atemp, calculated with Boverket's standard use for the building type (21 °C, 3.7 W/m² internal heat, 25 kWh/m² hot water and 0.35 l/s·m² outdoor air for apartment buildings). The requirement and the classes follow the municipality's Fgeo. A0 = a zero-emission building: class A, no fossil fuel burned on site, and controls that respond to external signals (required for new homes). Um includes 20 % for thermal bridges; Pel is indicative (the heat pump's seasonal efficiency is used at the design temperature). Sources: {s}.":
+    "Energiprestandatal (kWh/m² Atemp och år): köpt energi för uppvärmning, tappvarmvatten, ventilation och fastighetsel × viktningsfaktor (el 1,8, fjärrvärme 0,7) ÷ Atemp, beräknat med Boverkets kategoritypiska användning (21 °C, 3,7 W/m² internlast, 25 kWh/m² tappvarmvatten och 0,35 l/s·m² uteluft för flerbostadshus). Krav och energiklasser följer kommunens Fgeo. A0 = nollutsläppsbyggnad: klass A, ingen förbränning av fossila bränslen på plats och styrsystem som reagerar på externa signaler (krav för nya bostäder). Um innehåller 20 % för köldbryggor; Pel är en uppskattning (värmepumpens årsvärmefaktor används vid dimensionerande temperatur). Källor: {s}.",
+  "Primary energy number under BBR 29 (BFS 2020:4): limits {l}. Allowed for building permits applied for before 1 October 2027.":
+    "Primärenergital enligt BBR 29 (BFS 2020:4): gränser {l}. Får användas för bygglov som söks före 1 oktober 2027.",
   // Step 3: apartment by apartment
   "Apartment by apartment": "Lägenhet för lägenhet",
   "Pick a building and a floor, click an apartment and run it: every option in EnergyPlus and the RC model, in about 20 seconds.":

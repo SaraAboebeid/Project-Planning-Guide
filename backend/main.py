@@ -4654,6 +4654,16 @@ class NewDevRequest(BaseModel):
     city_id: Optional[str] = None
 
 
+# Category-typical use for the energy performance number, Boverket BFS 2026:9
+# (in force 1 Oct 2026) bilaga 1 tabell 2-4: average internal load (W/m² Atemp),
+# hot-water need (kWh/m²·yr) and annual mean outdoor-air flow (l/s per m² Atemp).
+_BFS2026_CATEGORY_USE = {
+    "bostad_flerfamilj": {"internal_load_w_m2": 3.7, "dhw_kwh_m2": 25.0, "outdoor_air_l_s_m2": 0.35},   # tabell 3
+    "bostad_enfamilj": {"internal_load_w_m2": 3.7, "dhw_kwh_m2": 20.0, "outdoor_air_l_s_m2": 0.35},     # tabell 2
+    "verksamhet": {"internal_load_w_m2": 4.6, "dhw_kwh_m2": 4.0, "outdoor_air_l_s_m2": 0.43},          # tabell 4 kontor
+}
+
+
 _NEWDEV_BBOX_INDEX: dict[str, list[tuple[float, float, float, float, int]]] = {}
 
 
@@ -4842,6 +4852,197 @@ def newdev_units_job(job_id: str):
     return {k: v for k, v in job.items() if k != "result" or job["status"] == "done"}
 
 
+# ── Daylight per apartment with Foton (Framtiden Step 3, 2026-12-03) ────────────
+_DAYLIGHT_JOBS: dict[str, dict] = {}
+
+
+def _daylight_rekey(res: dict, ids: list) -> dict:
+    """Cached results onto this request's option ids, by position."""
+    om = dict(zip(res.get("option_order", []), ids))
+    return {**res, "options": {om.get(o, o): r for o, r in res["options"].items()},
+            "option_order": [om.get(o, o) for o in res.get("option_order", [])]}
+
+
+@app.post("/api/newdev/daylight/run")
+async def newdev_daylight_run(request: Request):
+    """Daylight factor and the year's hourly illuminance for one floor, every option
+    (backend/newdev_daylight.py → tools/daylight/foton_worker.py). Returns a job id;
+    follow it with GET /api/newdev/daylight/job/{id}. Cached by inputs."""
+    import threading
+    from backend import newdev_daylight as DL
+    payload = await request.json()
+    if not DL.available():
+        raise HTTPException(503, "The daylight engine (Foton) is not installed on the server: create .venv-foton from tools/daylight/requirements.txt.")
+    epw = EPW_DIR / Path(payload.get("weather") or CITY_TO_EPW["gothenburg"]).name
+    if not epw.exists():
+        raise HTTPException(422, f"Weather file not found: {epw.name}")
+    try:
+        spec = DL.build_spec(payload, epw)
+    except (KeyError, StopIteration) as e:
+        raise HTTPException(422, f"Incomplete daylight request: {e}")
+    key = DL.cache_key(spec)
+    ids = [o["id"] for o in spec["options"]]
+    out = DL.CACHE_DIR / key
+    if (out / "result.json").exists():
+        res = _daylight_rekey(json.loads((out / "result.json").read_text(encoding="utf-8")), ids)
+        _DAYLIGHT_JOBS[key] = {"status": "done", "done": 1, "total": 1, "result": res}
+        return {"job": key, "status": "done", "cached": True}
+    if key in _DAYLIGHT_JOBS and _DAYLIGHT_JOBS[key]["status"] == "running":
+        return {"job": key, "status": "running"}
+    if payload.get("only_cached"):
+        return {"job": key, "status": "none"}
+    job = {"status": "running", "done": 0, "total": 2 * len(ids), "result": None, "error": None}
+    _DAYLIGHT_JOBS[key] = job
+
+    def work():
+        try:
+            res = DL.run(spec, out, progress=lambda d, t: job.update(done=d, total=t))
+            job.update(status="done", result=_daylight_rekey(res, ids))
+        except Exception as e:  # noqa: BLE001
+            job.update(status="error", error=str(e))
+    threading.Thread(target=work, daemon=True).start()
+    return {"job": key, "status": "running", "total": job["total"]}
+
+
+@app.get("/api/newdev/daylight/job/{job_id}")
+def newdev_daylight_job(job_id: str):
+    job = _DAYLIGHT_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "Unknown job (the server may have restarted - run it again).")
+    return {k: v for k, v in job.items() if k != "result" or job["status"] == "done"}
+
+
+@app.get("/api/newdev/daylight/hour")
+def newdev_daylight_hour(job: str = Query(...), month: int = Query(..., ge=1, le=12), day: int = Query(..., ge=1, le=31),
+                         hour: float = Query(..., ge=0, lt=24), ids: str = Query(""), kind: str = Query("lux")):
+    """One moment: illuminance (lux), solar radiation (rad, W/m²) or where the sun falls (sun,
+    0-100 % of the sun reaching each point, clear sky) at every sensor per option + the weather."""
+    from backend import newdev_daylight as DL
+    if not _re.fullmatch(r"[0-9a-f]{16}", job) or not (DL.CACHE_DIR / job / "result.json").exists():
+        raise HTTPException(404, "No daylight results for this job - run it first.")
+    if kind not in ("lux", "rad", "sun"):
+        raise HTTPException(422, "kind must be lux, rad or sun")
+    r = DL.hour(job, month, day, hour, kind)
+    want = [x for x in ids.split(",") if x]
+    if want:
+        order = json.loads((DL.CACHE_DIR / job / "result.json").read_text(encoding="utf-8")).get("option_order", [])
+        om = dict(zip(order, want))
+        r["values"] = {om.get(o, o): v for o, v in r["values"].items()}
+    return r
+
+
+# ── Other material databases (Framtiden Step 2, 2026-12-03) ─────────────────────
+# A placeholder: a provider + API key saved on the server (data/material_sources.json,
+# git-ignored), so a connection can be built later. The key never goes back to the
+# browser - only its last four characters.
+_MATERIAL_SOURCES = PROJECT_ROOT / "data" / "material_sources.json"
+_MATERIAL_PROVIDERS = {"one_click_lca": "One Click LCA", "ec3": "EC3 (Building Transparency)", "eco_platform": "ECO Platform (EPDs)",
+                       "wikells_api": "Wikells API", "other": "Other"}
+
+
+def _material_sources_load() -> list[dict]:
+    try:
+        return json.loads(_MATERIAL_SOURCES.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def _material_source_public(r: dict) -> dict:
+    return {"id": r["id"], "provider": r["provider"], "label": _MATERIAL_PROVIDERS.get(r["provider"], r["provider"]),
+            "name": r.get("name") or "", "key_hint": "…" + r["api_key"][-4:] if len(r.get("api_key", "")) >= 4 else "…",
+            "added_at": r["added_at"], "connected": False}
+
+
+class MaterialSourceBody(BaseModel):
+    provider: str
+    api_key: str
+    name: Optional[str] = None
+
+
+@app.get("/api/newdev/material-sources")
+def newdev_material_sources():
+    return {"providers": _MATERIAL_PROVIDERS, "sources": [_material_source_public(r) for r in _material_sources_load()]}
+
+
+@app.post("/api/newdev/material-sources")
+def newdev_material_source_add(body: MaterialSourceBody):
+    import secrets, datetime as _dt
+    if body.provider not in _MATERIAL_PROVIDERS:
+        raise HTTPException(422, "Unknown provider.")
+    key = body.api_key.strip()
+    if len(key) < 8 or len(key) > 4096:
+        raise HTTPException(422, "That doesn't look like an API key.")
+    rows = _material_sources_load()
+    rows.append({"id": secrets.token_hex(6), "provider": body.provider, "name": (body.name or "").strip()[:80], "api_key": key,
+                 "added_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")})
+    _MATERIAL_SOURCES.parent.mkdir(parents=True, exist_ok=True)
+    _MATERIAL_SOURCES.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    return _material_source_public(rows[-1])
+
+
+@app.delete("/api/newdev/material-sources/{sid}")
+def newdev_material_source_delete(sid: str):
+    rows = _material_sources_load()
+    keep = [r for r in rows if r["id"] != sid]
+    if len(keep) == len(rows):
+        raise HTTPException(404, "Not found.")
+    _MATERIAL_SOURCES.write_text(json.dumps(keep, indent=1), encoding="utf-8")
+    return {"ok": True}
+
+
+@app.get("/api/newdev/layer-prices")
+def newdev_layer_prices():
+    """Wikells prices for the build-up library's layer materials (backend/wikells_layers.py):
+    for each material, the matching Wikells articles by thickness with their construction
+    cost per m². Only these matches leave the server, not the licensed register."""
+    from backend.wikells_layers import layer_prices
+    return layer_prices()
+
+
+@app.get("/api/newdev/wikells-products")
+def newdev_wikells_products():
+    """The Wikells products for the layer picker: product families with the thicknesses
+    Wikells sells and their construction cost per m², each tied to a library material."""
+    from backend.wikells_layers import wikells_products
+    return wikells_products()
+
+
+@app.get("/api/newdev/pv-yield")
+async def newdev_pv_yield(lat: float = Query(...), lon: float = Query(...), tilt: float = Query(..., ge=0, le=90),
+                          compass: float = Query(...)):
+    """Solar panels on one roof slope of a new development (Framtiden Step 2, 2026-12-03):
+    what 1 kWp produces each month and over the year at that tilt and compass direction
+    (clockwise from north). PVGIS hourly series (EU JRC; 2019, 14 % system losses, its own
+    terrain horizon), summed by month in local standard time. The frontend multiplies by kWp."""
+    aspect = ((compass - 180 + 540) % 360) - 180          # PVGIS: 0 = south, -90 = east, 90 = west
+    try:
+        hourly = await _pvgis_hourly_per_kwp(lat, lon, round(tilt), round(aspect))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"PVGIS could not be reached: {e}")
+    days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    monthly, i = [], 0
+    for d in days:
+        monthly.append(round(sum(hourly[i:i + d * 24]), 1)); i += d * 24
+    return {"monthly_kwh_per_kwp": monthly, "annual_kwh_per_kwp": round(sum(monthly), 1), "aspect_pvgis": round(aspect),
+            "source": "PVGIS 5.3 (EU Joint Research Centre), hourly 2019, 14 % system losses"}
+
+
+@app.get("/api/newdev/daylight/day")
+def newdev_daylight_day(job: str = Query(...), month: int = Query(..., ge=1, le=12), day: int = Query(..., ge=1, le=31),
+                        ids: str = Query("")):
+    """Hours of direct sun at every sensor on one day if the sky is clear, per option."""
+    from backend import newdev_daylight as DL
+    if not _re.fullmatch(r"[0-9a-f]{16}", job) or not (DL.CACHE_DIR / job / "result.json").exists():
+        raise HTTPException(404, "No daylight results for this job - run it first.")
+    r = DL.day_sun_hours(job, month, day)
+    want = [x for x in ids.split(",") if x]
+    if want:
+        order = json.loads((DL.CACHE_DIR / job / "result.json").read_text(encoding="utf-8")).get("option_order", [])
+        om = dict(zip(order, want))
+        r["values"] = {om.get(o, o): v for o, v in r["values"].items()}
+    return r
+
+
 @app.post("/api/newdev/import")
 async def newdev_import(request: Request, filename: str = Query(...), crs: str = Query("auto"),
                         city_lon: Optional[float] = Query(None)):
@@ -4912,11 +5113,23 @@ def newdev_simulate(req: NewDevRequest):
                 ov["wwr_by_orientation"] = {k: max(0.02, min(0.9, float(x))) for k, x in b.wwr_by_orientation.items()}
             jobs.append((rec, "se", epw, ov))
             keys.append((b.id, v.id))
+            # The same building with Boverket's category-typical use, for the energy
+            # performance number (BFS 2026:9 bilaga 1 tabell 2-10): constant internal
+            # load, fixed hot water and outdoor-air flow per m² Atemp.
+            cat = _BFS2026_CATEGORY_USE.get(b.use_cat, _BFS2026_CATEGORY_USE["bostad_flerfamilj"])
+            ach_cat = 3.6 * cat["outdoor_air_l_s_m2"] / max(2.2, float(b.floor_height_m))   # l/s per m² Atemp → air changes
+            jobs.append((rec, "se", epw, {**ov, "internal_load_w_m2": cat["internal_load_w_m2"],
+                                          "dhw_kwh_m2_override": cat["dhw_kwh_m2"], "ach_ventilation_override": ach_cat}))
+            keys.append((b.id, v.id, "compliance"))
 
     t0 = _time.time()
     results = _rc_simulate_many(jobs)
+    compliance = {(k[0], k[1]): r for k, r in zip(keys, results) if len(k) == 3}
     out = []
-    for (bid, vid), r in zip(keys, results):
+    for key, r in zip(keys, results):
+        if len(key) == 3:
+            continue
+        bid, vid = key
         if isinstance(r, Exception):
             out.append({"building_id": bid, "variant_id": vid, "error": str(r)})
             continue
@@ -4932,6 +5145,9 @@ def newdev_simulate(req: NewDevRequest):
             "floor_area_m2": r["floor_area_m2"], "heating_kwh": r["heating_kwh"], "dhw_kwh": r["dhw_kwh"],
             "lighting_kwh": r["lighting_kwh"], "equipment_kwh": r["equipment_kwh"], "cooling_kwh": r["cooling_kwh"],
             "peak_heating_kw": r["peak_heating_kw"], "monthly_heating_kwh": monthly, "inputs": r["inputs"],
+            "compliance": (lambda c: None if isinstance(c, Exception) or c is None else {
+                "heating_kwh": c["heating_kwh"], "dhw_kwh": c["dhw_kwh"], "cooling_kwh": c["cooling_kwh"],
+                "peak_heating_kw": c["peak_heating_kw"]})(compliance.get((bid, vid))),
         })
     return {"engine": "epsm_rc 5R1C", "city_id": city, "epw": epw_name,
             "seconds": round(_time.time() - t0, 2), "results": out}

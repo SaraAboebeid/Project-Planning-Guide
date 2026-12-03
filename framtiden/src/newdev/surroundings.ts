@@ -60,8 +60,12 @@ export function useSurroundings(buildings: NewDevBuilding[], demolished: string[
     if (!raw) return null;
     const gone = new Set(demolished);
     const onSite = (pt: [number, number]) => buildings.some((b) => inside(pt, b.ring));
+    // An existing building that overlaps a new one at all is being replaced: any corner of either
+    // inside the other (centre-only missed old blocks that the new ones only partly cover).
+    const overlaps = (ring: [number, number][]) => onSite(centroid(ring)) || ring.some((p) => onSite(p))
+      || buildings.some((b) => b.ring.some((p) => inside(p, ring)));
     return {
-      buildings: raw.buildings.filter((e) => !gone.has(e.key) && e.ring.length >= 3 && !onSite(centroid(e.ring)))
+      buildings: raw.buildings.filter((e) => !gone.has(e.key) && e.ring.length >= 3 && !overlaps(e.ring))
         .map((e) => ({ ring: e.ring, heightM: e.height_m ?? (e.floors ? e.floors * 3 : 9) })),
       trees: raw.trees.filter((t) => !onSite([t.lon, t.lat])),
     };

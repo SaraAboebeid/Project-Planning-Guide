@@ -1,13 +1,17 @@
 /* Pre-loaded planned projects (2026-12-02). The Jättesten pilot comes from the
-   architect's Rhino model (Jattestensgatan_nya_byggnader_v4.3dm), read once by
-   backend/design_import.read_3dm into pilots/jattesten.json. It is saved as a
-   project the first time Framtiden opens in a browser, unplaced: opening it
-   starts "Move the model", and wherever the user leaves it is saved with it. */
+   architect's Rhino model (Jattestensgatan_nya_byggnader_v6.3dm since 2026-12-03;
+   v4 before), read once by backend/design_import.read_3dm into
+   pilots/jattesten.json (+ jattesten_interior.json: walls, doors, stairs, lifts -
+   loaded only when the 3D view needs it). It is saved as a project the first time
+   Framtiden opens in a browser, unplaced: opening it starts "Move the model", and
+   wherever the user leaves it is saved with it. */
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@planner/api/client";
 import { projectsBackend } from "@planner/utils/projectStore";
 import { DEFAULT_NEW_DEV } from "@planner/store/wizard";
 import type { NewDevBuilding, NewDevPlacement } from "@planner/utils/newDevCalc";
-import type { DesignShape, DesignZone, DesignWindow } from "@planner/api/client";
+import type { NewDevState } from "@planner/store/wizard";
+import type { DesignShape, DesignZone, DesignWindow, DesignInterior } from "@planner/api/client";
 import { seCityId } from "@planner/config/countryNav";
 import { applyPlacement } from "./placement";
 import { FRAMTIDEN_CITY } from "./Shell";
@@ -29,18 +33,52 @@ interface PilotOutline {
 }
 const PILOT = jattesten as unknown as { file_name: string; outlines: PilotOutline[]; context: [number, number][][] };
 
-/** Jättesten saved before roofs, balconies, apartments and windows were read
- *  (2026-12-02): add them from the bundled model. Null when nothing needs adding. */
-export function upgradePilotBuildings(buildings: NewDevBuilding[]): NewDevBuilding[] | null {
+/** Bumped when the bundled model changes: saved copies are refreshed from it. */
+const PILOT_REV = 6;
+/** Earlier file names of the same model (projects saved from them are the same project). */
+const PILOT_SOURCES = new Set([PILOT.file_name, "Jattestensgatan_nya_byggnader_v4.3dm"]);
+const isPilot = (b: NewDevBuilding) => !!b.model && PILOT_SOURCES.has(b.model.source);
+
+/** A saved Jättesten from an older model version (2026-12-02: no roofs/apartments;
+ *  v4: no corridors, no interior): refresh what comes from the model, keep the
+ *  user's placement and choices. Null when nothing needs changing. */
+export function upgradePilot(nd: Pick<NewDevState, "buildings" | "placements">): Pick<NewDevState, "buildings" | "placements"> | null {
   let changed = false;
-  const out = buildings.map((b) => {
-    if (b.model?.source !== PILOT.file_name || (b.model.roof !== undefined && b.model.zones !== undefined)) return b;
+  const placements = { ...(nd.placements ?? {}) };
+  const buildings = nd.buildings.map((b) => {
+    if (!isPilot(b) || b.model!.pilotRev === PILOT_REV) return b;
     const o = PILOT.outlines.find((x) => x.name === b.name);
     if (!o) return b;
     changed = true;
-    return { ...b, model: { ...b.model, roof: o.roof, dormers: o.dormers, addons: o.addons, zones: o.zones, windows: o.windows, zref: o.zref } };
+    const old = b.model!.source;
+    if (old !== PILOT.file_name && placements[old] && !placements[PILOT.file_name]) {
+      placements[PILOT.file_name] = placements[old]!;
+      delete placements[old];
+    }
+    return { ...b, model: { ...b.model!, source: PILOT.file_name, pilotRev: PILOT_REV,
+      heatedM2: o.heated_m2, atticM2: o.attic_m2, livingM2: o.living_m2, apartments: o.apartments ?? {},
+      roof: o.roof, dormers: o.dormers, addons: o.addons, zones: o.zones, windows: o.windows, zref: o.zref } };
   });
-  return changed ? out : null;
+  return changed ? { buildings, placements } : null;
+}
+
+type InteriorFile = { file_name: string; buildings: Record<string, DesignInterior[]> };
+let interiorP: Promise<InteriorFile> | null = null;
+/** The pilot buildings with their interior added (fetched once, ~0.5 MB, never saved
+ *  into the project). Other buildings pass through unchanged. */
+export function usePilotInterior(buildings: NewDevBuilding[]): NewDevBuilding[] {
+  const wants = buildings.some((b) => isPilot(b) && !b.model!.interior);
+  const [file, setFile] = useState<InteriorFile | null>(null);
+  useEffect(() => {
+    if (!wants || file) return;
+    let alive = true;
+    interiorP ??= import("./pilots/jattesten_interior.json").then((m) => (m.default ?? m) as unknown as InteriorFile);
+    interiorP.then((f) => { if (alive) setFile(f); }).catch(() => { interiorP = null; });
+    return () => { alive = false; };
+  }, [wants, file]);
+  return useMemo(() => (!file ? buildings : buildings.map((b) =>
+    isPilot(b) && !b.model!.interior && file.buildings[b.name] ? { ...b, model: { ...b.model!, interior: file.buildings[b.name] } } : b)),
+  [buildings, file]);
 }
 
 async function startPoint(): Promise<{ lat: number; lon: number }> {
@@ -64,7 +102,7 @@ async function seed(): Promise<void> {
     id: `pilot-jattesten-${i}`, name: o.name, ring: [], floors: o.floors ?? 5, floorHeightM: o.floor_height_m ?? 3.0,
     use: "bostad_flerfamilj",
     model: {
-      source: src, heatedM2: o.heated_m2, atticM2: o.attic_m2, includeAttic: false, livingM2: o.living_m2,
+      source: src, pilotRev: PILOT_REV, heatedM2: o.heated_m2, atticM2: o.attic_m2, includeAttic: false, livingM2: o.living_m2,
       apartments: o.apartments ?? {}, roofPitchDeg: o.roof_pitch_deg, local: o.local,
       roof: o.roof, dormers: o.dormers, addons: o.addons, zones: o.zones, windows: o.windows, zref: o.zref,
       sides: (o.sides ?? []).map((s) => ({ compassDeg: s.normal_deg, normalDeg: s.normal_deg, lengthM: s.length_m,

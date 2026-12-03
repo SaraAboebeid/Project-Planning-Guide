@@ -16,13 +16,17 @@ import {
 import { outlineGeometry, stageTotal, summarise, simInputSig, ventOf, heatingIdOf } from "@planner/utils/newDevCalc";
 import { useT } from "@planner/i18n";
 import { useNewDev, StepHeader, Card, SectionTitle, Notice, fmt, th, td, tdNum } from "./shared";
+import { forwardVariants, useFgeo, ClassBadge } from "./energyRules";
+import { BFS2026_SOURCE } from "@planner/config/bfs2026";
 
 export default function NewDevReport() {
   const t = useT();
   const project = useWizardStore((s) => s.project);
   const [nd] = useNewDev();
-  const { buildings, variants, sim, fgeo } = nd;
-  const fresh = !!sim && sim.inputSig === simInputSig(buildings, variants);
+  const { buildings, sim } = nd;
+  const variants = forwardVariants(nd.variants);           // the options taken forward in Step 2
+  const { fgeo } = useFgeo(project.city, nd.fgeo);
+  const fresh = !!sim && sim.inputSig === simInputSig(buildings, nd.variants);
   const summaries = useMemo(() => variants.map((v) => summarise(buildings, v, fresh ? sim!.results : [], fgeo)),
     [variants, buildings, sim, fresh, fgeo]);
 
@@ -30,7 +34,8 @@ export default function NewDevReport() {
   const lowestEmb = summaries.length ? summaries.reduce((a, b) => (stageTotal(b.embodied) < stageTotal(a.embodied) ? b : a)) : null;
   const lowestLife = summaries.filter((s) => s.lifeCycleKg != null).reduce<typeof summaries[number] | null>(
     (a, b) => (!a || b.lifeCycleKg! < a.lifeCycleKg! ? b : a), null);
-  const compliant = summaries.filter((s) => s.meetsBbr);
+  const rules = nd.rules ?? "bfs2026";
+  const compliant = summaries.filter((s) => (rules === "bfs2026" ? s.meetsBfs : s.meetsBbr));
   const useLabel = (u: string) => t(USES.find((x) => x.value === u)?.label ?? u);
 
   return (
@@ -95,7 +100,7 @@ export default function NewDevReport() {
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead><tr>
               <th style={th}>{t("Option")}</th><th style={th}>{t("Energy level")}</th><th style={th}>{t("Frame")}</th><th style={th}>{t("Ventilation")}</th><th style={th}>{t("Heating")}</th>
-              <th style={{ ...th, textAlign: "right" }}>{t("Primary energy (kWh/m²)")}</th>
+              <th style={{ ...th, textAlign: "right" }}>{rules === "bfs2026" ? t("Energy performance number (kWh/m²)") : t("Primary energy (kWh/m²)")}</th>
               <th style={{ ...th, textAlign: "right" }}>{t("A1–A5 (kg CO₂e/m²)")}</th>
               <th style={{ ...th, textAlign: "right" }}>{t("{n}-year carbon (t CO₂e)", { n: STUDY_PERIOD_YR })}</th>
               <th style={{ ...th, textAlign: "right" }}>{t("Energy cost (kSEK/yr)")}</th>
@@ -110,7 +115,14 @@ export default function NewDevReport() {
                   <td style={td}>{t(FRAME_TYPES.find((f) => f.id === s.variant.frameId)?.name ?? "")}{s.variant.climateConcrete ? ` · ${t("climate-improved concrete")}` : ""}</td>
                   <td style={td}>{t(ventOf(s.variant).name)}</td>
                   <td style={td}>{t(NEW_HEATING_LABEL[heatingIdOf(s.variant)] ?? "")}</td>
-                  <td style={{ ...tdNum, color: s.meetsBbr === false ? "#E2483B" : tdNum.color }}>{fmt(s.epKwhM2)}</td>
+                  {rules === "bfs2026" ? (
+                    <td style={{ ...tdNum, color: s.meetsBfs === false ? "#E2483B" : tdNum.color }}>
+                      <span style={{ display: "inline-flex", gap: 6, alignItems: "center", justifyContent: "flex-end" }}>
+                        {s.etal == null ? "—" : fmt(s.etal, 1)} <ClassBadge cls={s.energyClass} size={11} /></span>
+                    </td>
+                  ) : (
+                    <td style={{ ...tdNum, color: s.meetsBbr === false ? "#E2483B" : tdNum.color }}>{fmt(s.epKwhM2)}</td>
+                  )}
                   <td style={tdNum}>{fmt(s.embodiedPerBta)}</td>
                   <td style={tdNum}>{s.lifeCycleKg != null ? fmt(s.lifeCycleKg / 1000) : "—"}</td>
                   <td style={tdNum}>{fresh ? fmt(s.costSekYr / 1000) : "—"}</td>
@@ -128,7 +140,9 @@ export default function NewDevReport() {
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "rgba(22,33,31,0.78)", lineHeight: 1.7 }}>
           <li>{t("Energy: EPSM RC model (ISO 13790 5R1C), hourly for a typical weather year{w}. Heated floor area taken as 90 % of gross floor area.", { w: fresh ? ` (${sim!.epw.replace(/_TMYx.*$/, "").replace(/_/g, " ")})` : "" })}</li>
           <li>{t(ENERGY_LEVEL_NOTE)}</li>
-          <li>{t("Primary energy number and limits: {s} Geographic factor used: {f}.", { s: t(BBR_SOURCE), f: fgeo })}</li>
+          <li>{rules === "bfs2026"
+            ? t("Energy performance number, requirement and energy class: {s}. Geographic factor used: {f}.", { s: BFS2026_SOURCE, f: fgeo })
+            : t("Primary energy number and limits: {s} Geographic factor used: {f}.", { s: t(BBR_SOURCE), f: fgeo })}</li>
           <li>{t(BUILDING_SERVICES_NOTE)} {t(THERMAL_BRIDGE_NOTE)}</li>
           <li>{t("Embodied carbon: A1–A3, A4 and A5 (incl. site waste) from {v}, applied to typical material quantities per frame type (provisional). Covers the load-bearing structure, envelope and inner walls; piling, balconies, stairs, building services and finishes are not included.", { v: BOVERKET_VERSION })}</li>
           <li>{t("Life cycle: A1–A5 plus operational energy (B6) over {n} years, not discounted. Replacements (B4) and end of life (C) are not included yet.", { n: STUDY_PERIOD_YR })}</li>

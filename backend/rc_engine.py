@@ -239,6 +239,15 @@ def model_inputs(building: dict, country: str, overrides: Optional[dict] = None,
         gains = people_w + elec_w
         dhw_kwh_m2 = 0.0 if country == "gb" and not uk_home else (float(building.get("dhw_kwh_m2_epc") or D.SVEBY_DHW_KWH_M2_YR) if country == "se" else 0.0)
 
+    # Compliance with Boverket's energy rules (BFS 2026:9, 1 kap. 10 §, bilaga 1
+    # tabell 2-10, 2026-12-03): the energy performance number must be calculated
+    # with the category-typical use - a constant average internal load (W/m²
+    # Atemp) and a fixed hot-water need - not with the Sveby user profile.
+    if o.get("internal_load_w_m2") is not None:
+        gains = np.full(HOURS, float(o["internal_load_w_m2"]) * floor_area)
+    if o.get("dhw_kwh_m2_override") is not None:
+        dhw_kwh_m2 = float(o["dhw_kwh_m2_override"])
+
     # A building that is still being designed (the new-development pipeline) states
     # its own airtightness and ventilation instead of an archetype's.
     def air(key: str, value: float) -> float:

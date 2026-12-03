@@ -10,6 +10,8 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { NewDevBuilding, NewDevPlacement } from "@planner/utils/newDevCalc";
 import { placeLocal } from "../placement";
+import type { SunPos } from "./sun";
+import { placed, roofSlopes, slopeCover, slopeTilt } from "./pvLayout";
 import { NEW_LAYER_BY_ID, type AssemblyLayerSpec, type AssemblyPart } from "@planner/utils/newDevAssemblies";
 
 export type ColorMode = "material" | "u" | "carbon";
@@ -36,8 +38,13 @@ export interface Building3DProps {
   cutAcross: boolean;
   selectedPart: AssemblyPart;
   onPick: (part: AssemblyPart) => void;
+  /** Reports the building a section cut passes through (null when there is none). */
+  onSection?: (hit: SectionHit | null) => void;
   /** Existing buildings and trees around the site, drawn translucent white. */
   surroundings?: Surroundings | null;
+  /** The sun at a chosen date and hour (light, shadows, the sun drawn) and its path that day. */
+  sun?: SunPos | null;
+  sunPath?: SunPos[];
   height?: number;
 }
 
@@ -113,6 +120,18 @@ class Bucket {
       for (const k of [0, i + 1, i]) { const v = V(pts[k]!, yb[k]!); this.pos.push(v.x, v.y, v.z); }
     }
   }
+  /** Any simple polygon (concave too: an L-shaped wall) extruded from y0 to y1. */
+  extrude(pts: P[], y0: number, y1: number) {
+    const V = (q: P, y: number) => new THREE.Vector3(q[0], y, -q[1]);
+    let ring = pts;
+    if (THREE.ShapeUtils.isClockWise(ring.map(([x, y]) => new THREE.Vector2(x, y)))) ring = [...ring].reverse();
+    const n = ring.length;
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; this.quad(V(ring[i]!, y0), V(ring[j]!, y0), V(ring[j]!, y1), V(ring[i]!, y1)); }
+    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(ring.map(([x, y]) => new THREE.Vector2(x, y)), [])) {
+      for (const k of [a!, b!, c!]) { const v = V(ring[k]!, y1); this.pos.push(v.x, v.y, v.z); }
+      for (const k of [a!, c!, b!]) { const v = V(ring[k]!, y0); this.pos.push(v.x, v.y, v.z); }
+    }
+  }
   geometry() {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
@@ -123,7 +142,39 @@ class Bucket {
 
 const dirOf = (deg: number) => ["north", "east", "south", "west"][Math.round((((deg % 360) + 360) % 360) / 90) % 4]!;
 
-interface Built { group: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; heightM: number; meshes: THREE.Mesh[]; lat0: number; lon0: number }
+interface Built {
+  group: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; heightM: number; meshes: THREE.Mesh[]; lat0: number; lon0: number;
+  /** Each building's outline in the scene's plan coordinates (x east, y north), for finding what a section cuts. */
+  plans: { index: number; poly: P[]; axis: P }[];
+}
+
+/** Where a vertical line through the plan crosses a polygon: the span along the line, m. */
+/** Unit vector along a building's longest wall (plan), so a section can run square to its walls. */
+function longAxis(poly: P[]): P {
+  let best: P = [1, 0], L = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!, b = poly[(i + 1) % poly.length]!, l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (l > L) { L = l; best = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; }
+  }
+  return best;
+}
+
+/** Where the plan line {q : n·q = c} crosses a polygon: the span along the line, m. */
+function spanAt(poly: P[], n: P, c: number): number {
+  const hits: number[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+    const da = a[0] * n[0] + a[1] * n[1] - c, db = b[0] * n[0] + b[1] * n[1] - c;
+    if (da * db <= 0 && da !== db) {
+      const t = da / (da - db), q: P = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+      hits.push(-q[0] * n[1] + q[1] * n[0]);
+    }
+  }
+  return hits.length >= 2 ? Math.max(...hits) - Math.min(...hits) : 0;
+}
+
+/** What a section cut passes through: the building it cuts most of, and how wide the cut is there. */
+export interface SectionHit { buildingIndex: number; widthM: number }
 
 /* ── Surroundings: existing buildings and trees as a translucent white model ── */
 export interface Surroundings {
@@ -185,16 +236,47 @@ function buildSurroundings(s: Surroundings, lat0: number, lon0: number): THREE.G
 const COLD_ROOF_COVER: { mat: string; t: number }[] = [
   { mat: "rafters", t: 0.17 }, { mat: "boarding", t: 0.025 }, { mat: "roofing", t: 0.03 },
 ];
+/** Floor tint per room type in the Rhino model (1 ROK = one room + kitchen, …). */
+function ZONE_COLOR(kind: string): string {
+  if (/1\s*ROK/i.test(kind)) return "#cfe0f2";
+  if (/2\s*ROK/i.test(kind)) return "#d4e8cc";
+  if (/3\s*ROK/i.test(kind)) return "#f2e3c2";
+  if (/[4-9]\s*ROK/i.test(kind)) return "#efcfcf";
+  if (/trapp|stair/i.test(kind)) return "#d6d3cb";
+  return "#e4e1d9";
+}
 const EXTRA_COLORS: Record<string, string> = {
+  partition: "#f4f1ea", pv: "#4a78ad",   // solar panels: a clear mid blue against the dark roofing
+  // Inside the building (Rhino model v6). Walls dark like the cut walls of a plan drawing, so they
+  // stand out from the pale floor tints; fittings light.
+  int_wall: "#b3ada2", int_party: "#8f897e", int_door: "#b8925f", int_flight: "#a9a398", int_landing: "#a9a398",
+  int_stairrail: "#46505a", int_lift: "#5f7f8f", int_liftcar: "#c9ced1", int_shaft: "#9b9487", int_kitchen: "#d3c9b4", int_storage: "#ebe4d6",
   rafters: "#d9b382", boarding: "#c8a165", roofing: "#3d4246",
   balcony: "#c9c6bd", deck: "#c9c6bd", canopy: "#6f767b", railing: "#46505a", dormer_roof: "#3d4246",
 };
 const EXTRA_LABEL: Record<string, string> = {
   rafters: "Rafters", boarding: "Roof boarding", roofing: "Roofing", balcony: "Balcony", deck: "Access deck",
-  canopy: "Entrance canopy", railing: "Railing", dormer: "Dormer", dormer_roof: "Dormer roof",
+  canopy: "Entrance canopy", railing: "Railing", dormer: "Dormer", dormer_roof: "Dormer roof", partition: "Wall between apartments",
+  pv: "Solar panel", int_wall: "Interior wall", int_party: "Wall between apartments", int_door: "Interior door", int_flight: "Stair flight",
+  int_landing: "Stair landing", int_stairrail: "Stair railing", int_lift: "Lift shaft", int_liftcar: "Lift car",
+  int_shaft: "Service shaft", int_kitchen: "Kitchen units", int_storage: "Wardrobes and storage",
 };
 
+/** Drawn see-through (opacity), so what is behind stays visible: railings, the lift shaft. */
+const SEE_THROUGH: Record<string, number> = { railing: 0.6, int_stairrail: 0.6, int_lift: 0.35 };
+
 type Kind = AssemblyPart | "glass" | "slab" | "extra";
+
+/** Convex hull of plan points (monotone chain), counter-clockwise. */
+function hull2(pts: P[]): P[] {
+  const q = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (q.length < 3) return q;
+  const cr = (o: P, a: P, b: P) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: P[] = [], hi: P[] = [];
+  for (const p of q) { while (lo.length >= 2 && cr(lo[lo.length - 2]!, lo[lo.length - 1]!, p) <= 0) lo.pop(); lo.push(p); }
+  for (const p of [...q].reverse()) { while (hi.length >= 2 && cr(hi[hi.length - 2]!, hi[hi.length - 1]!, p) <= 0) hi.pop(); hi.push(p); }
+  return [...lo.slice(0, -1), ...hi.slice(0, -1)];
+}
 
 function buildModel(p: Building3DProps): Built {
   const group = new THREE.Group();
@@ -211,12 +293,14 @@ function buildModel(p: Building3DProps): Built {
   const wallT = wallLayers.reduce((a, l) => a + l.thicknessMm, 0) / 1000;
   let maxH = 0;
   const outlines: P[][] = [];
+  const plans: Built["plans"] = [];
   const mx = 111_320 * Math.cos((lat0 * Math.PI) / 180), my = 110_540;
 
   for (const b of p.buildings) {
     const poly = clean(b.ring, lat0, lon0);
     if (poly.length < 3) continue;
     outlines.push(poly);
+    plans.push({ index: p.buildings.indexOf(b), poly, axis: longAxis(poly) });
     const floors = Math.max(1, Math.round(b.floors)), h = b.floorHeightM, H = floors * h;
 
     /* The design model's own parts (roof, dormers, balconies) need the model's placement. */
@@ -307,11 +391,112 @@ function buildModel(p: Building3DProps): Built {
       }
     }
 
-    // Intermediate floors: slabs inside the walls.
+    // Intermediate floors: slabs inside the walls - 1 cm short of the wall's inner
+    // face, so slab edge and wall never share a plane (that flickered in sections).
     const inner = offsetPoly(poly, wallT);
-    const slabShape = new THREE.Shape(inner.map(([x, y]) => new THREE.Vector2(x, y)));
+    const slabShape = new THREE.Shape(offsetPoly(poly, wallT + 0.01).map(([x, y]) => new THREE.Vector2(x, y)));
+
+    // The apartments (Rhino model rooms): a tinted floor per room by apartment type
+    // and the walls between rooms, so a section or plan cut shows the layout.
+    const interior = pl ? b.model?.interior ?? [] : [];
+    const hasFlights = interior.some((it) => it.k === "flight");
+    if (pl && b.model?.zones?.length) {
+      const inFootprint = (q: P) => {
+        let c = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const [xi, yi] = poly[i]!, [xj, yj] = poly[j]!;
+          if ((yi > q[1]) !== (yj > q[1]) && q[0] < ((xj - xi) * (q[1] - yi)) / (yj - yi) + xi) c = !c;
+        }
+        return c;
+      };
+      for (const z of b.model.zones) {
+        if (z.ring.length < 3) continue;
+        if (z.floor == null && !(z.attic && interior.length)) continue;   // attic rooms: drawn with the interior
+        if (hasFlights && /trapp|stair/i.test(z.kind)) continue;        // stairwell: the stairs and landings show it
+        let ring = z.ring.map(toSite);
+        let area2 = 0;
+        for (let i = 0; i < ring.length; i++) { const a2 = ring[i]!, c2 = ring[(i + 1) % ring.length]!; area2 += a2[0] * c2[1] - c2[0] * a2[1]; }
+        if (area2 < 0) ring = ring.reverse();
+        const y0 = z.floor != null ? (z.floor - 1) * h : z.z0, wallH = h - p.slab.thicknessM - 0.02;
+        // Floor tint (a shape handles L-shaped flats), with the room's name for hover.
+        const fg = new THREE.ShapeGeometry(new THREE.Shape(ring.map(([x, yy]) => new THREE.Vector2(x, yy))));
+        fg.rotateX(-Math.PI / 2); fg.translate(0, y0 + 0.015, 0);
+        const fm = new THREE.Mesh(fg, new THREE.MeshStandardMaterial({ color: ZONE_COLOR(z.kind), roughness: 1, side: THREE.DoubleSide,
+          polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+        fm.userData = { part: "zone", name: z.name };
+        fm.receiveShadow = true;
+        group.add(fm);
+        // Walls between rooms: each room edge that is not on the façade, as a 10 cm wall just inside
+        // the room - only for a model without its own interior walls.
+        if (interior.length) continue;
+        for (let i = 0; i < ring.length; i++) {
+          const a2 = ring[i]!, c2 = ring[(i + 1) % ring.length]!;
+          const L = Math.hypot(c2[0] - a2[0], c2[1] - a2[1]);
+          if (L < 0.3) continue;
+          const nIn = inward(a2, c2);
+          const mid: P = [(a2[0] + c2[0]) / 2 - nIn[0] * 0.6, (a2[1] + c2[1]) / 2 - nIn[1] * 0.6];
+          if (!inFootprint(mid)) continue;                                // façade side: the real wall is drawn
+          const o = (q: P, d: number): P => [q[0] + nIn[0] * d, q[1] + nIn[1] * d];
+          bucket("extra", "partition").prism(o(a2, 0.02), o(c2, 0.02), o(c2, 0.12), o(a2, 0.12), y0 + 0.02, y0 + wallH);
+        }
+      }
+    }
+    // The model's own interior (v6): walls, doors, stairs, lifts, kitchens, wardrobes. Storey items stop
+    // under the next slab, so they never share a plane with it.
+    const stairHoles = new Map<number, P[][]>();   // floor → stair openings in the slab above it
+    if (interior.length) {
+      const flightsByFloor = new Map<number, P[][]>();
+      for (const it of interior) {
+        if (it.ring.length < 3) continue;
+        const pts = it.ring.map(toSite);
+        const mat = `int_${it.k}`;
+        if (it.k === "flight" && it.up && it.zs != null) {
+          // Steps: risers of ~17 cm from the first step up to the top of the flight.
+          const u = rot(it.up), v: P = [-u[1], u[0]];
+          const us = pts.map((q) => q[0] * u[0] + q[1] * u[1]), vs = pts.map((q) => q[0] * v[0] + q[1] * v[1]);
+          const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
+          const n = Math.max(2, Math.round(Math.max(0.17, it.z1 - it.zs) / 0.17) + 1);
+          const riser = (it.z1 - it.zs) / (n - 1), tread = (u1 - u0) / n;
+          const at = (uu: number, vv: number): P => [u[0] * uu + v[0] * vv, u[1] * uu + v[1] * vv];
+          for (let k = 0; k < n; k++) {
+            const top = it.zs + k * riser, a = u0 + k * tread, c = u0 + (k + 1) * tread;
+            bucket("extra", mat).prism(at(a, v0), at(c, v0), at(c, v1), at(a, v1), Math.max(it.z0, top - riser - 0.18), top);
+          }
+          if (it.floor != null) {
+            const list = flightsByFloor.get(it.floor) ?? [];
+            list.push(pts); flightsByFloor.set(it.floor, list);
+          }
+          continue;
+        }
+        let y0 = it.z0, y1 = it.z1;
+        if (it.floor != null && !["landing", "stairrail", "lift", "liftcar", "shaft"].includes(it.k)) {
+          y0 = Math.max(y0, (it.floor - 1) * h + 0.02);
+          y1 = Math.min(y1, it.floor * h - p.slab.thicknessM - 0.01);
+        }
+        if (y1 - y0 < 0.01) continue;
+        bucket("extra", mat).extrude(pts, y0, y1);
+      }
+      // Each stair's opening: the plan hull of the flights that climb through that slab (with the
+      // well between them), one per stair core.
+      const cen = (r: P[]): P => [r.reduce((s2, q) => s2 + q[0], 0) / r.length, r.reduce((s2, q) => s2 + q[1], 0) / r.length];
+      for (const [f, fl] of flightsByFloor) {
+        const groups: P[][] = [], gc: P[] = [];
+        for (const r of fl) {
+          const c = cen(r);
+          const k = gc.findIndex((g) => Math.hypot(g[0] - c[0], g[1] - c[1]) < 5);
+          if (k >= 0) groups[k]!.push(...r); else { groups.push([...r]); gc.push(c); }
+        }
+        stairHoles.set(f, groups.map(hull2).filter((hh) => hh.length >= 3));
+      }
+    }
+    const shapeWithHoles = (base: P[], f: number) => {
+      const sh = new THREE.Shape(base.map(([x, yy]) => new THREE.Vector2(x, yy)));
+      for (const hh of stairHoles.get(f) ?? []) sh.holes.push(new THREE.Path(hh.map(([x, yy]) => new THREE.Vector2(x, yy))));
+      return sh;
+    };
+    const slabBase = offsetPoly(poly, wallT + 0.01);
     for (let f = 1; f < floors; f++) {
-      const g = new THREE.ExtrudeGeometry(slabShape, { depth: p.slab.thicknessM, bevelEnabled: false });
+      const g = new THREE.ExtrudeGeometry(stairHoles.has(f) ? shapeWithHoles(slabBase, f) : slabShape, { depth: p.slab.thicknessM, bevelEnabled: false });
       g.rotateX(-Math.PI / 2);
       g.translate(0, f * h - p.slab.thicknessM, 0);
       addGeom(group, g, "slab", "slab", p);
@@ -323,7 +508,7 @@ function buildModel(p: Building3DProps): Built {
     let y = H;
     if (!gable || !heatedAttic) {
       // Flat roof, or the insulated attic floor under a cold attic (inside the walls).
-      const shape = gable ? new THREE.Shape(inner.map(([x, yy]) => new THREE.Vector2(x, yy))) : outerShape;
+      const shape = gable ? shapeWithHoles(inner, floors) : outerShape;
       if (gable) y = H - roofLayers.reduce((s, l) => s + l.t, 0);   // insulation on the top storey's ceiling
       for (const l of roofLayers) {
         const g = new THREE.ExtrudeGeometry(shape, { depth: l.t, bevelEnabled: false });
@@ -333,7 +518,7 @@ function buildModel(p: Building3DProps): Built {
     }
     if (gable && heatedAttic) {
       // A heated attic: an ordinary floor slab under it.
-      const g2 = new THREE.ExtrudeGeometry(slabShape, { depth: p.slab.thicknessM, bevelEnabled: false });
+      const g2 = new THREE.ExtrudeGeometry(shapeWithHoles(slabBase, floors), { depth: p.slab.thicknessM, bevelEnabled: false });
       g2.rotateX(-Math.PI / 2); g2.translate(0, H - p.slab.thicknessM, 0);
       addGeom(group, g2, "slab", "slab", p);
     }
@@ -354,6 +539,24 @@ function buildModel(p: Building3DProps): Built {
           const bot = [V3(ua, g.vm, zb(g.vm) + c0), V3(ub, g.vm, zb(g.vm) + c0), V3(ub, ve, zb(ve) + c0), V3(ua, ve, zb(ve) + c0)];
           const top = [V3(ua, g.vm, zb(g.vm) + c1), V3(ub, g.vm, zb(g.vm) + c1), V3(ub, ve, zb(ve) + c1), V3(ua, ve, zb(ve) + c1)];
           bucket(l.part, l.mat).hexa(bot, top);
+        }
+      }
+      // Solar panels (2026-12-03): the modules placed on each used slope, just above the roofing.
+      if (pl && b.pv) {
+        const lift = c / g.cosp + 0.06;
+        for (const sl of roofSlopes(b, pl.rotation)) {
+          // A tilt other than the roof's: steeper panels stand on their lower edge, flatter ones
+          // hang from their upper edge (on legs at the bottom).
+          const pt = (slopeTilt(b.pv, sl) * Math.PI) / 180, flush = Math.abs(slopeTilt(b.pv, sl) - sl.tiltDeg) < 0.5;
+          for (const mo of placed(sl, slopeCover(b.pv, sl))) {
+            const ua = mo.u0 + 0.02, ub = mo.u1 - 0.02, va = mo.v0 + 0.02, vb = mo.v1 - 0.02;
+            const vh = Math.abs(va - g.vm) < Math.abs(vb - g.vm) ? va : vb, vl = vh === va ? vb : va;   // ridge side, eave side
+            const steeper = Math.tan(pt) >= g.tanp;
+            const zl = steeper ? zb(vl) + lift : zb(vh) + lift - Math.abs(vh - vl) * Math.tan(pt);
+            const z = (v: number) => (flush ? zb(v) + lift : zl + (Math.abs(v - vl) / Math.max(1e-6, Math.abs(vh - vl))) * Math.abs(vh - vl) * Math.tan(pt));
+            const bot = [V3(ua, va, z(va)), V3(ub, va, z(va)), V3(ub, vb, z(vb)), V3(ua, vb, z(vb))];
+            bucket("extra", "pv").hexa(bot, bot.map((q) => q.clone().setY(q.y + 0.04)));
+          }
         }
       }
       // Dormers: their own walls in the façade colour and a thin roof on their sloping top.
@@ -397,7 +600,7 @@ function buildModel(p: Building3DProps): Built {
   gm.receiveShadow = true; gm.userData = { ground: true };
   group.add(gm);
   const meshes = group.children.filter((c): c is THREE.Mesh => (c as THREE.Mesh).isMesh && !c.userData.ground);
-  return { group, size, center, heightM: maxH, meshes, lat0, lon0 };
+  return { group, size, center, heightM: maxH, meshes, lat0, lon0, plans };
 }
 
 function addGeom(group: THREE.Group, g: THREE.BufferGeometry, part: string, mat: string, p: Building3DProps) {
@@ -405,7 +608,17 @@ function addGeom(group: THREE.Group, g: THREE.BufferGeometry, part: string, mat:
   m.castShadow = part !== "glass"; m.receiveShadow = true;
   m.userData = { part, mat };
   group.add(m);
+  if (part === "extra" && POCHE[mat]) {
+    // Where a cut opens an interior wall you look at its inside faces: draw those flat dark, so
+    // cut walls read solid, like the poché of a plan drawing.
+    (m.material as THREE.MeshStandardMaterial).side = THREE.FrontSide;
+    const back = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: POCHE[mat], side: THREE.BackSide }));
+    back.userData = { part, mat };
+    group.add(back);
+  }
 }
+/** Cut-face colour of the model's interior walls and shafts. */
+const POCHE: Record<string, string> = { int_wall: "#3a3733", int_party: "#1f1d1a", int_shaft: "#3a3733" };
 
 function materialFor(part: string, mat: string, p: Building3DProps): THREE.Material {
   if (part === "glass") return new THREE.MeshStandardMaterial({ color: "#8fb8cc", roughness: 0.08, metalness: 0.3, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
@@ -413,7 +626,7 @@ function materialFor(part: string, mat: string, p: Building3DProps): THREE.Mater
   if (part === "extra") return new THREE.MeshStandardMaterial({
     color: EXTRA_COLORS[mat] ?? "#888", roughness: mat === "railing" ? 0.4 : 0.85, metalness: mat === "railing" ? 0.4 : 0, side: THREE.DoubleSide, shadowSide: THREE.BackSide,
     // Railings read as bars / mesh: see-through, so the façade behind stays visible.
-    ...(mat === "railing" ? { transparent: true, opacity: 0.6, depthWrite: false } : {}),
+    ...(SEE_THROUGH[mat] ? { transparent: true, opacity: SEE_THROUGH[mat], depthWrite: false } : {}),
     polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
   });
   const base = p.colorMode === "material" ? NEW_LAYER_BY_ID[mat]?.color ?? "#cccccc" : p.partColor[part as AssemblyPart];
@@ -432,7 +645,10 @@ export default function Building3D(props: Building3DProps) {
   const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls;
     sun: THREE.DirectionalLight; model: Built | null; fitted: boolean; plane: THREE.Plane } | null>(null);
   const lastCut = useRef("none|false");
+  /** The current section: plan normal (unit), position along it, and which side is kept. */
+  const secRef = useRef<{ n: P; c: number; s: number } | null>(null);
   const flyRef = useRef<((target: THREE.Vector3, pos: THREE.Vector3) => void) | null>(null);
+  const northRef = useRef<HTMLDivElement | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
   const [hover, setHover] = useState<{ x: number; y: number; text: string } | null>(null);
@@ -455,6 +671,7 @@ export default function Building3D(props: Building3DProps) {
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.06;
     scene.add(sun, sun.target);
     const camera = new THREE.PerspectiveCamera(40, el.clientWidth / el.clientHeight, 0.1, 5000);
+    if (import.meta.env.DEV) (window as unknown as { __ft3d?: unknown }).__ft3d = { scene, renderer, camera };   // for headless checks
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.495;
     const plane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
@@ -475,6 +692,8 @@ export default function Building3D(props: Building3DProps) {
         if (k >= 1) fly = null;
       }
       controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop);
+      // The north arrow turns with the camera (north = -z in the scene).
+      if (northRef.current) northRef.current.style.transform = `rotate(${controls.getAzimuthalAngle()}rad)`;
     };
     loop();
     const ro = new ResizeObserver(() => {
@@ -511,8 +730,11 @@ export default function Building3D(props: Building3DProps) {
       } else if (ud?.part === "extra") {
         const roofCover = ["rafters", "boarding", "roofing"].includes(ud.mat);
         setHover({ x: e.clientX - r.left, y: e.clientY - r.top,
-          text: `${EXTRA_LABEL[ud.mat] ?? ud.mat}${roofCover ? " · cold attic: insulation is on the attic floor" : " · from the Rhino model"}` });
+          text: `${EXTRA_LABEL[ud.mat] ?? ud.mat}${roofCover ? " · cold attic: insulation is on the attic floor" : ud.mat === "pv" ? " · Solar panels mode on the right" : " · from the Rhino model"}` });
         renderer.domElement.style.cursor = roofCover ? "pointer" : "";
+      } else if (ud?.part === "zone") {
+        setHover({ x: e.clientX - r.left, y: e.clientY - r.top, text: String(ud.name) });
+        renderer.domElement.style.cursor = "";
       } else { setHover(null); renderer.domElement.style.cursor = ""; }
     };
     // Double-click: fly in close to that spot (to read the layers in a reveal or a cut).
@@ -536,7 +758,7 @@ export default function Building3D(props: Building3DProps) {
 
   // Rebuild the model when the buildings or build-ups change.
   const sig = JSON.stringify([props.buildings.map((b) => [b.ring, b.floors, b.floorHeightM, b.model?.sides, b.model?.includeAttic, b.model?.roof?.z1,
-    b.model?.addons?.length, b.model?.dormers?.length]), props.placements, props.layers, props.slab,
+    b.model?.addons?.length, b.model?.dormers?.length, b.model?.interior?.length, b.model?.zones?.length, b.pv]), props.placements, props.layers, props.slab,
     props.colorMode, props.partColor, props.selectedPart, props.buildings.map((b) => props.glazing(b))]);
   useEffect(() => {
     const t = three.current; if (!t) return;
@@ -561,6 +783,56 @@ export default function Building3D(props: Building3DProps) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sig]);
+
+  // The real sun (2026-12-03): light and shadows from the chosen date and hour, the sun itself
+  // and its path across that day. Without a date the light stays in its fixed studio position.
+  const sunVizRef = useRef<THREE.Group | null>(null);
+  const sunSig = props.sun ? `${props.sun.altitudeDeg.toFixed(2)}|${props.sun.azimuthDeg.toFixed(2)}|${props.sunPath?.length ?? 0}|${props.sunPath?.[0]?.azimuthDeg ?? 0}` : "off";
+  useEffect(() => {
+    const t = three.current, m = t?.model; if (!t || !m) return;
+    if (sunVizRef.current) {
+      t.scene.remove(sunVizRef.current);
+      sunVizRef.current.traverse((o) => { const mm = o as THREE.Mesh; mm.geometry?.dispose(); (mm.material as THREE.Material | undefined)?.dispose?.(); });
+      sunVizRef.current = null;
+    }
+    const R = Math.max(m.size.x, m.size.z, m.size.y);
+    const sc = t.sun.shadow.camera;
+    if (!props.sun) {
+      t.sun.intensity = 2.2;
+      t.sun.position.set(m.center.x - R, R * 1.4, m.center.z + R * 0.8);
+      sc.left = -R; sc.right = R; sc.top = R; sc.bottom = -R; sc.far = R * 5; sc.updateProjectionMatrix();
+      return;
+    }
+    // Compass → scene: x east, y up, z south (plan north is -z).
+    const dir = (s: SunPos) => {
+      const al = (s.altitudeDeg * Math.PI) / 180, az = (s.azimuthDeg * Math.PI) / 180;
+      return new THREE.Vector3(Math.sin(az) * Math.cos(al), Math.sin(al), -Math.cos(az) * Math.cos(al));
+    };
+    const up = props.sun.altitudeDeg > 0;
+    t.sun.intensity = up ? 2.4 : 0;
+    t.sun.position.copy(m.center).addScaledVector(dir(props.sun), R * 2.5);
+    t.sun.target.position.copy(m.center);
+    // Low sun = long shadows: a wider shadow box.
+    const w = R * 1.8;
+    sc.left = -w; sc.right = w; sc.top = w; sc.bottom = -w; sc.far = R * 6; sc.updateProjectionMatrix();
+    const g = new THREE.Group();
+    const dist = R * 1.25;
+    const path = (props.sunPath ?? []).map((s) => m.center.clone().addScaledVector(dir(s), dist));
+    if (path.length > 1) {
+      const lg = new THREE.BufferGeometry().setFromPoints(path);
+      g.add(new THREE.Line(lg, new THREE.LineDashedMaterial({ color: "#c98500", dashSize: R * 0.03, gapSize: R * 0.02 })));
+      (g.children[0] as THREE.Line).computeLineDistances();
+    }
+    if (up) {
+      const sm = new THREE.Mesh(new THREE.SphereGeometry(R * 0.035, 24, 16), new THREE.MeshBasicMaterial({ color: "#f5b400" }));
+      sm.position.copy(m.center).addScaledVector(dir(props.sun), dist);
+      g.add(sm);
+    }
+    g.userData = { ground: true };     // not pickable
+    t.scene.add(g);
+    sunVizRef.current = g;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sunSig, sig]);
 
   // Surroundings: rebuilt when they arrive, or when the model (and so the site origin) changes.
   const surroundRef = useRef<THREE.Group | null>(null);
@@ -587,18 +859,37 @@ export default function Building3D(props: Building3DProps) {
   useEffect(() => {
     const t = three.current; if (!t) return;
     const m = t.model;
-    if (props.cut === "none" || !m) { t.renderer.clippingPlanes = []; lastCut.current = "none"; return; }
+    if (props.cut === "none" || !m) { t.renderer.clippingPlanes = []; lastCut.current = "none"; propsRef.current.onSection?.(null); return; }
     if (props.cut === "plan") {
       t.plane.normal.set(0, -1, 0);
       t.plane.constant = 0.05 + props.cutPos * (m.heightM + 1);
     } else {
-      // Keep the half away from the camera, so the cut face looks at the viewer.
-      const axis = props.cutAcross ? "z" : "x";
-      const c = m.center[axis] - m.size[axis] / 2 + props.cutPos * m.size[axis];
-      const s = t.camera.position[axis] < c ? 1 : -1;     // keep coordinates on the far side
-      t.plane.normal.set(axis === "x" ? s : 0, 0, axis === "z" ? s : 0);
-      t.plane.constant = -s * c;
+      // Square to the walls of the largest building (the buildings are rarely north-south): across
+      // it by default, along it when turned 90°.
+      const dirFor = (ax: P): P => (props.cutAcross ? [-ax[1], ax[0]] : ax);
+      const pts = m.plans.flatMap((pl) => pl.poly);
+      const cutWith = (n: P) => {
+        const ds = pts.map((q) => q[0] * n[0] + q[1] * n[1]);
+        const lo = Math.min(...ds) - 1, hi = Math.max(...ds) + 1;
+        const c = lo + props.cutPos * (hi - lo);
+        const hits = m.plans.map((pl) => ({ buildingIndex: pl.index, widthM: spanAt(pl.poly, n, c), axis: pl.axis }))
+          .filter((h) => h.widthM > 0.5).sort((a, b) => b.widthM - a.widthM);
+        return { c, hits };
+      };
+      const area = (r: P[]) => Math.abs(r.reduce((acc, q, i) => { const w = r[(i + 1) % r.length]!; return acc + q[0] * w[1] - w[0] * q[1]; }, 0)) / 2;
+      const big = [...m.plans].sort((a, b) => area(b.poly) - area(a.poly))[0];
+      // One direction for the whole site (the buildings here stand at right angles), so moving the
+      // slider never swings the cut round.
+      const n = dirFor(big?.axis ?? [1, 0]);
+      const cut = cutWith(n);
+      const cam: P = [t.camera.position.x, -t.camera.position.z];
+      const s = cam[0] * n[0] + cam[1] * n[1] < cut.c ? 1 : -1;   // keep the far side, so the cut face looks at the viewer
+      t.plane.normal.set(s * n[0], 0, -s * n[1]);
+      t.plane.constant = -s * cut.c;
+      secRef.current = { n, c: cut.c, s };
+      propsRef.current.onSection?.(cut.hits[0] ? { buildingIndex: cut.hits[0].buildingIndex, widthM: cut.hits[0].widthM } : null);
     }
+    if (props.cut !== "section") propsRef.current.onSection?.(null);
     t.renderer.clippingPlanes = [t.plane];
     // On switching to a cut, swing the camera round to face it.
     const key = `${props.cut}|${props.cutAcross}`;
@@ -609,12 +900,14 @@ export default function Building3D(props: Building3DProps) {
       if (props.cut === "plan") {
         target.y = Math.min(t.plane.constant, m.heightM);
         flyRef.current?.(target, target.clone().add(new THREE.Vector3(-0.3, 1, 0.45).normalize().multiplyScalar(dist)));
-      } else {
-        const axis = props.cutAcross ? "z" : "x";
-        target[axis] = -t.plane.constant * t.plane.normal[axis];
-        target.y = m.heightM * 0.45;
-        const away = new THREE.Vector3(axis === "x" ? -t.plane.normal.x : 0, 0.35, axis === "z" ? -t.plane.normal.z : 0)
-          .add(new THREE.Vector3(axis === "x" ? 0 : 0.35, 0, axis === "z" ? 0 : 0.35)).normalize();
+      } else if (secRef.current) {
+        const { n, c, s } = secRef.current;
+        const cp: P = [m.center.x, -m.center.z];
+        const off = c - (cp[0] * n[0] + cp[1] * n[1]);
+        const tp: P = [cp[0] + off * n[0], cp[1] + off * n[1]];
+        target.set(tp[0], m.heightM * 0.45, -tp[1]);
+        // From the kept side's opposite (looking at the cut face), a little to the side and above.
+        const away = new THREE.Vector3(-s * n[0] - 0.35 * n[1], 0.35, s * n[1] - 0.35 * n[0]).normalize();
         flyRef.current?.(target, target.clone().addScaledVector(away, dist));
       }
     }
@@ -626,6 +919,17 @@ export default function Building3D(props: Building3DProps) {
         <div style={{ position: "absolute", left: hover.x + 12, top: hover.y + 10, pointerEvents: "none", background: "rgba(22,33,31,0.88)", color: "#fff",
           fontSize: 12, padding: "4px 8px", borderRadius: 4, whiteSpace: "nowrap", zIndex: 2 }}>{hover.text}</div>
       )}
+      {/* North arrow */}
+      <div title="North" style={{ position: "absolute", top: 10, right: 10, width: 44, height: 44, borderRadius: 99, background: "rgba(255,255,255,0.88)",
+        border: "1px solid #d4d1c7", pointerEvents: "none", zIndex: 2 }}>
+        <div ref={northRef} style={{ width: "100%", height: "100%" }}>
+          <svg viewBox="-22 -22 44 44" width="44" height="44">
+            <polygon points="0,-15 6,4 0,0 -6,4" fill="#1f5c4b" />
+            <polygon points="0,15 6,4 0,0 -6,4" fill="#c9c5ba" />
+          </svg>
+          <span style={{ position: "absolute", left: 0, right: 0, top: -1, textAlign: "center", fontSize: 9, fontWeight: 700, color: "#1f5c4b" }}>N</span>
+        </div>
+      </div>
     </div>
   );
 }

@@ -94,3 +94,7 @@ data/backups/
 
 # Framtiden: per-apartment EnergyPlus results cache (rebuilt on demand)
 data/newdev_units/
+data/newdev_daylight/
+data/material_sources.json
+data/wikells/
+.venv-foton/

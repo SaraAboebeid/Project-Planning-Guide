@@ -333,8 +333,20 @@ _ROOM_RE = re.compile(r" - (.+?) - ([\d.,]+)\s*m²")
 _APT_RE = re.compile(r"(\d+)\s*(ROK|RoK|rok|R\s*o\s*K)")
 
 
+def _as_brep(geom):
+    """Rhino saves simple boxes and profiles as Extrusions (v6 of the Jättesten model,
+    2026-12-03); the edge-based readers need a Brep."""
+    if not hasattr(geom, "Edges") and hasattr(geom, "ToBrep"):
+        try:
+            return geom.ToBrep(False) or geom
+        except Exception:  # noqa: BLE001
+            return geom
+    return geom
+
+
 def _brep_bottom_ring(geom) -> Optional[list[tuple[float, float]]]:
     """A slab's outline: the edges at its lowest z, chained into a ring."""
+    geom = _as_brep(geom)
     try:
         bb = geom.GetBoundingBox(); z0 = bb.Min.Z
         edges = geom.Edges
@@ -369,9 +381,7 @@ def _shape_of(geom, scale: float) -> Optional[dict]:
     """A roof, balcony or railing as plan hull + height range (+ ridge direction for
     a pitched roof): enough to draw it, light enough to keep in a project."""
     try:
-        if not hasattr(geom, "Edges") and hasattr(geom, "ToBrep"):
-            geom = geom.ToBrep(False)
-        edges = geom.Edges
+        edges = _as_brep(geom).Edges
     except Exception:  # noqa: BLE001
         return None
     pts, segs = [], []
@@ -403,7 +413,7 @@ def _opening_line(geom, scale: float) -> Optional[list[list[float]]]:
     """A window or door box as the line it makes in the wall (plan): the long axis
     of its smallest enclosing rectangle - right for façades at any angle."""
     try:
-        edges = geom.Edges
+        edges = _as_brep(geom).Edges
         pts = [(e.PointAtStart.X * scale, e.PointAtStart.Y * scale) for e in (edges[i] for i in range(len(edges)))]
     except Exception:  # noqa: BLE001
         return None
@@ -419,6 +429,62 @@ def _opening_line(geom, scale: float) -> Optional[list[list[float]]]:
     else:
         a, b = ((c[0][0] + c[1][0]) / 2, (c[0][1] + c[1][1]) / 2), ((c[2][0] + c[3][0]) / 2, (c[2][1] + c[3][1]) / 2)
     return [[a[0], a[1]], [b[0], b[1]]]
+
+
+# Interior of the building (v6 of the Jättesten model, 2026-12-03): layer
+# "Inredning och stomme::<sub-layer>", object kind by sub-layer then name.
+_INTERIOR_KIND = [(r"lägenhetsskilj|lagenhetsskilj|party", "party"), (r"innervägg|innervagg|interior wall", "wall"),
+                  (r"innerdörr|innerdorr|interior door", "door"), (r"trapplopp|flight", "flight"),
+                  (r"vilplan|landing", "landing"), (r"trappöga|räcke|racke|rail", "stairrail"),
+                  (r"hisskorg|lift car", "liftcar"), (r"hisschakt|lift|elevator", "lift"),
+                  (r"installationsschakt|schakt|shaft", "shaft"), (r"kök|kok|kitchen|bänk", "kitchen"),
+                  (r"garderob|förvaring|forvaring|inredning|wardrobe", "storage")]
+
+
+def _interior_item(geom, scale: float, kind: str) -> Optional[dict]:
+    """A wall, door, stair flight, lift … as its plan outline + height range. A stair
+    flight also gets the direction it climbs, so the steps can be drawn."""
+    brep = _as_brep(geom)
+    try:
+        edges = brep.Edges
+        pts = []
+        for i in range(len(edges)):
+            for q in (edges[i].PointAtStart, edges[i].PointAtEnd):
+                pts.append((q.X * scale, q.Y * scale, q.Z * scale))
+    except Exception:  # noqa: BLE001
+        return None
+    if len(pts) < 3:
+        return None
+    from shapely.geometry import MultiPoint
+    z0, z1 = min(p[2] for p in pts), max(p[2] for p in pts)
+    ring = None
+    if kind != "flight":
+        r = _brep_bottom_ring(brep)
+        if r and len(r) >= 3:
+            poly = Polygon([(x * scale, y * scale) for x, y in r]).buffer(0)
+            if poly.geom_type == "Polygon" and poly.area > 1e-4:
+                ring = list(poly.simplify(0.005).exterior.coords)[:-1]
+    if ring is None:
+        rr = MultiPoint([(p[0], p[1]) for p in pts]).minimum_rotated_rectangle
+        if rr.geom_type != "Polygon":
+            return None
+        ring = list(rr.exterior.coords)[:-1]
+    item = {"k": kind, "ring": ring, "z0": z0, "z1": z1}
+    if kind == "flight":
+        lo = [p for p in pts if p[2] < z0 + 0.05]; hi = [p for p in pts if p[2] > z1 - 0.05]
+        if lo and hi:
+            ax, ay = sum(p[0] for p in lo) / len(lo), sum(p[1] for p in lo) / len(lo)
+            bx, by = sum(p[0] for p in hi) / len(hi), sum(p[1] for p in hi) / len(hi)
+            L = math.hypot(bx - ax, by - ay)
+            if L > 0.1:
+                ux, uy = (bx - ax) / L, (by - ay) / L
+                item["up"] = [round(ux, 3), round(uy, 3)]
+                # Walking level at the foot of the flight: the highest point at its low end
+                # (the lowest points are the soffit underneath).
+                proj = [p[0] * ux + p[1] * uy for p in pts]
+                foot = [p for p, d in zip(pts, proj) if d < min(proj) + 0.05]
+                item["zs"] = max(p[2] for p in foot)
+    return item
 
 
 _ADDON_KIND = [(r"räcke|racke|railing", "railing"), (r"loftgång|loftgang|access", "deck"),
@@ -459,7 +525,7 @@ def read_3dm(data: bytes, crs: str = "auto", city_lon: Optional[float] = None) -
         else:
             key = m.group(1).strip()
         h = houses.setdefault(key, {"slabs": [], "plans": set(), "rooms": [], "openings": [], "roof_pitch": None,
-                                    "roofs": [], "dormers": [], "addons": []})
+                                    "roofs": [], "dormers": [], "addons": [], "interior": []})
         pm = re.search(r"Plan\s*(\d+)", name, re.I)
         if pm:
             h["plans"].add(int(pm.group(1)))
@@ -468,14 +534,33 @@ def read_3dm(data: bytes, crs: str = "auto", city_lon: Optional[float] = None) -
             h["slabs"].append({"name": name, "z": bb.Min.Z * scale, "ztop": bb.Max.Z * scale, "ring": _brep_bottom_ring(geom),
                                "ground": bool(re.search(r"grundplatta|ground", name, re.I)),
                                "attic": bool(re.search(r"vind|attic|roof", name, re.I))})
-        elif re.match(r"(rum|rooms?)(::|$)", layer, re.I):
+        elif re.search(r"inredning|stomme|interior", layer, re.I):
+            # Before the window/door and railing branches: "Innerdörrar" and
+            # "trappöga/räcke" would otherwise read as façade doors and balcony railings.
+            leaf = layer.split("::")[-1]
+            # Name first ("hisskorg" sits on the layer "Hisschakt"), then the sub-layer.
+            kind = (next((k for pat, k in _INTERIOR_KIND if re.search(pat, re.sub(r"^.*?Plan\s*\d+|^Hus\s*\S+", "", name), re.I)), None)
+                    or next((k for pat, k in _INTERIOR_KIND if re.search(pat, leaf, re.I)), None))
+            if kind:
+                it = _interior_item(geom, scale, kind)
+                if it:
+                    fm = re.search(r"Plan\s*(\d+)", name, re.I)
+                    it["floor"] = int(fm.group(1)) if fm else None
+                    it["attic"] = bool(re.search(r"vind|attic", name, re.I))
+                    h["interior"].append(it)
+        elif re.match(r"(rum|rooms?)(::|$)", layer, re.I) or re.search(r"korridor|entréhall|entrehall|corridor", layer, re.I):
             rm = _ROOM_RE.search(name)
-            if rm:
+            kind_m2 = (rm.group(1).strip(), rm.group(2)) if rm else None
+            if not rm and re.search(r"korridor|corridor", layer, re.I):
+                # "Hus A Plan 1 korridor/hall - 12.3 m²": common heated space (v6).
+                cm = re.search(r"([\d.,]+)\s*m²", name)
+                kind_m2 = ("Korridor/hall", cm.group(1)) if cm else None
+            if kind_m2:
                 # Each room / apartment volume is also a thermal zone for the
                 # per-apartment simulation (2026-12-02): its floor outline and height.
                 ring = _brep_bottom_ring(geom)
                 fm = re.search(r"Plan\s*(\d+)", name, re.I)
-                h["rooms"].append({"kind": rm.group(1).strip(), "m2": float(rm.group(2).replace(",", ".")),
+                h["rooms"].append({"kind": kind_m2[0], "m2": float(kind_m2[1].replace(",", ".")),
                                    "attic": bool(re.search(r"vind|attic", name, re.I)), "name": name,
                                    "floor": int(fm.group(1)) if fm else None,
                                    "ring": [(x * scale, y * scale) for x, y in ring] if ring else None,
@@ -522,6 +607,20 @@ def read_3dm(data: bytes, crs: str = "auto", city_lon: Optional[float] = None) -
         floor_h = round(gaps[len(gaps) // 2], 2) if gaps else None
         floors = len(h["plans"]) or len(storeys) or None
         attic = any(s["attic"] for s in slabs) or any(r["attic"] for r in h["rooms"])
+        # Corridor outlines in the attic run over the storage rooms (v6): keep only the
+        # part no other room on that level covers, so zones never overlap.
+        for r in h["rooms"]:
+            if r["kind"] != "Korridor/hall" or not r.get("ring"):
+                continue
+            pr = Polygon(r["ring"]).buffer(0)
+            others = [Polygon(o["ring"]).buffer(0) for o in h["rooms"]
+                      if o is not r and o["kind"] != "Korridor/hall" and o.get("ring") and abs(o["z0"] - r["z0"]) < 0.5]
+            if others:
+                rest = pr.difference(unary_union(others))
+                if rest.geom_type == "MultiPolygon":
+                    rest = max(rest.geoms, key=lambda g: g.area)
+                if rest.geom_type == "Polygon" and rest.area > 0.5 and rest.area < pr.area - 0.1:
+                    r["ring"] = [(x, y) for x, y in list(rest.simplify(0.01).exterior.coords)[:-1]]
         storey_rooms = [r for r in h["rooms"] if not r["attic"]]
         attic_rooms = [r for r in h["rooms"] if r["attic"]]
         apartments: dict[str, int] = {}
@@ -588,6 +687,10 @@ def read_3dm(data: bytes, crs: str = "auto", city_lon: Optional[float] = None) -
             "roof": rel(roof) if roof else None,
             "dormers": [rel(s) for s in h["dormers"]],
             "addons": [{"kind": a["kind"], **rel(a)} for a in h["addons"]],
+            "interior": [{"k": it["k"], "ring": it["ring"], "z0": round(it["z0"] - zref, 2), "z1": round(it["z1"] - zref, 2),
+                          "floor": it["floor"], "attic": it["attic"],
+                          **({"up": it["up"], "zs": round(it["zs"] - zref, 2)} if it.get("up") else {})}
+                         for it in h["interior"]],
         }
         outlines.append({"poly": poly, "name": key, "layer": None, "floors": floors, "floor_height_m": floor_h, "extra": extra})
     if not outlines:
@@ -610,6 +713,7 @@ def read_3dm(data: bytes, crs: str = "auto", city_lon: Optional[float] = None) -
         o["addons"] = [loc(s) for s in o.get("addons") or []]
         o["zones"] = [{**z, "ring": lp(z["ring"])} for z in o.get("zones") or []]
         o["windows"] = [{**w, "line": lp(w["line"])} for w in o.get("windows") or []]
+        o["interior"] = [{**it, "ring": lp(it["ring"])} for it in o.get("interior") or []]
     if not res["context"]:
         warnings.append("No existing buildings in the model to line up with - place it by its own outline.")
     return res

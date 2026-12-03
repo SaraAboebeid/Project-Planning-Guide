@@ -6,11 +6,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Play, Loader2, Info } from "lucide-react";
 import { useT } from "@planner/i18n";
-import { api, type UnitBuildingResult, type UnitZoneResult, type UnitsJob, type ApartmentJob, type UnitRcResult } from "@planner/api/client";
+import { api, type DesignInterior, type UnitBuildingResult, type UnitZoneResult, type UnitsJob, type ApartmentJob, type UnitRcResult } from "@planner/api/client";
 import type { NewDevState } from "@planner/store/wizard";
 import { useSurroundings } from "./surroundings";
 import { buildUnitsPayload, unitBuildings } from "./unitsPayload";
-import { upgradePilotBuildings } from "../pilots";
+import { upgradePilot, usePilotInterior } from "../pilots";
+import { forwardVariants } from "./energyRules";
+import { AnalysisPlan, PlanGrid } from "./DaylightPanel";
+import type { NewDevBuilding } from "@planner/utils/newDevCalc";
 import { Card, SectionTitle, Notice, fmt, inputStyle } from "./shared";
 
 type Measure = "heating" | "airing" | "closed" | "cooling" | "sun" | "radiation";
@@ -33,11 +36,17 @@ const RAMP = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95"];
 const shade = (x: number) => RAMP[Math.max(0, Math.min(RAMP.length - 1, Math.floor(x * RAMP.length * 0.999)))]!;
 const inkOn = (c: string) => (RAMP.indexOf(c) >= 3 ? "#ffffff" : "#0b0b0b");
 
-export default function UnitsPanel({ nd, update, cityId }: { nd: NewDevState; update: (p: Partial<NewDevState>) => void; cityId: string }) {
+export default function UnitsPanel({ nd, update, cityId, embedded }: {
+  nd: NewDevState; update: (p: Partial<NewDevState>) => void; cityId: string;
+  /** Inside the Step 3 analysis card (2026-12-03): building and floor picked there; plans laid
+   *  along the building, one per option; only the heating and summer measures. */
+  embedded?: { building: NewDevBuilding; floor: number; selected?: string | null; onSelect?: (key: string | null) => void; zoom?: boolean };
+}) {
   const t = useT();
-  const { buildings, variants } = nd;
+  const { buildings } = nd;
+  const variants = forwardVariants(nd.variants);           // the options taken forward in Step 2
   // Older saves of the pilot lack the apartments: add them from the model.
-  useEffect(() => { const up = upgradePilotBuildings(buildings); if (up) update({ buildings: up, sim: nd.sim }); },
+  useEffect(() => { const up = upgradePilot(nd); if (up) update({ ...up, sim: nd.sim }); },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []);
   const mb = unitBuildings(buildings);
@@ -82,14 +91,23 @@ export default function UnitsPanel({ nd, update, cityId }: { nd: NewDevState; up
   const results = job?.state.status === "done" ? job.state.result?.results ?? null : null;
 
   /* ── Picking ── */
-  const [bid, setBid] = useState<string | null>(null);
+  const [bidState, setBid] = useState<string | null>(null);
+  const bid = embedded?.building.id ?? bidState;
   const b = mb.find((x) => x.id === bid) ?? mb[0];
+  // The model's walls, doors, stairs … for drawing the plans (loaded with the page, never saved).
+  const withInside = usePilotInterior(mb);
+  const inside = (embedded?.building ?? withInside.find((x) => x.id === b?.id))?.model?.interior ?? [];
   const floors = useMemo(() => [...new Set((b?.model?.zones ?? []).filter((z) => z.floor != null).map((z) => z.floor!))].sort((x, y) => x - y), [b]);
-  const [floor, setFloor] = useState<number | null>(null);
+  const [floorState, setFloor] = useState<number | null>(null);
+  const floor = embedded?.floor ?? floorState;
   const fl = floor != null && floors.includes(floor) ? floor : floors[0] ?? null;
-  const [measure, setMeasure] = useState<Measure>("airing");
+  const [measure, setMeasure] = useState<Measure>(embedded ? "heating" : "airing");
+  // In the analysis card, sun and solar have their own tabs (with the daylight simulation).
+  const measures = embedded ? MEASURES.filter((m) => m.id !== "sun" && m.id !== "radiation") : MEASURES;
   const M = MEASURES.find((m) => m.id === measure)!;
-  const [sel, setSel] = useState<string | null>(null);   // "<room name>#<n>"
+  const [selState, setSelState] = useState<string | null>(null);   // "<room name>#<n>"
+  const sel = embedded?.onSelect ? embedded.selected ?? null : selState;
+  const setSel = (k: string | null) => (embedded?.onSelect ? embedded.onSelect(k) : setSelState(k));
 
   /* ── One apartment: EnergyPlus (all options, 4 runs each) + RC, in about 20 s ── */
   const [aptJob, setAptJob] = useState<{ key: string; id: string; state: ApartmentJob } | null>(null);
@@ -144,6 +162,10 @@ export default function UnitsPanel({ nd, update, cityId }: { nd: NewDevState; up
   const norm = (x: number) => (hi > lo ? (x - lo) / (hi - lo) : 0.5);
   const geomZones = (b?.model?.zones ?? []).map((z, idx) => ({ ...z, idx })).filter((z) => z.floor === fl);
   const rot = nd.placements?.[b?.model?.source ?? ""]?.rotation ?? 0;
+  // What stands on this floor: its own walls, fittings and stair flights, plus shafts and lifts that
+  // run through every storey.
+  const floorInside = inside.filter((it) => it.floor === fl || (it.floor == null && !it.attic && ["lift", "liftcar", "shaft"].includes(it.k)));
+  const outline = b?.model?.local ?? null;
 
   // sel = "<room name>#<n>": the n-th room of that name on the floor (identical flats share a name).
   const selName = sel ? sel.slice(0, sel.lastIndexOf("#")) : null;
@@ -154,6 +176,80 @@ export default function UnitsPanel({ nd, update, cityId }: { nd: NewDevState; up
   const epOf = (oid: string) => aptRes?.[oid]?.ep ?? fromBuilding(oid);
   const rcOf = (oid: string) => aptRes?.[oid]?.rc ?? null;
   const aptRunning = aptJob?.state.status === "running" && aptJob.key === `${b?.id}|${selIdx}|${sig}`;
+
+  if (embedded) {
+    const used = new Map<string, number>();
+    const keyOf = new Map(geomZones.map((z) => { const k = used.get(z.name) ?? 0; used.set(z.name, k + 1); return [z.idx, k] as const; }));
+    const valueOf = (oid: string, z: { name: string; kind: string; idx?: number }) => {
+      if (!/ROK/i.test(z.kind) || !results) return null;
+      const r = floorZones(oid).filter((x) => x.name === z.name)[keyOf.get(z.idx ?? -1) ?? 0] ?? null;
+      return r ? M.get(r) : null;
+    };
+    return (
+      <div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end", marginBottom: 10 }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11.5, color: "var(--muted)" }}>
+            {t("Show")}
+            <select value={measure} onChange={(e) => setMeasure(e.target.value as Measure)} style={{ ...inputStyle, padding: "6px 8px", width: 270 }}>
+              {measures.map((m) => <option key={m.id} value={m.id}>{t(m.label)}</option>)}
+            </select>
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11.5, color: "var(--muted)" }}>
+            {t("Weather")}
+            <select value={weather} onChange={(e) => setWeather(e.target.value)} style={{ ...inputStyle, padding: "6px 8px", width: 300 }}>
+              {files.filter((f) => /goteborg|gothenburg/i.test(f.file)).map((f) => (
+                <option key={f.file} value={f.file}>{weatherLabel(f, t)}</option>
+              ))}
+            </select>
+          </label>
+          <button className="ft-btn" onClick={run} disabled={!payload || running} style={{ padding: "6px 12px", marginLeft: "auto" }}
+            title={t("{o} options × {b} buildings × 4 runs (a heating year; summer with windows closed, with airing, and with cooling). About 15 minutes; results are kept.", { o: variants.length, b: mb.length })}>
+            {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+            {results ? t("Colour all apartments again") : t("Colour all apartments (whole building, ~15 min)")}
+          </button>
+        </div>
+        {running && (
+          <div style={{ height: 6, background: "var(--line)", overflow: "hidden", marginBottom: 10 }}>
+            <div style={{ width: `${(100 * (job!.state.done || 0)) / Math.max(1, job!.state.total)}%`, height: "100%", background: "var(--accent)", transition: "width .4s" }} />
+          </div>
+        )}
+        {err && <Notice tone="error">{err}</Notice>}
+        <div style={{ fontSize: 12, color: "var(--muted)", display: "flex", gap: 6, alignItems: "flex-start", marginBottom: 8 }}>
+          <Info size={13} style={{ marginTop: 2, flexShrink: 0 }} />
+          <span>{t(M.note)} {t("Click an apartment to simulate it on its own - every option in EnergyPlus and the RC model, in about 20 seconds.")}</span>
+        </div>
+        <PlanGrid items={variants.map((v) => ({
+          id: v.id,
+          header: (
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600 }}>
+              <span style={{ width: 9, height: 9, borderRadius: 99, background: v.color }} />{v.name}
+            </div>
+          ),
+          body: (
+            <AnalysisPlan zones={geomZones} inside={floorInside} outline={outline} rot={rot} empty={!results}
+              emptyText={t("Click an apartment to simulate it, or colour all apartments")}
+              selected={sel} onPickZone={(k) => setSel(k)} focus={embedded.zoom ? sel : null}
+              zoneFill={(z) => { const x = valueOf(v.id, z); return x == null ? null : shade(norm(x)); }}
+              zoneLabel={(z) => { const x = valueOf(v.id, z); return x == null ? null : `${fmt(x)} ${M.unit}`; }} />
+          ),
+        }))} />
+        {results && vals.length > 0 && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "var(--muted)", marginTop: 8 }}>
+            <span>{fmt(lo)} {M.unit}</span>
+            <span style={{ display: "flex" }}>{RAMP.map((c) => <span key={c} style={{ width: 26, height: 10, background: c }} />)}</span>
+            <span>{fmt(hi)} {M.unit}</span>
+            <span style={{ marginLeft: 8 }}>{t("Grey: stairwells and shared rooms.")}</span>
+          </div>
+        )}
+        {sel && (
+          <ApartmentCard name={`${b!.name} · ${selName}`} variants={variants} ep={epOf} rc={rcOf}
+            weeks={(aptRes ? aptRes[variants[0]!.id]?.weeks : perOpt(variants[0]!.id)?.weeks) ?? null}
+            running={aptRunning} progress={aptRunning ? [aptJob!.state.done, aptJob!.state.total] : null}
+            onRun={runApartment} canRun={!!payload && selIdx != null} hasOwnRun={!!aptRes} />
+        )}
+      </div>
+    );
+  }
 
   return (
     <Card>
@@ -209,7 +305,7 @@ export default function UnitsPanel({ nd, update, cityId }: { nd: NewDevState; up
             <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>
               <span style={{ width: 9, height: 9, borderRadius: 99, background: v.color }} />{v.name}
             </div>
-            <FloorPlan zones={geomZones} rot={rot} results={floorZones(v.id)} value={M.get} unit={M.unit}
+            <FloorPlan zones={geomZones} inside={floorInside} outline={outline} rot={rot} results={floorZones(v.id)} value={M.get} unit={M.unit}
               color={(x) => shade(norm(x))} selected={sel} onPick={setSel} empty={!results} />
           </div>
         ))}
@@ -243,7 +339,7 @@ function weatherLabel(f: { file: string; typical: boolean; future: boolean }, t:
   return y ? t("Typical year {y} ({place})", { y: y[1]!, place: /Landvetter/i.test(f.file) ? "Landvetter" : "Gothenburg" }) : f.file;
 }
 
-function Segmented({ items, value, onChange }: { items: { id: string; label: string }[]; value: string; onChange: (id: string) => void }) {
+export function Segmented({ items, value, onChange }: { items: { id: string; label: string }[]; value: string; onChange: (id: string) => void }) {
   return (
     <div style={{ display: "flex", flexWrap: "wrap" }}>
       {items.map((it, i) => (
@@ -256,9 +352,65 @@ function Segmented({ items, value, onChange }: { items: { id: string; label: str
   );
 }
 
+/* ── The model's interior drawn like an architect's plan: cut walls solid, fittings outlined,
+   stairs with their treads and an arrow up, lifts crossed ── */
+const PLAN_STYLE: Record<DesignInterior["k"], { fill: string; stroke: string; w: number }> = {
+  wall: { fill: "#3a3733", stroke: "none", w: 0 }, party: { fill: "#1f1d1a", stroke: "none", w: 0 },
+  door: { fill: "#ffffff", stroke: "#8a847a", w: 0.5 }, kitchen: { fill: "#ddd6c7", stroke: "#8a847a", w: 0.5 },
+  storage: { fill: "#ebe6db", stroke: "#a39d92", w: 0.4 }, landing: { fill: "#e4e1d9", stroke: "#8a847a", w: 0.5 },
+  flight: { fill: "#e4e1d9", stroke: "#8a847a", w: 0.5 }, stairrail: { fill: "#5d5850", stroke: "none", w: 0 },
+  lift: { fill: "#ffffff", stroke: "#3a3733", w: 0.8 }, liftcar: { fill: "none", stroke: "#3a3733", w: 0.5 },
+  shaft: { fill: "#b5afa3", stroke: "#3a3733", w: 0.5 },
+};
+const PLAN_ORDER: DesignInterior["k"][] = ["storage", "kitchen", "landing", "flight", "shaft", "lift", "liftcar", "door", "stairrail", "wall", "party"];
+
+export function PlanInterior({ items, R, P, s }: { items: DesignInterior[]; R: (p: [number, number]) => [number, number]; P: (p: [number, number]) => string; s: number }) {
+  const xy = (q: [number, number]) => P(q).split(",").map(Number) as [number, number];
+  const sorted = [...items].sort((a, b) => PLAN_ORDER.indexOf(a.k) - PLAN_ORDER.indexOf(b.k));
+  return (
+    <g style={{ pointerEvents: "none" }}>
+      {sorted.map((it, i) => {
+        const ring = it.ring.map(R);
+        const st = PLAN_STYLE[it.k];
+        const poly = <polygon key={i} points={ring.map(P).join(" ")} fill={st.fill} stroke={st.stroke} strokeWidth={st.w} />;
+        if (it.k === "lift" && ring.length >= 4) {
+          // A lift shaft is drawn crossed.
+          const [a, , c] = ring, b = ring[1]!, d = ring[3]!;
+          return <g key={i}>{poly}<line x1={xy(a!)[0]} y1={xy(a!)[1]} x2={xy(c!)[0]} y2={xy(c!)[1]} stroke="#3a3733" strokeWidth={0.5} />
+            <line x1={xy(b)[0]} y1={xy(b)[1]} x2={xy(d)[0]} y2={xy(d)[1]} stroke="#3a3733" strokeWidth={0.5} /></g>;
+        }
+        if (it.k === "flight" && it.up) {
+          // Treads across the flight (every ~28 cm) and an arrow pointing up the stairs.
+          const u = R(it.up), v: [number, number] = [-u[1], u[0]];
+          const us = ring.map((q) => q[0] * u[0] + q[1] * u[1]), vs = ring.map((q) => q[0] * v[0] + q[1] * v[1]);
+          const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
+          const at = (uu: number, vv: number): [number, number] => xy([u[0] * uu + v[0] * vv, u[1] * uu + v[1] * vv]);
+          const n = Math.max(2, Math.round((u1 - u0) / 0.28));
+          const vm = (v0 + v1) / 2, tip = at(u1 - 0.15, vm), tail = at(u0 + 0.2, vm);
+          const hw = Math.min(0.25, (v1 - v0) / 4);
+          const w1 = at(u1 - 0.55, vm - hw), w2 = at(u1 - 0.55, vm + hw);
+          return (
+            <g key={i}>{poly}
+              {Array.from({ length: n - 1 }, (_, k) => { const uu = u0 + ((k + 1) * (u1 - u0)) / n; const p1 = at(uu, v0), p2 = at(uu, v1);
+                return <line key={k} x1={p1[0]} y1={p1[1]} x2={p2[0]} y2={p2[1]} stroke="#8a847a" strokeWidth={0.4} />; })}
+              {s > 4 && <>
+                <line x1={tail[0]} y1={tail[1]} x2={tip[0]} y2={tip[1]} stroke="#3a3733" strokeWidth={0.6} />
+                <polyline points={`${w1[0]},${w1[1]} ${tip[0]},${tip[1]} ${w2[0]},${w2[1]}`} fill="none" stroke="#3a3733" strokeWidth={0.6} />
+              </>}
+            </g>
+          );
+        }
+        return poly;
+      })}
+    </g>
+  );
+}
+
 /* ── A floor plan: each room outline, north up, apartments coloured by the measure ── */
-function FloorPlan({ zones, rot, results, value, unit, color, selected, onPick, empty }: {
+function FloorPlan({ zones, inside = [], outline, rot, results, value, unit, color, selected, onPick, empty }: {
   zones: { name: string; kind: string; ring: [number, number][] }[]; rot: number; results: UnitZoneResult[];
+  /** The model's interior on this floor and the building outline (model frame), drawn over the rooms. */
+  inside?: DesignInterior[]; outline?: [number, number][] | null;
   value: (z: UnitZoneResult) => number | null; unit: string; color: (x: number) => string;
   selected: string | null; onPick: (name: string) => void; empty: boolean;
 }) {
@@ -267,7 +419,9 @@ function FloorPlan({ zones, rot, results, value, unit, color, selected, onPick, 
   const a = (rot * Math.PI) / 180;
   const R = (p: [number, number]): [number, number] => [p[0] * Math.cos(a) + p[1] * Math.sin(a), -p[0] * Math.sin(a) + p[1] * Math.cos(a)];
   const rings = zones.map((z) => z.ring.map(R));
-  const xs = rings.flat().map((p) => p[0]), ys = rings.flat().map((p) => p[1]);
+  const out = outline?.length ? outline.map(R) : null;
+  const all = [...rings.flat(), ...(out ?? [])];
+  const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
   if (!xs.length) return <div style={{ height: 160 }} />;
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const W = 400, pad = 6, s = (W - 2 * pad) / Math.max(1, maxX - minX), H = Math.max(120, (maxY - minY) * s + 2 * pad);
@@ -296,7 +450,7 @@ function FloorPlan({ zones, rot, results, value, unit, color, selected, onPick, 
                 setHover({ x: e.clientX - box.left, y: e.clientY - box.top,
                   text: `${z.kind}${apt && v != null ? ` · ${fmt(v)} ${unit}` : ""}` });
               }}>
-              <polygon points={ring.map(P).join(" ")} fill={fill} stroke={isSel ? "#0b0b0b" : "#ffffff"} strokeWidth={isSel ? 2.5 : 1.5} />
+              <polygon points={ring.map(P).join(" ")} fill={fill} stroke={isSel ? "#0b0b0b" : "#ffffff"} strokeWidth={isSel ? 2.5 : inside.length ? 0.4 : 1.5} />
               {apt && v != null && !empty && (
                 <text x={pad + (cx - minX) * s} y={H - pad - (cy - minY) * s + 4} textAnchor="middle" fontSize="11"
                   fill={inkOn(fill)} style={{ pointerEvents: "none", fontVariantNumeric: "tabular-nums" }}>{fmt(v)}</text>
@@ -304,6 +458,10 @@ function FloorPlan({ zones, rot, results, value, unit, color, selected, onPick, 
             </g>
           );
         })}
+        {inside.length > 0 && <PlanInterior items={inside} R={R} P={P} s={s} />}
+        {out && <polygon points={out.map(P).join(" ")} fill="none" stroke="#2b2925" strokeWidth={Math.max(2, 0.35 * s)} strokeLinejoin="miter" style={{ pointerEvents: "none" }} />}
+        {selected && zones.map((z, i) => `${z.name}#${keys[i]}` === selected && (
+          <polygon key={`sel${i}`} points={rings[i]!.map(P).join(" ")} fill="none" stroke="#0b0b0b" strokeWidth={2.5} style={{ pointerEvents: "none" }} />))}
         <text x={W - 10} y={14} fontSize="10" textAnchor="end" fill="#898781">↑ N</text>
       </svg>
       {hover && (

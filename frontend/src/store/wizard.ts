@@ -58,6 +58,12 @@ export interface NewDevState {
   variants: NewDevVariant[];
   /** BBR geographic adjustment factor for space heating (1.0 = none). */
   fgeo: number;
+  /** Which energy rules to check against (2026-12-03): Boverket's new rules BFS 2026:9
+   *  (default) or BBR 29, which may still be used for permits applied for before 1 Oct 2027. */
+  rules?: "bfs2026" | "bbr29";
+  /** Date and hour for the sun in the 3D view and the daylight plans (Framtiden, 2026-12-03);
+   *  hour = clock hour in local standard time (the hour hour..hour+1). */
+  sunMoment?: { month: number; day: number; hour: number };
   sim: { at: string; inputSig: string; epw: string; seconds: number; results: NewDevSimResult[] } | null;
 }
 

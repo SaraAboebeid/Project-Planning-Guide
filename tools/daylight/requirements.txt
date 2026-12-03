@@ -1,0 +1,2 @@
+foton-daylight[honeybee]==0.3.8
+shapely>=2.0

@@ -10,14 +10,18 @@
  */
 import {
   BOVERKET, EPS_DENSITY_KG_M3, INSULATION_LAMBDA, AREA_RATIOS, ATEMP_PER_BTA,
-  FRAME_TYPES, CLIMATE_IMPROVED_SWAP, BBR_WEIGHTING, BBR_EP_LIMIT,
+  FRAME_TYPES, CLIMATE_IMPROVED_SWAP, BBR_WEIGHTING, BBR_EP_LIMIT, THERMAL_BRIDGE_ALLOWANCE,
   BUILDING_SERVICES_EXCL_FANS_KWH_M2, STUDY_PERIOD_YR, ELEMENT_LABEL, VENTILATION_SYSTEMS,
   type ElementKey, type BoverketFactor, type VentilationSystem,
 } from "../config/newDevelopment";
 import { CARRIERS, HVAC_SYSTEMS, GOTHENBURG_EFLH } from "../config/hvacSystems";
 import { a4a5Shares, type ConstructionPart, type WikellsPick } from "./newDevWikells";
 import { layerMasses, type AssemblyLayerSpec, type AssemblyPart } from "./newDevAssemblies";
-import type { DesignShape, DesignZone, DesignWindow } from "../api/client";
+import {
+  BFS2026_WEIGHTS, BFS_UM_LIMIT, BFS_UM_LIMIT_ONE_STOREY_HOUSE, bfsCategory, bfsClass, bfsPelLimit, bfsRequirement,
+  bfsZeroEmissionLimit, type BfsCategory, type BfsClass,
+} from "../config/bfs2026";
+import type { DesignShape, DesignZone, DesignWindow, DesignInterior } from "../api/client";
 
 /* ── Types (also the shape persisted in the wizard store) ─────────────────── */
 export interface NewDevBuilding {
@@ -30,6 +34,14 @@ export interface NewDevBuilding {
   use: string;            // bostad_flerfamilj | bostad_enfamilj | verksamhet
   /** Facts read from the building's own design model (Rhino, 2026-12-02); absent = estimated from the outline. */
   model?: NewDevModelFacts;
+  /** Solar panels on this building's roof (Framtiden, 2026-12-03): share of each used roof
+   *  slope covered (max 80 %, room for maintenance walkways) and which slopes are used.
+   *  The same for every design option. */
+  pv?: { coverPct?: number; slopes?: Partial<Record<"a" | "b", boolean>>;
+    /** Share covered per roof slope, % (2026-12-03: each slope its own; older saves: coverPct on the used slopes). */
+    cover?: Partial<Record<"a" | "b", number>>;
+    /** Panel tilt per slope, degrees (default: the roof's own pitch, panels flush). */
+    tilt?: Partial<Record<"a" | "b", number>> };
 }
 
 export interface NewDevModelFacts {
@@ -54,6 +66,11 @@ export interface NewDevModelFacts {
   zones?: DesignZone[];
   windows?: DesignWindow[];
   zref?: number;
+  /** Walls, doors, stairs, lifts and fittings inside, for drawing only. Not saved for the bundled
+   *  pilot (loaded with the page instead: it is large). */
+  interior?: DesignInterior[];
+  /** Version of a bundled pilot model this building was last refreshed from. */
+  pilotRev?: number;
 }
 
 /** Where a hand-placed design model sits (keyed by its file name): the model's
@@ -111,6 +128,10 @@ export interface NewDevVariant {
    *  here sets its U-value and replaces the frame's typical build-up and any
    *  Wikells construction in the carbon count. Outside layer first. */
   assemblies?: Partial<Record<AssemblyPart, AssemblyLayerSpec[]>>;
+  /** A fixed reference option (Framtiden, 2026-12-03): editing it makes the user's own copy. */
+  reference?: boolean;
+  /** Taken forward to Steps 3-5 (when no option is ticked, all are). */
+  shortlisted?: boolean;
 }
 
 /* ── Ventilation ───────────────────────────────────────────────────────────── */
@@ -135,6 +156,9 @@ export interface NewDevSimResult {
   cooling_kwh?: number;
   peak_heating_kw?: number;
   monthly_heating_kwh?: number[] | null;
+  /** The same building with Boverket's category-typical use (BFS 2026:9 bilaga 1):
+   *  what the energy performance number is calculated from (2026-12-03). */
+  compliance?: { heating_kwh: number; dhw_kwh: number; cooling_kwh: number; peak_heating_kw: number } | null;
   error?: string;
 }
 
@@ -360,6 +384,62 @@ export function operational(b: NewDevBuilding, v: NewDevVariant, sim: NewDevSimR
   };
 }
 
+/* ── Boverket's rules from 1 Oct 2026: energy performance number, class, A0 ── */
+export interface BfsPerformance {
+  buildingId: string;
+  category: BfsCategory;
+  atempM2: number;
+  /** Energiprestandatal, kWh/m²·yr: bought energy for heating, hot water, ventilation and
+   *  building services × weighting factor ÷ Atemp, with category-typical use. */
+  etal: number;
+  requirement: number;          // BFS 2026:9 bilaga 2 tabell 1 (a + b·Fgeo)
+  zeroEmissionLimit: number;    // tabell 2
+  meetsEtal: boolean;
+  energyClass: BfsClass;
+  /** Average U of the whole envelope incl. thermal bridges, W/m²K, and its limit. */
+  um: number; umLimit: number; meetsUm: boolean;
+  /** Specific electric power for heating + hot water at the design temperature, W/m² (indicative). */
+  pel: number; pelLimit: number; meetsPel: boolean;
+}
+
+export function bfsPerformance(b: NewDevBuilding, v: NewDevVariant, sim: NewDevSimResult, fgeo: number): BfsPerformance | null {
+  const c = sim.compliance;
+  if (!c) return null;
+  const q = quantities(b, v);
+  const atemp = sim.floor_area_m2 || q.atempM2;
+  const sys = HVAC_SYSTEMS.find((s) => s.id === heatingIdOf(v)) ?? HVAC_SYSTEMS[0]!;
+  const isDh = sys.carrier === "district_heating";
+  // Fans: the ventilation system's SFP × the category-typical outdoor-air flow.
+  const catUse = b.use === "verksamhet" ? 0.43 : 0.35;                        // l/s per m² Atemp (bilaga 1)
+  const fans = ventOf(v).sfp * (catUse * atemp / 1000) * 8760;
+  const services = (BUILDING_SERVICES_EXCL_FANS_KWH_M2[b.use] ?? 7) * atemp + fans;
+  const heatDelivered = ((c.heating_kwh ?? 0) + (c.dhw_kwh ?? 0)) / sys.spf.base;
+  const weighted = (isDh ? heatDelivered * BFS2026_WEIGHTS.district_heating : heatDelivered * BFS2026_WEIGHTS.electricity)
+    + services * BFS2026_WEIGHTS.electricity;
+  const etal = weighted / atemp;
+  const category = bfsCategory(b.use, atemp);
+  const requirement = bfsRequirement(category, fgeo);
+  const zeroEmissionLimit = bfsZeroEmissionLimit(category, fgeo);
+  // Um: every envelope part's U × area (+ the thermal-bridge allowance on the opaque parts) ÷ the envelope area.
+  const a = q.areas;
+  const tb = 1 + THERMAL_BRIDGE_ALLOWANCE;
+  const ua = (v.u.wall * a.walls + v.u.roof * a.roof + v.u.floor * a.ground) * tb + v.u.win * a.windows;
+  const envelope = a.walls + a.roof + a.ground + a.windows;
+  const um = envelope > 0 ? ua / envelope : 0;
+  const umLimit = b.use === "bostad_enfamilj" && b.floors <= 1 ? BFS_UM_LIMIT_ONE_STOREY_HOUSE : BFS_UM_LIMIT[category];
+  // Pel (indicative): district heating draws no electric heating power; a heat pump
+  // draws the design heat load ÷ its efficiency (seasonal SPF used for the design day).
+  const pel = isDh ? 0 : ((c.peak_heating_kw ?? 0) * 1000 / sys.spf.base) / atemp;
+  const pelLimit = bfsPelLimit(category, atemp, fgeo);
+  return {
+    buildingId: b.id, category, atempM2: atemp, etal, requirement, zeroEmissionLimit, meetsEtal: etal <= requirement + 1e-9,
+    // No fossil fuel on site (every heating option here is district heating or a heat pump), and signal-responsive
+    // controls are required for new homes (2 kap. 7 §) - assumed met for every new building designed to the rules.
+    energyClass: bfsClass(category, etal, fgeo, { fossilOnSite: false, respondsToSignals: true }),
+    um, umLimit, meetsUm: um <= umLimit + 1e-9, pel, pelLimit, meetsPel: pel <= pelLimit + 1e-9,
+  };
+}
+
 /* ── One design option across all buildings ───────────────────────────────── */
 export interface VariantSummary {
   variant: NewDevVariant;
@@ -371,6 +451,13 @@ export interface VariantSummary {
   simulated: boolean;                     // every building has a result
   epKwhM2: number | null;                 // Atemp-weighted
   meetsBbr: boolean | null;
+  /** BFS 2026:9 / 2026:10, per building and for the whole option (Atemp-weighted E-tal). */
+  bfs: BfsPerformance[];
+  etal: number | null;
+  /** Every building meets the E-tal, Um and Pel limits (null = not simulated with category-typical use). */
+  meetsBfs: boolean | null;
+  /** The option's class: the worst of its buildings' classes. */
+  energyClass: BfsClass | null;
   costSekYr: number; carbonKgYr: number;
   lifeCycleKg: number | null;             // A1–A5 + B6 over the study period
   heatingCapexSek: number;
@@ -384,6 +471,7 @@ export function summarise(buildings: NewDevBuilding[], v: NewDevVariant, sims: N
   let emb = { ...ZERO }, bta = 0, atemp = 0;
   const byEl = Object.fromEntries(Object.keys(ELEMENT_LABEL).map((k) => [k, { ...ZERO }])) as Record<ElementKey, StageCarbon>;
   const ops: OperationalResult[] = [];
+  const bfs: BfsPerformance[] = [];
   let simulated = buildings.length > 0;
   let meets = true;
   for (const b of buildings) {
@@ -397,14 +485,22 @@ export function summarise(buildings: NewDevBuilding[], v: NewDevVariant, sims: N
     ops.push(o);
     atemp += o.atempM2;
     if (o.epLimit != null && o.epKwhM2 > o.epLimit) meets = false;
+    const p = bfsPerformance(b, v, s, fgeo);
+    if (p) bfs.push(p);
   }
   const ep = atemp > 0 ? ops.reduce((a, o) => a + o.epKwhM2 * o.atempM2, 0) / atemp : null;
+  const bfsComplete = simulated && bfs.length === buildings.length;
+  const bfsAtemp = bfs.reduce((a, p) => a + p.atempM2, 0);
+  const order: BfsClass[] = ["A0", "A", "B", "C", "D", "E", "F", "G"];
   const cost = ops.reduce((a, o) => a + o.costSekYr, 0);
   const carbon = ops.reduce((a, o) => a + o.carbonKgYr, 0);
   return {
     variant: v, btaM2: bta, atempM2: atemp || bta * ATEMP_PER_BTA,
     embodied: emb, embodiedByElement: byEl, embodiedPerBta: bta > 0 ? stageTotal(emb) / bta : 0,
     operational: ops, simulated, epKwhM2: ep, meetsBbr: simulated ? meets : null,
+    bfs, etal: bfsComplete && bfsAtemp > 0 ? bfs.reduce((a, p) => a + p.etal * p.atempM2, 0) / bfsAtemp : null,
+    meetsBfs: bfsComplete ? bfs.every((p) => p.meetsEtal && p.meetsUm && p.meetsPel) : null,
+    energyClass: bfsComplete && bfs.length ? bfs.map((p) => p.energyClass).sort((x, y) => order.indexOf(y) - order.indexOf(x))[0]! : null,
     costSekYr: cost, carbonKgYr: carbon,
     lifeCycleKg: simulated ? stageTotal(emb) + carbon * STUDY_PERIOD_YR : null,
     heatingCapexSek: ops.reduce((a, o) => a + o.heatingCapexSek, 0),
@@ -417,7 +513,7 @@ export function summarise(buildings: NewDevBuilding[], v: NewDevVariant, sims: N
 /** Signature of everything the simulation depends on, so Step 3 knows when its
  *  results are out of date (outline, floors, use, fabric, ventilation). */
 export function simInputSig(buildings: NewDevBuilding[], variants: NewDevVariant[]): string {
-  return JSON.stringify([
+  return JSON.stringify(["bfs2026-v1",        // results now include the category-typical run (2026-12-03)
     buildings.map((b) => [b.id, b.ring, b.floors, b.floorHeightM, b.use, modelHeatedM2(b), modelWwrByOrientation(b) ?? null]),
     variants.map((v) => [v.id, v.u, v.wwr, v.infiltrationAch, v.ventilationAch, effectiveHeatRecovery(v)]),
   ]);

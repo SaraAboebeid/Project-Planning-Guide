@@ -92,6 +92,14 @@ export interface DesignImportOutline {
   zref?: number;
 }
 export interface DesignZone { name: string; kind: string; floor: number | null; attic: boolean; m2: number; ring: [number, number][]; z0: number; z1: number }
+/** Inside the building (Rhino model v6, 2026-12-03): walls, doors, stairs, lifts, fittings as
+ *  plan outline + height range (model metres; heights from the ground floor). A stair flight also
+ *  has the direction it climbs (`up`) and the level of its first step (`zs`). */
+export interface DesignInterior {
+  k: "wall" | "party" | "door" | "flight" | "landing" | "stairrail" | "lift" | "liftcar" | "shaft" | "kitchen" | "storage";
+  ring: [number, number][]; z0: number; z1: number; floor: number | null; attic: boolean;
+  up?: [number, number]; zs?: number;
+}
 export interface DesignWindow { line: [[number, number], [number, number]]; z0: number; z1: number; door: boolean; attic: boolean }
 
 /** One zone's results from the per-apartment EnergyPlus simulation (backend/newdev_multizone.py). */

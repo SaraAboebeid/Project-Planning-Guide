@@ -19,7 +19,8 @@ import { quantities, summarise, simInputSig, effectiveHeatRecovery, heatingIdOf,
 import { setWizardCanNext, setWizardNextError } from "@planner/components/wizardNav";
 import { useT } from "@planner/i18n";
 import { useNewDev, StepHeader, Card, SectionTitle, Notice, NumField, Provisional, fmt, th, td, tdNum } from "./shared";
-import UnitsPanel from "./UnitsPanel";
+import AnalysisPanel from "./AnalysisPanel";
+import { forwardVariants, useFgeo, useNewDevSim, RulesBar, ComplianceTable, RulesNote, ClassBadge } from "./energyRules";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -27,46 +28,12 @@ export default function NewDevEnergy() {
   const t = useT();
   const city = useWizardStore((s) => s.project.city);
   const [nd, update] = useNewDev();
-  const { buildings, variants, sim, fgeo } = nd;
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const sig = useMemo(() => simInputSig(buildings, variants), [buildings, variants]);
-  const fresh = !!sim && sim.inputSig === sig;
-
-  const run = useCallback(async () => {
-    if (!buildings.length || !variants.length) return;
-    setRunning(true); setError(null);
-    try {
-      const r = await api.newDevSimulate({
-        city_id: seCityId(city),
-        buildings: buildings.map((b) => ({
-          id: b.id, ring: b.ring, floors: b.floors, floor_height_m: b.floorHeightM, use_cat: b.use,
-          atemp_m2: quantities(b, { wwr: 0.2 }).atempM2,
-          // A design model's own glazing per façade (its windows), else the option's share.
-          ...(modelWwrByOrientation(b) ? { wwr_by_orientation: modelWwrByOrientation(b) } : {}),
-        })),
-        // Thermal-bridge allowance on the opaque parts (windows' U already includes the frame).
-        variants: variants.map((v) => ({
-          id: v.id, u_wall: v.u.wall * (1 + THERMAL_BRIDGE_ALLOWANCE), u_roof: v.u.roof * (1 + THERMAL_BRIDGE_ALLOWANCE),
-          u_floor: v.u.floor * (1 + THERMAL_BRIDGE_ALLOWANCE), u_win: v.u.win, wwr: v.wwr,
-          // Only balanced ventilation recovers heat (exhaust-only and exhaust-air heat pump: 0).
-          infiltration_ach: v.infiltrationAch, ventilation_ach: v.ventilationAch, heat_recovery: effectiveHeatRecovery(v),
-        })),
-      });
-      update({ sim: { at: new Date().toISOString(), inputSig: sig, epw: r.epw, seconds: r.seconds, results: r.results } });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setRunning(false);
-    }
-  }, [buildings, variants, city, sig, update]);
-
-  // Simulate on arrival when there is nothing (or nothing current) to show.
-  useEffect(() => {
-    if (!fresh && !running && buildings.length && variants.length) void run();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig]);
+  const { buildings, sim } = nd;
+  // Every option is simulated (Step 2 compares them all); this step shows the ones taken forward.
+  const variants = forwardVariants(nd.variants);
+  const { fgeo, kommun } = useFgeo(city, nd.fgeo);
+  const rules = nd.rules ?? "bfs2026";
+  const { fresh, run, running, error } = useNewDevSim(nd, update, city, nd.variants, { auto: true });
 
   useEffect(() => {
     const msg = running ? t("Wait for the simulation to finish.") : !fresh ? t("Run the energy simulation to continue.") : null;
@@ -94,8 +61,8 @@ export default function NewDevEnergy() {
       <StepHeader step={3} title="Energy Performance"
         intro="Each building is simulated hour by hour for a typical year under every design option, with the city's weather. The heating system then turns the heat the building needs into the energy it buys, and that is checked against the building regulations' energy requirement." />
 
-      {/* Apartment by apartment: the detailed EnergyPlus model (2026-12-02). */}
-      <UnitsPanel nd={nd} update={update} cityId={seCityId(city)} />
+      {/* Apartment by apartment: heating demand, sun hours, solar radiation, daylight - one window (2026-12-03). */}
+      <AnalysisPanel nd={nd} update={update} cityId={seCityId(city)} />
 
       <Card>
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -106,13 +73,12 @@ export default function NewDevEnergy() {
             {running ? t("Simulating…") : fresh ? t("Simulate again") : t("Run simulation")}
           </button>
           <span style={{ fontSize: 12.5, color: "rgba(22,33,31,0.68)" }}>
-            {running ? t("{n} runs ({b} buildings × {v} options)", { n: buildings.length * variants.length, b: buildings.length, v: variants.length })
+            {running ? t("{n} runs ({b} buildings × {v} options)", { n: buildings.length * nd.variants.length, b: buildings.length, v: nd.variants.length })
               : fresh ? t("EPSM RC model · weather {epw} · {s} s", { epw: sim!.epw.replace(/_TMYx.*$/, "").replace(/_/g, " "), s: sim!.seconds })
               : sim ? t("The buildings or options changed since the last run.") : t("Not simulated yet.")}
           </span>
           <div style={{ marginLeft: "auto" }}>
-            <NumField label={t("Geographic factor (Fgeo)")} value={fgeo} step={0.1} min={0.8} max={2} width={150}
-              onChange={(x) => update({ fgeo: x })} />
+            <RulesBar rules={rules} setRules={(r) => update({ rules: r })} fgeo={fgeo} kommun={kommun} />
           </div>
         </div>
         {error && <div style={{ marginTop: 10 }}><Notice tone="error">{t("The simulation failed: {error}", { error })}</Notice></div>}
@@ -121,6 +87,12 @@ export default function NewDevEnergy() {
 
       {fresh && (
         <>
+          <Card>
+            <SectionTitle>{t("Energy rules")}</SectionTitle>
+            <ComplianceTable summaries={summaries} rules={rules} />
+            <RulesNote rules={rules} uses={uses} />
+          </Card>
+
           <Card>
             <SectionTitle>{t("Energy by design option")}</SectionTitle>
             <div style={{ overflowX: "auto" }}>
@@ -132,8 +104,6 @@ export default function NewDevEnergy() {
                   <th style={{ ...th, textAlign: "right" }}>{t("Hot water")}</th>
                   <th style={{ ...th, textAlign: "right" }}>{t("District heating bought")}</th>
                   <th style={{ ...th, textAlign: "right" }}>{t("Electricity bought")}</th>
-                  <th style={{ ...th, textAlign: "right" }}>{t("Primary energy number")}</th>
-                  <th style={th}>{t("Regulation")}</th>
                   <th style={{ ...th, textAlign: "right" }}>{t("Peak heat")}</th>
                 </tr></thead>
                 <tbody>
@@ -149,10 +119,6 @@ export default function NewDevEnergy() {
                         <td style={tdNum}>{fmt(sum((o) => o.dhwNeedKwh) / a, 1)}</td>
                         <td style={tdNum}>{fmt(sum((o) => o.delivered.district_heating) / a, 1)}</td>
                         <td style={tdNum}>{fmt(sum((o) => o.delivered.electricity) / a, 1)}</td>
-                        <td style={{ ...tdNum, fontWeight: 700 }}>{fmt(s.epKwhM2, 0)}</td>
-                        <td style={td}>{s.meetsBbr == null ? "—" : s.meetsBbr
-                          ? <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "#2FB477" }}><CheckCircle2 size={14} /> {t("Meets BBR")}</span>
-                          : <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "#E2483B" }}><XCircle size={14} /> {t("Above the limit")}</span>}</td>
                         <td style={tdNum}>{fmt(sum((o) => o.peakKw), 0)} kW</td>
                       </tr>
                     );
@@ -161,9 +127,8 @@ export default function NewDevEnergy() {
               </table>
             </div>
             <p style={{ fontSize: 11.5, color: "rgba(22,33,31,0.58)", margin: "10px 0 0", lineHeight: 1.55 }}>
-              {t("kWh per m² heated floor area (Atemp) per year. The primary energy number weights bought electricity 1.8 and district heating 0.7, as BBR does; household electricity is not part of it. Limits for this project: {l}.",
-                { l: uses.map((u) => `${t(BBR_EP_LIMIT[u]?.label ?? u)} ${BBR_EP_LIMIT[u]?.limit ?? "—"}`).join(", ") })}{" "}
-              {t(BBR_SOURCE)}{" "}{t(BUILDING_SERVICES_NOTE)}{" "}{t(THERMAL_BRIDGE_NOTE)} <Provisional />
+              {t("kWh per m² heated floor area (Atemp) per year, with the Swedish standard user values (Sveby) - what the building is expected to use. The energy rules above use Boverket's standard use for the building type instead.")}{" "}
+              {t(BUILDING_SERVICES_NOTE)}{" "}{t(THERMAL_BRIDGE_NOTE)} <Provisional />
             </p>
           </Card>
 
@@ -186,7 +151,7 @@ export default function NewDevEnergy() {
 
           {buildings.length > 1 && (
             <Card>
-              <SectionTitle>{t("Primary energy number per building")}</SectionTitle>
+              <SectionTitle>{rules === "bfs2026" ? t("Energy performance number and class per building") : t("Primary energy number per building")}</SectionTitle>
               <div style={{ overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse" }}>
                   <thead><tr>
@@ -198,6 +163,14 @@ export default function NewDevEnergy() {
                       <tr key={b.id}>
                         <td style={td}>{b.name}</td>
                         {summaries.map((s) => {
+                          if (rules === "bfs2026") {
+                            const p = s.bfs.find((x) => x.buildingId === b.id);
+                            return (
+                              <td key={s.variant.id} style={{ ...tdNum, color: p && !p.meetsEtal ? "var(--bad)" : tdNum.color }}>
+                                {p ? <span style={{ display: "inline-flex", gap: 6, alignItems: "center", justifyContent: "flex-end" }}>{fmt(p.etal, 1)} <ClassBadge cls={p.energyClass} size={11} /></span> : "—"}
+                              </td>
+                            );
+                          }
                           const o = s.operational.find((x) => x.buildingId === b.id);
                           const over = o && o.epLimit != null && o.epKwhM2 > o.epLimit;
                           return <td key={s.variant.id} style={{ ...tdNum, color: over ? "#E2483B" : tdNum.color }}>{o ? fmt(o.epKwhM2) : "—"}</td>;

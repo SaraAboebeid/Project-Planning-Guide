@@ -18,8 +18,9 @@ import { defaultVariants as plannerDefaults } from "@planner/pages/newdev/shared
  *  vision deficiency and normal-vision separation on this light surface (the
  *  planner's purple/blue pair failed both). Options are coloured by their order,
  *  so A, B, C read the same in every step and chart. */
-export const VARIANT_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#6250d6"];
-export const defaultVariants = () => plannerDefaults().map((v, i) => ({ ...v, color: VARIANT_COLORS[i % VARIANT_COLORS.length]! }));
+export const VARIANT_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"];   // 8 slots, validated 2026-12-03
+/** The three fixed reference options (A, B, C): editing one makes the user's own copy. */
+export const defaultVariants = () => plannerDefaults().map((v, i) => ({ ...v, color: VARIANT_COLORS[i % VARIANT_COLORS.length]!, reference: true }));
 /** Recoloured options when any is off the palette order, else null. */
 export function recolorVariants<T extends { color: string }>(vs: T[]): T[] | null {
   return vs.some((v, i) => v.color !== VARIANT_COLORS[i % VARIANT_COLORS.length])
@@ -65,18 +66,21 @@ export const inputStyle: CSSProperties = {
   fontFamily: "inherit",
 };
 
-export function NumField({ label, value, onChange, step = 0.01, min, max, suffix, width = 92, disabled, title }: {
+export function NumField({ label, value, onChange, step = 0.01, min, max, suffix, width = 92, disabled, title, compact }: {
   label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; suffix?: string; width?: number;
   disabled?: boolean; title?: string;
+  /** Smaller label and box, for dense forms. */
+  compact?: boolean;
 }) {
   return (
-    <label title={title} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11.5, color: "var(--muted)", width }}>
+    <label title={title} style={{ display: "flex", flexDirection: "column", gap: compact ? 1 : 4, fontSize: compact ? 10.5 : 11.5, color: "var(--muted)", width }}>
       <span style={{ whiteSpace: "nowrap" }}>{label}</span>
-      <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+      <span style={{ display: "flex", alignItems: "center", gap: 3 }}>
         <input type="number" value={Number.isFinite(value) ? value : ""} step={step} min={min} max={max} disabled={disabled}
           onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) onChange(v); }}
-          style={{ ...inputStyle, padding: "6px 8px", ...(disabled ? { background: "rgba(31,92,75,0.07)", color: "var(--accent)", fontWeight: 600 } : {}) }} />
-        {suffix && <span style={{ fontSize: 11.5, color: "var(--muted)" }}>{suffix}</span>}
+          style={{ ...inputStyle, padding: compact ? "2px 5px" : "6px 8px", ...(compact ? { fontSize: 12.5 } : {}),
+            ...(disabled ? { background: "rgba(31,92,75,0.07)", color: "var(--accent)", fontWeight: 600 } : {}) }} />
+        {suffix && <span style={{ fontSize: compact ? 10.5 : 11.5, color: "var(--muted)" }}>{suffix}</span>}
       </span>
     </label>
   );

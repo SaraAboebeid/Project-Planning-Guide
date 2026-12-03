@@ -124,7 +124,15 @@ export interface AssemblyLayerSpec {
   thicknessMm: number;
   /** Insulation laid between studs / joists (c/c 600). */
   studs?: boolean;
+  /** The product's own thermal conductivity (W/mK), when it differs from the material's (2026-12-03:
+   *  a Wikells product such as "stenullsskiva 36" → 0.036). */
+  lambda?: number;
+  /** The Wikells product this layer is (Framtiden): its family name and the register row of the chosen
+   *  thickness. materialId stays the generic material it is (carbon from Boverket, look in 3D). */
+  wikells?: { family: string; row: number; name: string };
 }
+/** A layer's thermal conductivity: the product's own, else the material's. */
+export const layerLambda = (l: AssemblyLayerSpec) => l.lambda ?? NEW_LAYER_BY_ID[l.materialId]?.lambda ?? null;
 
 /** Timber share of a layer "between studs": studs, noggings and plates in a wall,
  *  joists in a roof or floor (typical c/c 600; provisional). */
@@ -187,9 +195,10 @@ export function assemblyFigures(layers: AssemblyLayerSpec[], part: AssemblyPart,
     if (!m) return { r: 0, kgM2: 0, co2M2: 0, ignored: true };
     const ignored = ventIdx >= 0 && i <= ventIdx;
     let r = 0;
-    if (!ignored && m.lambda) {
+    const lam = l.lambda ?? m.lambda;
+    if (!ignored && lam) {
       const d = l.thicknessMm / 1000;
-      r = d / m.lambda;
+      r = d / lam;
       if (l.studs && m.studs) {
         const f = STUD_FRACTION[part];
         r = 1 / ((1 - f) / r + f / (d / TIMBER_LAMBDA));
@@ -252,6 +261,11 @@ export const ASSEMBLY_PRESETS: AssemblyPreset[] = [
     layers: [L("render", 15), L("aac", 365), L("render", 10)] },
   { id: "r_attic", part: "roof", frames: ["timber_frame"], label: "Cold attic, blown wool on joists",
     layers: [L("gw_blown", 250), L("gw_blown", 220, true), L("gypsum", 13)] },
+  // Attic floors under a cold, ventilated attic (the insulated "roof" of a pitched-roof block).
+  { id: "r_attic_concrete", part: "roof", frames: [], label: "Attic floor: blown wool on a concrete slab",
+    layers: [L("gw_blown", 400), L("concrete", 220)] },
+  { id: "r_attic_clt", part: "roof", frames: [], label: "Attic floor: blown wool on a CLT slab",
+    layers: [L("gw_blown", 400), L("clt", 200), L("gypsum", 13)] },
   { id: "r_concrete", part: "roof", frames: ["concrete"], label: "Flat concrete roof, stone wool",
     layers: [L("membrane", 8), L("sw_roof", 300), L("concrete", 220)] },
   { id: "r_clt", part: "roof", frames: ["clt"], label: "CLT roof slab, stone wool",
@@ -263,8 +277,12 @@ export const ASSEMBLY_PRESETS: AssemblyPreset[] = [
 ];
 
 /** The frame's usual build-up for a part, insulation sized to the option's U-value. */
-export function typicalAssembly(frameId: string, part: AssemblyPart, u: number, groundBPrime?: number): AssemblyLayerSpec[] {
-  const p = ASSEMBLY_PRESETS.find((x) => x.part === part && x.frames.includes(frameId)) ?? ASSEMBLY_PRESETS.find((x) => x.part === part)!;
+export function typicalAssembly(frameId: string, part: AssemblyPart, u: number, groundBPrime?: number, coldAttic = false): AssemblyLayerSpec[] {
+  // Under a cold attic the insulated part is the attic floor, not a roof (no roofing felt).
+  const attic = coldAttic && part === "roof"
+    ? ASSEMBLY_PRESETS.find((x) => x.id === (frameId === "concrete" ? "r_attic_concrete" : frameId === "clt" ? "r_attic_clt" : "r_attic"))
+    : undefined;
+  const p = attic ?? ASSEMBLY_PRESETS.find((x) => x.part === part && x.frames.includes(frameId)) ?? ASSEMBLY_PRESETS.find((x) => x.part === part)!;
   return sizeForU(p.layers, part, u, { groundBPrime })?.layers ?? p.layers;
 }
 
@@ -286,12 +304,13 @@ export function energyPlusLayers(layers: AssemblyLayerSpec[], part: AssemblyPart
   const out: [string, number, number, number, number][] = [];
   layers.forEach((l, i) => {
     const m = NEW_LAYER_BY_ID[l.materialId];
-    if (!m || i <= ventIdx || !m.lambda || l.thicknessMm <= 0) return;
+    const lam = l.lambda ?? m?.lambda;
+    if (!m || i <= ventIdx || !lam || l.thicknessMm <= 0) return;
     const d = l.thicknessMm / 1000;
-    let k = m.lambda, rho = m.densityKgM3, cp = SPECIFIC_HEAT[m.id] ?? 1000;
+    let k = lam, rho = m.densityKgM3, cp = SPECIFIC_HEAT[m.id] ?? 1000;
     if (l.studs && m.studs) {
       const f = STUD_FRACTION[part];
-      const r = 1 / ((1 - f) / (d / m.lambda) + f / (d / TIMBER_LAMBDA));
+      const r = 1 / ((1 - f) / (d / lam) + f / (d / TIMBER_LAMBDA));
       k = d / r;
       rho = (1 - f) * m.densityKgM3 + f * 455;
       cp = ((1 - f) * m.densityKgM3 * cp + f * 455 * 1600) / rho;

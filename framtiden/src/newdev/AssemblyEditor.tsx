@@ -2,12 +2,14 @@
    outside layer first, with a to-scale section drawing, each layer's share of
    the U-value and of the carbon, and a button that sizes the insulation to a
    target U-value (2026-12-02). */
-import { useState } from "react";
-import { ArrowUp, ArrowDown, Trash2, Plus, Target, RotateCcw, Info, X } from "lucide-react";
+import { MATERIAL_INFO } from "./materialInfo";
+import { NON_WIKELLS_KEPT, asWikells, defaultFamily, familyIndex, toWikellsLayers, priceOf, useLayerPrices, useWikellsProducts, type WkFamily } from "./layerPrices";
+import { useMemo, useState } from "react";
+import { ArrowUp, ArrowDown, Trash2, Plus, RotateCcw, Info, X, Save } from "lucide-react";
 import { useT } from "@planner/i18n";
 import {
   NEW_LAYER_MATERIALS, NEW_LAYER_BY_ID, ASSEMBLY_PRESETS, STUD_FRACTION, assemblyFigures, sizeForU,
-  type AssemblyLayerSpec, type AssemblyPart, type LayerKind,
+  layerLambda, type AssemblyLayerSpec, type AssemblyPart, type LayerKind,
 } from "@planner/utils/newDevAssemblies";
 import { inputStyle, fmt } from "./shared";
 
@@ -28,6 +30,10 @@ export interface AssemblyEditorProps {
   frameId: string;
   onChange: (layers: AssemblyLayerSpec[]) => void;
   onReset: () => void;
+  /** Edits not yet saved to the option. */
+  dirty: boolean;
+  onSave: () => void;
+  onDiscard: () => void;
 }
 
 export default function AssemblyEditor(p: AssemblyEditorProps) {
@@ -35,6 +41,7 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
   const [hover, setHover] = useState<number | null>(null);
   const [target, setTarget] = useState<number | null>(null);
   const [help, setHelp] = useState(false);
+  const [about, setAbout] = useState<number | null>(null);   // the layer whose material is explained
   const opts = { climateConcrete: p.climateConcrete, groundBPrime: p.groundBPrime };
   const fig = assemblyFigures(p.layers, p.part, opts);
   const goal = target ?? p.targetU;
@@ -47,23 +54,75 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
   const outsideLabel = p.part === "roof" ? t("Outside (top)") : p.part === "floor" ? t("Ground") : t("Outside");
   const insideLabel = p.part === "roof" ? t("Inside (ceiling)") : p.part === "floor" ? t("Inside (floor)") : t("Inside");
   const uOk = fig.u != null && fig.u <= p.targetU + 1e-6;
+  // Wikells prices per layer (server's material register), and the build-up's cost per m².
+  const wk = useLayerPrices();
+  // The Wikells products as the material list (2026-12-03): families with the thicknesses Wikells sells.
+  const prod = useWikellsProducts();
+  const fams = useMemo(() => familyIndex(prod), [prod]);
+  const [q, setQ] = useState("");
+  const famOf = (l: AssemblyLayerSpec): WkFamily | undefined => (l.wikells ? fams.get(l.wikells.family) : undefined);
+  const prices = p.layers.map((l) => {
+    if (l.thicknessMm <= 0) return null;
+    const f = famOf(l);
+    const o = f?.options.find((x) => Math.abs(x.t - l.thicknessMm) < 0.5);
+    if (o) return { sek: o.cost, approx: false, basis: o.name };
+    return priceOf(wk, l.materialId, l.thicknessMm);
+  });
+  const convertible = p.layers.some((l) => !l.wikells && defaultFamily(prod, l.materialId));
+  // Each general layer becomes the Wikells product of its kind; a layer thicker than any single
+  // product becomes two or three boards of it (so the U-value stays where it was).
+  const switchAll = () => p.onChange(toWikellsLayers(p.layers, prod));
+  const pick = (i: number, value: string) => {
+    const l = p.layers[i]!;
+    if (value.startsWith("wk:")) {
+      const f = fams.get(value.slice(3)); if (!f) return;
+      const nm = NEW_LAYER_BY_ID[f.base];
+      p.onChange(p.layers.map((x, k) => (k === i ? { ...asWikells(x, f), studs: nm?.studs ? x.studs : undefined } : x)));
+    } else {
+      const nm = NEW_LAYER_BY_ID[value.slice(4)]; if (!nm) return;
+      p.onChange(p.layers.map((x, k) => (k === i ? { materialId: nm.id, thicknessMm: Math.min(nm.maxMm, Math.max(nm.minMm, l.thicknessMm)), studs: nm.studs ? l.studs : undefined } : x)));
+    }
+  };
+  /** The material list: Wikells products by Wikells' categories (filtered by the search), then our general materials. */
+  const materialOptions = (current?: string) => {
+    const ql = q.trim().toLowerCase();
+    return (<>
+      {(prod?.categories ?? []).map((c) => {
+        const fs = c.families.filter((f) => !ql || f.family.toLowerCase().includes(ql) || `wk:${f.family}` === current);
+        return fs.length ? (
+          <optgroup key={c.name} label={`Wikells · ${t(c.name)}`}>
+            {fs.map((f) => <option key={c.name + f.family} value={`wk:${f.family}`}>{f.family}{f.lambda ? ` (λ ${f.lambda})` : ""} · {f.options.length > 1 ? `${f.options[0]!.t}-${f.options[f.options.length - 1]!.t} mm` : `${f.options[0]!.t} mm`}</option>)}
+          </optgroup>
+        ) : null;
+      })}
+      {/* Everything is a Wikells product except the ventilated air gap. */}
+      {KINDS.map((k) => {
+        const ms = NEW_LAYER_MATERIALS.filter((x) => x.kind === k && (`gen:${x.id}` === current
+          || (NON_WIKELLS_KEPT.has(x.id) && (!ql || t(x.label).toLowerCase().includes(ql)))));
+        return ms.length ? (
+          <optgroup key={k} label={`${t("Not in Wikells")} · ${t(KIND_LABEL[k])}`}>
+            {ms.map((x) => <option key={x.id} value={`gen:${x.id}`}>{t(x.label)}{prod?.available && defaultFamily(prod, x.id) ? ` (${t("general - pick a Wikells product")})` : ""}</option>)}
+          </optgroup>
+        ) : null;
+      })}
+    </>);
+  };
+  const priced = p.layers.filter((l, i) => l.thicknessMm > 0 && prices[i]).length, used = p.layers.filter((l) => l.thicknessMm > 0).length;
+  const costM2 = prices.reduce((a, x) => a + (x?.sek ?? 0), 0);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <Section layers={p.layers} part={p.part} hover={hover} setHover={setHover} outside={outsideLabel} inside={insideLabel} />
 
       {/* Totals */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6 }}>
         <Stat label={t("U-value")} value={fig.u != null ? fig.u.toFixed(3) : "—"} unit="W/m²K"
           tone={uOk ? "good" : "warn"} sub={t("level asks {u}", { u: p.targetU.toFixed(2) })} />
         <Stat label={t("Thickness")} value={fmt(fig.thicknessMm)} unit="mm" />
         <Stat label={t("Embodied carbon")} value={fmt(fig.co2M2, 1)} unit="kg CO₂e/m²" sub="A1–A5" />
+        <Stat label={t("Cost")} value={wk?.available && priced ? fmt(costM2) : "—"} unit="SEK/m²"
+          sub={!wk?.available ? t("prices not installed") : priced < used ? t("{p} of {n} layers priced", { p: priced, n: used }) : "Wikells"} />
       </div>
-      {!p.isCustom && (
-        <div style={{ fontSize: 12, color: "var(--muted)", background: "rgba(31,92,75,0.06)", padding: "7px 9px", borderRadius: 5, lineHeight: 1.45 }}>
-          {t("This is the frame's typical build-up, sized to the option's U-value. Change any layer and it becomes this option's own build-up: its U-value then goes to the energy simulation and its layers to the carbon count.")}
-        </div>
-      )}
 
       {/* What "conducts" and "insulates" mean (opened from the ⓘ on any layer). */}
       {help && (
@@ -101,20 +160,28 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
                 borderTop: "1px solid var(--line)", background: hover === i ? "rgba(31,92,75,0.06)" : undefined, opacity: lf?.ignored ? 0.72 : 1 }}>
               <span style={{ width: 12, height: 26, borderRadius: 2, background: m?.color ?? "#ccc", border: "1px solid rgba(0,0,0,0.15)" }} />
               <div style={{ minWidth: 0 }}>
-                <select value={l.materialId} onChange={(e) => {
-                  const nm = NEW_LAYER_BY_ID[e.target.value]!;
-                  set(i, { materialId: nm.id, thicknessMm: Math.min(nm.maxMm, Math.max(nm.minMm, l.thicknessMm)), studs: nm.studs ? l.studs : undefined });
-                }} style={{ ...inputStyle, padding: "4px 6px", fontSize: 12.5, width: "100%" }}>
-                  {KINDS.map((k) => (
-                    <optgroup key={k} label={t(KIND_LABEL[k])}>
-                      {NEW_LAYER_MATERIALS.filter((x) => x.kind === k).map((x) => <option key={x.id} value={x.id}>{t(x.label)}</option>)}
-                    </optgroup>
-                  ))}
+                <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                <select value={l.wikells ? `wk:${l.wikells.family}` : `gen:${l.materialId}`}
+                  title={`${l.wikells ? `Wikells: ${l.wikells.name} · ` : ""}${MATERIAL_INFO[l.materialId] ? t(MATERIAL_INFO[l.materialId]!) : ""}`}
+                  onChange={(e) => pick(i, e.target.value)} style={{ ...inputStyle, padding: "4px 6px", fontSize: 12.5, width: "100%" }}>
+                  {materialOptions(l.wikells ? `wk:${l.wikells.family}` : `gen:${l.materialId}`)}
                 </select>
+                {MATERIAL_INFO[l.materialId] && (
+                  <button onClick={() => setAbout((a) => (a === i ? null : i))} title={t("What is this material?")} aria-label={t("What is this material?")}
+                    style={{ border: 0, background: "none", padding: 0, cursor: "pointer", color: about === i ? "var(--accent)" : "var(--muted)", display: "inline-flex" }}>
+                    <Info size={14} />
+                  </button>
+                )}
+                </div>
+                {about === i && MATERIAL_INFO[l.materialId] && (
+                  <div style={{ fontSize: 11.5, lineHeight: 1.45, color: "var(--ink-2)", background: "rgba(31,92,75,0.06)", padding: "5px 7px", marginTop: 4 }}>
+                    {t(MATERIAL_INFO[l.materialId]!)}
+                  </div>
+                )}
                 <div style={{ display: "flex", gap: 10, fontSize: 11, color: "var(--muted)", marginTop: 3, flexWrap: "wrap" }}>
-                  {m?.lambda != null && (
+                  {layerLambda(l) != null && (
                     <span title={t("Thermal conductivity (W/m·K): how easily heat passes through the material. Lower insulates better.")}>
-                      {t("conducts {v}", { v: m.lambda })}</span>
+                      {t("conducts {v}", { v: layerLambda(l)! })}</span>
                   )}
                   <span title={t("Thermal resistance of this layer (m²K/W) = thickness ÷ conductivity, and its share of all the insulating the build-up does. Higher insulates better.")}>
                     {lf?.ignored ? t("outside the air gap - no U-value")
@@ -124,6 +191,10 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
                     <Info size={13} />
                   </button>
                   <span>{fmt(lf?.co2M2 ?? 0, 1)} kg CO₂e/m²</span>
+                  {wk?.available && (prices[i]
+                    ? <span title={`${t("Wikells")}: ${prices[i]!.basis}${prices[i]!.approx ? ` - ${t("interpolated to this thickness")}` : ""}${prices[i]!.note ? ` - ${t(prices[i]!.note!)}` : ""}`}
+                        style={{ color: "var(--ink-2)" }}>{prices[i]!.approx ? "≈ " : ""}{fmt(prices[i]!.sek)} SEK/m²</span>
+                    : <span title={wk.materials[l.materialId]?.note ? t(wk.materials[l.materialId]!.note!) : t("No matching Wikells article")}>{t("price not available")}</span>)}
                   {m?.studs && (
                     <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}
                       title={t("Insulation between studs or joists at 600 mm centres: {p} % of the layer is timber, which leaks more heat.", { p: Math.round(STUD_FRACTION[p.part] * 100) })}>
@@ -133,6 +204,17 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
                   )}
                 </div>
               </div>
+              {famOf(l) ? (
+                <div>
+                  <select value={l.thicknessMm} onChange={(e) => {
+                    const o = famOf(l)!.options.find((x) => x.t === Number(e.target.value)); if (!o) return;
+                    set(i, { thicknessMm: o.t, wikells: { family: l.wikells!.family, row: o.row, name: o.name } });
+                  }} style={{ ...inputStyle, padding: "4px 6px", fontSize: 12.5, width: "100%" }} title={t("The thicknesses Wikells sells this product in")}>
+                    {famOf(l)!.options.map((o) => <option key={o.t} value={o.t}>{o.t} mm · {fmt(o.cost)} kr</option>)}
+                  </select>
+                  <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>{t("{n} thicknesses", { n: famOf(l)!.options.length })}</div>
+                </div>
+              ) : (
               <div>
                 <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
                   <input type="number" value={l.thicknessMm} min={m?.minMm} max={m?.maxMm} step={m && m.maxMm <= 50 ? 1 : 5}
@@ -143,6 +225,7 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
                 <input type="range" min={m?.minMm ?? 0} max={m?.maxMm ?? 500} step={m && m.maxMm <= 50 ? 1 : 5} value={l.thicknessMm}
                   onChange={(e) => set(i, { thicknessMm: Number(e.target.value) })} style={{ width: "100%", accentColor: "#1f5c4b" }} />
               </div>
+              )}
               <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
                 <IconBtn title={t("Move out")} onClick={() => move(i, -1)} disabled={i === 0}><ArrowUp size={13} /></IconBtn>
                 <IconBtn title={t("Move in")} onClick={() => move(i, 1)} disabled={i === p.layers.length - 1}><ArrowDown size={13} /></IconBtn>
@@ -154,6 +237,15 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
         <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: "var(--muted)", padding: "5px 9px", background: "rgba(22,33,31,0.03)", borderTop: "1px solid var(--line)" }}>
           ↓ {insideLabel}
         </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 9px", borderTop: "1px solid var(--line)", fontSize: 12 }}>
+          <b>{t("Total thickness {mm} mm", { mm: fmt(p.layers.reduce((a, l) => a + Math.max(0, l.thicknessMm), 0)) })}</b>
+          <span style={{ color: "var(--muted)" }}>{t("{n} layers", { n: p.layers.length })}</span>
+          {prod?.available && convertible && (
+            <button className="ft-btn" onClick={switchAll} style={{ marginLeft: "auto", padding: "3px 9px", fontSize: 11.5 }}
+              title={t("Each general material becomes the Wikells product of that kind with the most thicknesses, at its nearest thickness.")}>
+              {t("Switch all layers to Wikells products")}</button>
+          )}
+        </div>
       </div>
 
       {/* Add a layer / start from a typical build-up / size the insulation */}
@@ -161,34 +253,37 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
           <Plus size={14} />
           <select value="" onChange={(e) => {
-            const m = NEW_LAYER_BY_ID[e.target.value]; if (!m) return;
+            const v = e.target.value;
+            if (v.startsWith("wk:")) {
+              const f = fams.get(v.slice(3)); if (!f) return;
+              const base = NEW_LAYER_BY_ID[f.base];
+              p.onChange([...p.layers, asWikells({ materialId: f.base, thicknessMm: base?.defaultMm ?? f.options[0]!.t }, f)]);
+              return;
+            }
+            const m = NEW_LAYER_BY_ID[v.slice(4)]; if (!m) return;
             p.onChange([...p.layers, { materialId: m.id, thicknessMm: m.defaultMm }]);
           }} style={{ ...inputStyle, padding: "4px 6px", fontSize: 12.5, width: 190 }}>
             <option value="">{t("Add a layer (inside)…")}</option>
-            {KINDS.map((k) => (
-              <optgroup key={k} label={t(KIND_LABEL[k])}>
-                {NEW_LAYER_MATERIALS.filter((x) => x.kind === k).map((x) => <option key={x.id} value={x.id}>{t(x.label)}</option>)}
-              </optgroup>
-            ))}
+            {materialOptions()}
           </select>
+          {prod?.available && (
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search materials…")}
+              title={t("Narrows the material lists (e.g. 'stenull', 'gips', 'panel')")}
+              style={{ ...inputStyle, padding: "4px 6px", fontSize: 12.5, width: 150 }} />
+          )}
         </label>
-        <select value="" onChange={(e) => { const pr = presets.find((x) => x.id === e.target.value); if (pr) p.onChange(pr.layers.map((l) => ({ ...l }))); }}
-          style={{ ...inputStyle, padding: "4px 6px", fontSize: 12.5, width: 220 }}>
-          <option value="">{t("Start from a typical build-up…")}</option>
-          {presets.map((x) => <option key={x.id} value={x.id}>{t(x.label)}{x.frames.includes(p.frameId) ? " ★" : ""}</option>)}
-        </select>
       </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 12 }}>
-        <span style={{ color: "var(--muted)" }}>{t("Target U")}</span>
-        <input type="number" step={0.01} min={0.05} value={goal} onChange={(e) => { const v = parseFloat(e.target.value); if (v > 0) setTarget(v); }}
-          style={{ ...inputStyle, padding: "4px 6px", fontSize: 12.5, width: 74 }} />
-        <button className="ft-btn" style={{ padding: "4px 10px", fontSize: 12 }} onClick={() => {
-          const r = sizeForU(p.layers, p.part, goal, opts); if (r) p.onChange(r.layers);
-        }}><Target size={13} /> {t("Size the insulation")}</button>
-        {p.isCustom && (
-          <button className="ft-btn" style={{ padding: "4px 10px", fontSize: 12, marginLeft: "auto" }} onClick={p.onReset}
+      {/* Save the layers to the option (edits are a draft until then). */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", borderTop: "1px solid var(--line)", paddingTop: 8 }}>
+        {p.isCustom && !p.dirty && (
+          <button className="ft-btn" style={{ padding: "4px 10px", fontSize: 12 }} onClick={p.onReset}
             title={t("Back to the frame's typical build-up and the option's U-value")}><RotateCcw size={13} /> {t("Typical build-up")}</button>
         )}
+        {p.dirty && <span style={{ fontSize: 12, color: "#a86a00" }}>{t("Unsaved changes")}</span>}
+        <button className="ft-btn" disabled={!p.dirty} onClick={p.onDiscard}
+          style={{ marginLeft: "auto", padding: "5px 12px", fontSize: 12.5, opacity: p.dirty ? 1 : 0.45 }}>{t("Discard")}</button>
+        <button className="ft-btn ft-btn-primary" disabled={!p.dirty} onClick={p.onSave}
+          style={{ padding: "5px 14px", fontSize: 12.5, opacity: p.dirty ? 1 : 0.45 }}><Save size={13} /> {t("Save")}</button>
       </div>
       {fig.notes.map((n, i) => <div key={i} style={{ fontSize: 11.5, color: "var(--muted)" }}>{t(n)}</div>)}
     </div>
@@ -204,19 +299,21 @@ function IconBtn({ children, onClick, disabled, title }: { children: React.React
 }
 
 function Stat({ label, value, unit, sub, tone }: { label: string; value: string; unit: string; sub?: string; tone?: "good" | "warn" }) {
+  // Compact: label (+ note) on one line, value + unit on the next.
   return (
-    <div style={{ border: "1px solid var(--line)", borderRadius: 6, padding: "7px 9px" }}>
-      <div style={{ fontSize: 11, color: "var(--muted)" }}>{label}</div>
-      <div style={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums",
+    <div style={{ border: "1px solid var(--line)", padding: "4px 7px", minWidth: 0 }}>
+      <div style={{ fontSize: 10.5, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        {label}{sub && <span style={{ marginLeft: 4, opacity: 0.85 }}>· {sub}</span>}
+      </div>
+      <div style={{ fontSize: 14, fontWeight: 700, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap",
         color: tone === "good" ? "var(--accent)" : tone === "warn" ? "var(--warn)" : "var(--ink, #16211f)" }}>{value}
-        <span style={{ fontSize: 11, fontWeight: 400, color: "var(--muted)", marginLeft: 4 }}>{unit}</span></div>
-      {sub && <div style={{ fontSize: 10.5, color: "var(--muted)" }}>{sub}</div>}
+        <span style={{ fontSize: 10, fontWeight: 400, color: "var(--muted)", marginLeft: 3 }}>{unit}</span></div>
     </div>
   );
 }
 
 /* ── To-scale section drawing with the usual hatches ── */
-function Patterns() {
+export function Patterns() {
   return (
     <defs>
       <pattern id="h-insulation" width="10" height="8" patternUnits="userSpaceOnUse">
@@ -238,12 +335,12 @@ function Patterns() {
   );
 }
 
-function Section({ layers, part, hover, setHover, outside, inside }: {
+export function Section({ layers, part, hover, setHover, outside, inside }: {
   layers: AssemblyLayerSpec[]; part: AssemblyPart; hover: number | null; setHover: (i: number | null) => void; outside: string; inside: string;
 }) {
-  const W = 420, Hh = 150;
-  const total = Math.max(1, layers.reduce((a, l) => a + l.thicknessMm, 0));
   const horizontal = part === "wall";      // a wall reads left (outside) to right (inside)
+  const W = 420, Hh = horizontal ? 95 : 150;   // a wall strip half as tall (2026-12-03): the layers read across
+  const total = Math.max(1, layers.reduce((a, l) => a + l.thicknessMm, 0));
   const span = horizontal ? W - 90 : Hh - 30;
   const k = span / total;
   let acc = 0;

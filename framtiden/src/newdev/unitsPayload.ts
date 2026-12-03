@@ -3,8 +3,9 @@
    the surroundings turned into the model's own frame, and every design option's
    layer build-ups (2026-12-02). */
 import { effectiveHeatRecovery, outlineGeometry, type NewDevBuilding, type NewDevPlacement, type NewDevVariant } from "@planner/utils/newDevCalc";
-import { ASSEMBLY_PARTS, energyPlusLayers, groundBPrime, typicalAssembly, type AssemblyPart } from "@planner/utils/newDevAssemblies";
+import { ASSEMBLY_PARTS, energyPlusLayers, groundBPrime, type AssemblyPart } from "@planner/utils/newDevAssemblies";
 import type { Surroundings } from "./Building3D";
+import { optionLayers } from "./layerPrices";
 
 /** Buildings that came from a design model with rooms (only those can be simulated per apartment). */
 export const unitBuildings = (buildings: NewDevBuilding[]) =>
@@ -25,7 +26,8 @@ export function buildUnitsPayload(buildings: NewDevBuilding[], variants: NewDevV
     return [Math.round((xr * Math.cos(a) - yr * Math.sin(a)) * 100) / 100, Math.round((xr * Math.sin(a) + yr * Math.cos(a)) * 100) / 100];
   };
   const bPrime = groundBPrime(buildings.map((b) => outlineGeometry(b.ring)));
-  const layersOf = (v: NewDevVariant, p: AssemblyPart) => v.assemblies?.[p] ?? typicalAssembly(v.frameId, p, v.u[p], bPrime);
+  const coldAttic = buildings.some((b) => !!b.model?.roof && !b.model.includeAttic);
+  const layersOf = (v: NewDevVariant, p: AssemblyPart) => optionLayers(v, p, bPrime, coldAttic);
   return {
     weather,
     north_deg: rot,
@@ -45,4 +47,18 @@ export function buildUnitsPayload(buildings: NewDevBuilding[], variants: NewDevV
       layers: Object.fromEntries(ASSEMBLY_PARTS.map((p) => [p, energyPlusLayers(layersOf(v, p), p)])),
     })),
   };
+}
+
+/** What daylight needs from an option (2026-12-03): how deep the window reveals are (the
+ *  external wall's thickness) and how much light the glass lets through. Visible
+ *  transmittance from the window U-value - typical values for clear low-e units
+ *  (provisional: triple ≈ 0.62-0.68, double ≈ 0.72-0.78, varies by product). */
+export function daylightOptionInputs(buildings: NewDevBuilding[], v: NewDevVariant) {
+  const bPrime = groundBPrime(buildings.map((b) => outlineGeometry(b.ring)));
+  const coldAttic = buildings.some((b) => !!b.model?.roof && !b.model.includeAttic);
+  const wall = optionLayers(v, "wall", bPrime, coldAttic);
+  const wallT = wall.reduce((a, l) => a + (l.thicknessMm || 0), 0) / 1000;
+  const u = v.u.win;
+  const vt = u <= 0.8 ? 0.62 : u <= 1.0 ? 0.68 : u <= 1.3 ? 0.72 : 0.78;
+  return { id: v.id, wall_t: Math.round(wallT * 1000) / 1000, vt };
 }
