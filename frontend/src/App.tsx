@@ -25,6 +25,7 @@ import UKDataExplorer from "./pages/UKDataExplorer";
 import BEDataExplorer from "./pages/BEDataExplorer";
 import { useWizardStore } from "./store/wizard";
 import { useAuth } from "./store/auth";
+import { RETURN_KEY } from "./pages/Login";
 import { LoginPage, LoginVerifyPage } from "./pages/Login";
 import Projects from "./pages/Projects";
 import NewDevSite from "./pages/newdev/NewDevSite";
@@ -72,6 +73,16 @@ function Step5Router() {
 export default function App() {
   const refreshAuth = useAuth((s) => s.refresh);
   useEffect(() => { refreshAuth(); }, [refreshAuth]);
+  // Hosted with sign-in required (2026-12-03): only the sign-in pages until signed in; then
+  // back to where the person was heading.
+  const { loaded, required, email } = useAuth();
+  const location = useLocation();
+  const onLogin = location.pathname.startsWith("/login");
+  if (required && !email && !onLogin) {
+    if (!loaded) return null;
+    try { sessionStorage.setItem(RETURN_KEY, location.pathname + location.search); } catch { /* storage blocked */ }
+    return <Navigate to="/login" replace />;
+  }
   return (
     <>
       <ScrollToTop />

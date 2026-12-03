@@ -92,7 +92,9 @@ export default function TopBar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // With sign-in switched off, a leftover session must not show as signed in.
-  const email = useAuth((s) => (LOGIN_ENABLED ? s.email : null));
+  // A server that requires signing in (AUTH_REQUIRED) turns sign-in on whatever the switch says.
+  const loginOn = useAuth((s) => LOGIN_ENABLED || s.required);
+  const email = useAuth((s) => (LOGIN_ENABLED || s.required ? s.email : null));
   const signOut = useAuth((s) => s.signOut);
 
   // Uncontrolled: the URL is the source of truth for country, so the bar always
@@ -212,7 +214,7 @@ export default function TopBar({
         background: "#0d1117", border: "1px solid rgba(255,255,255,0.14)", boxShadow: "0 12px 32px rgba(0,0,0,0.5)" }}>
         {/* Projects are saved in this browser when nobody is signed in, so
             "My projects" is always there. */}
-        {!LOGIN_ENABLED ? (<>
+        {!loginOn ? (<>
           <button role="menuitem" onClick={() => { setMenuOpen(false); navigate("/projects"); }} style={menuItem}>
             <FolderOpen size={14} /> {t("My projects")}
           </button>
@@ -233,7 +235,7 @@ export default function TopBar({
             <LogIn size={14} /> {t("Sign in")}
           </button>
         )}
-        {LOGIN_ENABLED && <div style={{ height: 1, background: "rgba(255,255,255,0.08)", margin: "6px 0" }} />}
+        {loginOn && <div style={{ height: 1, background: "rgba(255,255,255,0.08)", margin: "6px 0" }} />}
         <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: "rgba(255,255,255,0.4)", padding: "4px 8px 6px" }}>
           {t("Language")}
         </div>

@@ -41,7 +41,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const accounts = {
   requestLink: (email: string) => call<{ ok: boolean; delivery: "email" | "log" }>("POST", "/auth/request-link", { email }),
   verify: (token: string) => call<{ email: string }>("POST", "/auth/verify", { token }),
-  me: () => call<{ email: string | null }>("GET", "/auth/me"),
+  /** `required`: the server only lets signed-in, allowed people use the planner (hosted). */
+  me: () => call<{ email: string | null; required?: boolean }>("GET", "/auth/me"),
   logout: () => call<{ ok: boolean }>("POST", "/auth/logout"),
 
   listProjects: () => call<{ projects: ProjectMeta[] }>("GET", "/projects"),

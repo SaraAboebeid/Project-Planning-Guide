@@ -76,6 +76,30 @@ async def _json_errors_with_cors(request, call_next):
             headers={"Access-Control-Allow-Origin": "*"},
         )
 
+
+# Hosted server (2026-12-03): with AUTH_REQUIRED=1 only signed-in people on the allow-list
+# (backend/accounts.py: AUTH_ALLOWED_EMAILS, data/allowed_emails.txt, AUTH_ALLOWED_DOMAINS)
+# get any data. Left open: the sign-in endpoints, the health check, and the app's own page
+# and code (no data in them) so the sign-in page can load and send people there.
+_GATE_OPEN_API = ("/api/auth/", "/api/health")
+_GATE_DATA_EXT = (".json", ".geojson", ".csv", ".pbf", ".bin", ".tif", ".tiff", ".glb", ".gltf", ".b3dm", ".zip",
+                  ".npy", ".npz", ".parquet", ".duckdb", ".sqlite3", ".db", ".gz", ".epw", ".idf", ".xlsx")
+_GATE_MAP_PAGES = ("/gothenburg_3d.html", "/uk_3d.html", "/be_3d.html")
+
+
+@app.middleware("http")
+async def _access_gate(request, call_next):
+    if accounts.access_required() and request.method != "OPTIONS":
+        path = request.url.path
+        guarded = ((path.startswith("/api/") and not path.startswith(_GATE_OPEN_API))
+                   or path.lower().endswith(_GATE_DATA_EXT) or path in _GATE_MAP_PAGES)
+        if guarded and not accounts.current_email(request):
+            if path in _GATE_MAP_PAGES:
+                from fastapi.responses import RedirectResponse
+                return RedirectResponse("/login", status_code=302)
+            return JSONResponse(status_code=401, content={"detail": "Sign in to use the planner."})
+    return await call_next(request)
+
 # Pre-load and gzip the buildings data once at startup
 
 # ── Reverse geocode cache (lat/lon → street address, persists for server lifetime) ─

@@ -7,6 +7,8 @@ import { accounts } from "../api/accounts";
 interface AuthState {
   email: string | null;
   loaded: boolean;
+  /** The server requires signing in for everything (hosted with AUTH_REQUIRED=1). */
+  required: boolean;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -14,10 +16,11 @@ interface AuthState {
 export const useAuth = create<AuthState>()((set) => ({
   email: null,
   loaded: false,
+  required: false,
   refresh: async () => {
     try {
-      const { email } = await accounts.me();
-      set({ email, loaded: true });
+      const { email, required } = await accounts.me();
+      set({ email, required: !!required, loaded: true });
     } catch {
       // Backend down: behave as signed out rather than blocking the tool.
       set({ email: null, loaded: true });

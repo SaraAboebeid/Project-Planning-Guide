@@ -52,7 +52,8 @@ export function WorkspaceCard({ country, city, metrics, onCountry, onCity, onSta
   const newDevAvailable = country === "se";
   useEffect(() => { if (!newDevAvailable) setPipeline("renovation"); }, [newDevAvailable]);
   // With sign-in switched off everyone is a guest, whatever session lingers.
-  const email = useAuth((s) => (LOGIN_ENABLED ? s.email : null));
+  const loginOn = useAuth((s) => LOGIN_ENABLED || s.required);   // on when the server requires signing in
+  const email = useAuth((s) => (LOGIN_ENABLED || s.required ? s.email : null));
   const signOut = useAuth((s) => s.signOut);
   // Signed in, the access mode IS the account: it is shown, not chosen.
   const accessMode: "guest" | "chalmers" | "partner" = !email ? "guest" : isChalmersEmail(email) ? "chalmers" : "partner";
@@ -91,12 +92,12 @@ export function WorkspaceCard({ country, city, metrics, onCountry, onCity, onSta
           <div className="grid grid-cols-3 gap-1.5">
             <AccessCard noSub active={accessMode === "guest"} onClick={email ? () => signOut() : undefined}
               icon={User} title={t("Guest")} sub={email ? t("Sign out and explore as guest") : t("Explore as guest")} />
-            <AccessCard noSub active={accessMode === "chalmers"} soon={!LOGIN_ENABLED} onClick={accessMode === "chalmers" ? undefined : goSignIn} icon={Lock}
+            <AccessCard noSub active={accessMode === "chalmers"} soon={!loginOn} onClick={accessMode === "chalmers" ? undefined : goSignIn} icon={Lock}
               title={t("Chalmers")} sub={accessMode === "chalmers" ? email! : t("Sign in with Chalmers")} />
-            <AccessCard noSub active={accessMode === "partner"} soon={!LOGIN_ENABLED} onClick={accessMode === "partner" ? undefined : goSignIn} icon={Building2}
+            <AccessCard noSub active={accessMode === "partner"} soon={!loginOn} onClick={accessMode === "partner" ? undefined : goSignIn} icon={Building2}
               title={t("Partner")} sub={accessMode === "partner" ? email! : t("Sign in with partner")} />
           </div>
-          {email && LOGIN_ENABLED && (
+          {email && loginOn && (
             <div className="text-[12px] text-white/45 mt-2">
               {t("Signed in — your projects are saved to your account.")}{" "}
               <button onClick={() => navigate("/projects")} className="font-semibold" style={{ color: "#8B6EAD" }}>{t("My projects")}</button>

@@ -82,6 +82,7 @@ data/eubucco/
 
 # Login accounts, sessions and saved projects (personal data) - never commit
 data/accounts.sqlite3*
+data/allowed_emails.txt
 
 # Supplier API keys for the Poseidon catalogue: never shared
 data/poseidon_secrets.sqlite3*

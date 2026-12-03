@@ -12,7 +12,16 @@ sign in.
 
 Settings (.env):
   AUTH_ALLOWED_DOMAINS  comma-separated; subdomains are allowed too
-                        (default: the partner organisations below)
+                        (default: the partner organisations below; "none" = no
+                        whole organisations, only the listed people)
+  AUTH_ALLOWED_EMAILS   comma-separated individual addresses that may sign in
+                        whatever their domain (2026-12-03)
+  data/allowed_emails.txt  the same, one address per line ("#" starts a comment);
+                        read on every check, so people can be added or removed on
+                        the server without a restart
+  AUTH_REQUIRED         1 = the whole planner (pages, maps, data, API) needs a
+                        signed-in, allowed account - for the hosted server. Off by
+                        default: only saved projects need signing in.
   APP_BASE_URL          where the sign-in link points, e.g. https://planner.example.se
                         (default: the requesting localhost origin, for development)
   SMTP_HOST / SMTP_USER / SMTP_PASSWORD / SMTP_PORT / SMTP_FROM
@@ -114,17 +123,43 @@ def _hash(token: str) -> str:
 _EMAIL_RE = re.compile(r"^[^@\s]+@([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)$")
 
 
+ALLOWED_EMAILS_FILE = Path(__file__).resolve().parents[1] / "data" / "allowed_emails.txt"
+
+
 def allowed_domains() -> list[str]:
     raw = os.getenv("AUTH_ALLOWED_DOMAINS", "").strip() or DEFAULT_DOMAINS
+    if raw.lower() == "none":
+        return []
     return [d.strip().lower().lstrip("@") for d in raw.split(",") if d.strip()]
+
+
+def allowed_emails() -> set[str]:
+    """Individual people let in whatever their organisation: AUTH_ALLOWED_EMAILS plus
+    data/allowed_emails.txt (re-read each time, so editing the file takes effect at once)."""
+    out = {e.strip().lower() for e in os.getenv("AUTH_ALLOWED_EMAILS", "").split(",") if e.strip()}
+    try:
+        for line in ALLOWED_EMAILS_FILE.read_text(encoding="utf-8").splitlines():
+            e = line.split("#", 1)[0].strip().lower()
+            if e:
+                out.add(e)
+    except FileNotFoundError:
+        pass
+    return out
 
 
 def email_allowed(email: str) -> bool:
     m = _EMAIL_RE.match(email)
     if not m:
         return False
+    if email.lower() in allowed_emails():
+        return True
     domain = m.group(1).lower()
     return any(domain == d or domain.endswith("." + d) for d in allowed_domains())
+
+
+def access_required() -> bool:
+    """The hosted server: nothing but the sign-in page without an allowed account."""
+    return os.getenv("AUTH_REQUIRED", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 # Not a security boundary on its own (tokens are), just keeps the form from
@@ -210,6 +245,9 @@ def current_email(request: Request) -> Optional[str]:
         con.close()
     if not row or row["expires_at"] < time.time():
         return None
+    # Taken off the list since signing in: no longer let in (checked on every request).
+    if not email_allowed(row["email"]):
+        return None
     return row["email"]
 
 
@@ -238,8 +276,8 @@ async def request_link(req: LinkRequest, request: Request):
     if not _EMAIL_RE.match(email):
         raise HTTPException(400, "That doesn't look like an email address.")
     if not email_allowed(email):
-        raise HTTPException(403, "Sign-in is limited to partner organisations for now. "
-                                 "Ask the project team if your organisation should be added.")
+        raise HTTPException(403, "This address does not have access to the planner. "
+                                 "Ask the project team to add you.")
     ip = request.client.host if request.client else "?"
     if not (_rate_ok(f"e:{email}", 5) and _rate_ok(f"i:{ip}", 20)):
         raise HTTPException(429, "Too many sign-in links requested — wait a few minutes and try again.")
@@ -293,7 +331,8 @@ async def verify(req: VerifyRequest, request: Request, response: Response):
 
 @router.get("/auth/me")
 async def me(request: Request):
-    return {"email": current_email(request)}
+    # `required`: the page should send anyone not signed in to the sign-in page.
+    return {"email": current_email(request), "required": access_required()}
 
 
 @router.post("/auth/logout")

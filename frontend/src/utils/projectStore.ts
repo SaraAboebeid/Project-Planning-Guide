@@ -102,11 +102,13 @@ const browserBackend: ProjectsBackend = {
 
 /** The back end for the current user: their account when signed in, else this browser. */
 export function projectsBackend(): ProjectsBackend {
-  return LOGIN_ENABLED && useAuth.getState().email ? accountBackend : browserBackend;
+  const st = useAuth.getState();
+  return (LOGIN_ENABLED || st.required) && st.email ? accountBackend : browserBackend;
 }
 
 /** Same choice as a React hook value, so components re-render on sign-in/out. */
 export function useProjectsWhere(): ProjectsWhere {
   const email = useAuth((s) => s.email);
-  return LOGIN_ENABLED && email ? "account" : "browser";
+  const required = useAuth((s) => s.required);
+  return (LOGIN_ENABLED || required) && email ? "account" : "browser";
 }
