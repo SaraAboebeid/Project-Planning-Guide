@@ -4,7 +4,7 @@ import type { RegretResult, RegretOptionInput, RegretConfig } from "../utils/reg
 import type { HvacOutcome } from "../utils/hvacAnalysis";
 import type { ProjectType, BuildingDevelopmentType } from "../config/projectConfig";
 import type { BuildingLookup, BboxStats, WWRRecord, BuildingRecord } from "../types";
-import type { NewDevBuilding, NewDevVariant, NewDevSimResult } from "../utils/newDevCalc";
+import type { NewDevBuilding, NewDevVariant, NewDevSimResult, NewDevPlacement } from "../utils/newDevCalc";
 
 /* ── Pipeline definitions ── */
 
@@ -53,6 +53,8 @@ export interface NewDevState {
   buildings: NewDevBuilding[];
   /** Existing buildings to demolish (Step 1, 2026-12-02). Optional: older saves have none. */
   demolished?: NewDevExisting[];
+  /** Hand-placed design models, by file name (movable later). Optional: older saves have none. */
+  placements?: Record<string, NewDevPlacement>;
   variants: NewDevVariant[];
   /** BBR geographic adjustment factor for space heating (1.0 = none). */
   fgeo: number;

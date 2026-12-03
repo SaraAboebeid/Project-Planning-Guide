@@ -1,0 +1,49 @@
+/* Page frame: header (brand, navigation, language) and footer. */
+import type { ReactNode } from "react";
+import { NavLink, Link } from "react-router-dom";
+import { useT, useLang, setLang } from "@planner/i18n";
+
+/** Framtiden builds in Gothenburg only: every project is pinned to it (no city choice). */
+export const FRAMTIDEN_CITY = "Gothenburg";
+
+/** The main planner (renovation pipeline until it is rebuilt here). */
+export const PLANNER_URL: string | null =
+  (import.meta.env.VITE_PLANNER_URL as string | undefined) || (import.meta.env.DEV ? "http://localhost:5173" : null);
+
+export default function Shell({ children }: { children: ReactNode }) {
+  const t = useT();
+  const lang = useLang();
+  return (
+    <div style={{ minHeight: "100%", display: "flex", flexDirection: "column" }}>
+      <header className="ft-header">
+        <div className="ft-header-in">
+          {/* Placeholder mark until Framtiden's logo file is supplied (public/). */}
+          <Link to="/" className="ft-brand">
+            <span className="ft-brand-mark" aria-hidden>F</span>
+            <span>
+              <span className="ft-brand-name" style={{ display: "block" }}>Framtiden Byggutveckling</span>
+              <span className="ft-brand-sub">{t("Planning tool")}</span>
+            </span>
+          </Link>
+          <nav className="ft-nav">
+            <NavLink to="/" end className={({ isActive }) => (isActive ? "is-active" : "")}>{t("Projects")}</NavLink>
+            <NavLink to="/new/1" className={({ isActive }) => (isActive ? "is-active" : "")}>{t("New development")}</NavLink>
+            {PLANNER_URL && <a href={PLANNER_URL} target="_blank" rel="noopener noreferrer">{t("Renovation")} ↗</a>}
+          </nav>
+          <div className="ft-lang" role="group" aria-label="Language">
+            <button className={lang === "en" ? "is-active" : ""} onClick={() => setLang("en")}>EN</button>
+            <button className={lang === "sv" ? "is-active" : ""} onClick={() => setLang("sv")}>SV</button>
+          </div>
+        </div>
+      </header>
+      <main className="ft-main" style={{ flex: 1, width: "100%" }}>{children}</main>
+      <footer className="ft-foot">
+        <div className="ft-foot-in">
+          <span>Framtiden Byggutveckling</span>
+          <span>·</span>
+          <span>{t("Built with Chalmers University of Technology")}</span>
+        </div>
+      </footer>
+    </div>
+  );
+}

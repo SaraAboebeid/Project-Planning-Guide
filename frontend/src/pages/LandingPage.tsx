@@ -9,13 +9,17 @@ import { useT } from "../i18n";
 
 /* Housing-company interfaces on the landing page (2026-12-01, user request).
    Poseidon's app runs separately (Poseidon_planner branch, poseidon/, Vite :5174
-   locally); on a server set VITE_POSEIDON_URL to where it is hosted. Framtiden
-   and HSB have no interface yet. Shown to everyone. */
+   locally); on a server set VITE_POSEIDON_URL to where it is hosted. HSB has no
+   interface yet. Shown to everyone. */
 const POSEIDON_URL: string | null =
   (import.meta.env.VITE_POSEIDON_URL as string | undefined) || (import.meta.env.DEV ? "http://localhost:5174" : null);
+/* Framtiden Byggutveckling: its own app on the Framtiden_Byggutveckling branch
+   (framtiden/, port 5176 locally); on a server set VITE_FRAMTIDEN_URL. */
+const FRAMTIDEN_URL: string | null =
+  (import.meta.env.VITE_FRAMTIDEN_URL as string | undefined) || (import.meta.env.DEV ? "http://localhost:5176" : null);
 const ORG_INTERFACES: { id: string; name: string; url: string | null; color: string; logo?: string; comingSoon?: boolean }[] = [
   { id: "poseidon", name: "Poseidon", url: POSEIDON_URL, color: "#00505A", logo: "/orgs/poseidon-logo-white.png" },
-  { id: "framtiden", name: "Framtiden", url: null, color: "", comingSoon: true },
+  { id: "framtiden", name: "Framtiden", url: FRAMTIDEN_URL, color: "#1F5C4B" },
   { id: "hsb", name: "HSB", url: null, color: "", comingSoon: true },
 ];
 

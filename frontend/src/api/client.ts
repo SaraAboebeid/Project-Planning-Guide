@@ -78,9 +78,70 @@ export interface DesignImportOutline {
   /** Real position, when the file's coordinate system is known. */
   lonlat: [number, number][] | null;
   floors?: number | null; floor_height_m?: number | null; wwr?: number | null;
+  /* Rhino (.3dm) design models also give rooms, apartments and façades. */
+  heated_m2?: number | null; attic_m2?: number | null; has_attic?: boolean; living_m2?: number | null;
+  apartments?: Record<string, number>; roof_pitch_deg?: number | null;
+  /** One per outline edge: outward normal in the FILE's frame (degrees clockwise from +y). */
+  sides?: { normal_deg: number; length_m: number; wall_m2: number; window_m2: number; door_m2: number }[];
+  /** Rhino: the roof volume, dormers and balconies/railings/decks/canopies (local frame, heights from the ground floor). */
+  roof?: DesignShape | null;
+  dormers?: DesignShape[];
+  addons?: (DesignShape & { kind: "balcony" | "railing" | "deck" | "canopy" })[];
+  zones?: DesignZone[];
+  windows?: DesignWindow[];
+  zref?: number;
+}
+export interface DesignZone { name: string; kind: string; floor: number | null; attic: boolean; m2: number; ring: [number, number][]; z0: number; z1: number }
+export interface DesignWindow { line: [[number, number], [number, number]]; z0: number; z1: number; door: boolean; attic: boolean }
+
+/** One zone's results from the per-apartment EnergyPlus simulation (backend/newdev_multizone.py). */
+export interface UnitZoneResult {
+  id: string; name: string; kind: string; floor: number | null; attic: boolean; m2: number; apartment: boolean;
+  heating_kwh: number | null; heating_kwh_m2: number | null; heating_monthly_kwh: number[] | null;
+  hours_over_26_closed: number | null; max_c_closed: number | null;
+  hours_over_26_airing: number | null; hours_over_27_airing: number | null; max_c_airing: number | null;
+  cooling_kwh: number | null; cooling_kwh_m2: number | null;
+  windows: number; sun_hours_equinox: number | null; sun_hours_year: number | null; window_radiation_kwh_m2: number | null;
+  week_winter: number[] | null; week_summer_closed: number[] | null; week_summer_airing: number[] | null;
+}
+export interface UnitBuildingResult {
+  zones: UnitZoneResult[];
+  weeks: { winter: { start: [number, number, number]; outdoor: number[] } | null; summer: { start: [number, number, number]; outdoor: number[] } | null };
+  windows_placed: number; windows_unplaced: number;
+}
+/** EPSM's one-zone RC model for the same apartment (backend newdev_multizone.rc_apartment). */
+export interface UnitRcResult {
+  engine: string; heating_kwh_m2: number; hours_over_26_closed: number; max_c_closed: number;
+  hours_over_26_airing: number; max_c_airing: number; cooling_kwh_m2: number;
+  inputs: { floor_m2: number; exposed_wall_m2: number; window_m2: number; window_by_direction: Record<string, number>;
+            sun_reaching_windows: Record<string, number>; ground: boolean; roof: boolean; thermal_mass_j_m2k: number };
+}
+export interface ApartmentJob {
+  status: "running" | "done" | "error"; done: number; total: number; error?: string | null; weather?: string;
+  result?: { results: Record<string, { ep: UnitZoneResult | null; rc: UnitRcResult | null; weeks: UnitBuildingResult["weeks"] }>; errors: string[] };
+}
+export interface UnitsJob {
+  status: "running" | "done" | "error"; done: number; total: number; error?: string | null; weather?: string;
+  result?: { results: Record<string, Record<string, UnitBuildingResult>>; errors: string[]; runs: number; weather: string };
+}
+
+export interface NewDevContext {
+  buildings: { key: string; ring: [number, number][]; height_m: number | null; floors: number | null }[];
+  too_many: boolean;
+  trees: { lon: number; lat: number; h: number; crown: number }[];
+  tree_source: string | null;
+}
+export interface DesignShape {
+  hull: [number, number][]; z0: number; z1: number;
+  /** Ridge direction in the file's frame (unit vector), when the top is a ridge. */
+  ridge: [number, number] | null;
+  /** Height of the top at each hull corner. */
+  tops: number[];
 }
 export interface DesignImport {
-  file_name: string; format: "dxf" | "ifc" | "geojson";
+  file_name: string; format: "dxf" | "ifc" | "geojson" | "3dm";
+  /** Rhino: the model's existing (neighbouring) buildings, same local frame - a placement guide. */
+  context?: { local: [number, number][]; height_m: number }[];
   crs: string | null; crs_label: string | null;
   outlines: DesignImportOutline[]; warnings: string[];
   /** IFC with a site latitude/longitude but no map conversion. */
@@ -140,7 +201,8 @@ export const api = {
   /** New development: RC energy simulation of drawn buildings × design options. */
   newDevSimulate: (body: {
     city_id: string | null;
-    buildings: { id: string; ring: [number, number][]; floors: number; floor_height_m: number; use_cat: string; atemp_m2: number }[];
+    buildings: { id: string; ring: [number, number][]; floors: number; floor_height_m: number; use_cat: string; atemp_m2: number;
+                 wwr_by_orientation?: Record<string, number> }[];
     variants: { id: string; u_wall: number; u_roof: number; u_floor: number; u_win: number; wwr: number;
                 infiltration_ach: number; ventilation_ach: number; heat_recovery: number }[];
   }) => post<{ engine: string; city_id: string; epw: string; seconds: number;
@@ -148,6 +210,26 @@ export const api = {
 
   /** New development: existing buildings (with outlines) inside a map view,
    *  to pick the ones the development demolishes and replaces. */
+  /** Per-apartment EnergyPlus (Framtiden Step 3, 2026-12-02). */
+  newDevUnitsWeather: () => get<{ typical: string; files: { file: string; typical: boolean; future: boolean }[] }>("/newdev/units/weather"),
+  newDevUnitsRun: (payload: unknown) => post<{ job: string; status: string; total?: number; cached?: boolean }>("/newdev/units/run", payload),
+  newDevUnitsApartment: (payload: unknown) => post<{ job: string; status: string; total?: number; cached?: boolean }>("/newdev/units/apartment", payload),
+  newDevUnitsJob: async <J = UnitsJob>(id: string) => {
+    const res = await fetch(`${BASE}/newdev/units/job/${encodeURIComponent(id)}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+    return res.json() as Promise<J>;
+  },
+  /** Surroundings for the 3D model: existing buildings with heights, and DTCC LiDAR trees (2026-12-02). */
+  newDevContext: async (bbox: { north: number; south: number; east: number; west: number }, cityId?: string | null) => {
+    // Never from the browser cache (an old HTML page was once cached at this address).
+    const url = new URL(`${BASE}/newdev/context`, window.location.origin);
+    Object.entries({ north: bbox.north, south: bbox.south, east: bbox.east, west: bbox.west, v: 2, ...(cityId ? { city_id: cityId } : {}) })
+      .forEach(([k, v]) => url.searchParams.set(k, String(v)));
+    const res = await fetch(url.toString(), { cache: "no-store" });
+    if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+    if (!(res.headers.get("content-type") ?? "").includes("json")) throw new Error("The server answered with a page instead of data - restart the backend.");
+    return res.json() as Promise<NewDevContext>;
+  },
   newDevExisting: (bbox: { north: number; south: number; east: number; west: number }, cityId?: string | null) =>
     get<{ city_id: string; too_many: boolean; count: number; buildings: {
       key: string; address: string | null; ring: [number, number][]; use_cat: string | null; year: number | null;

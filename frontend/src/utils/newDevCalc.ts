@@ -16,6 +16,8 @@ import {
 } from "../config/newDevelopment";
 import { CARRIERS, HVAC_SYSTEMS, GOTHENBURG_EFLH } from "../config/hvacSystems";
 import { a4a5Shares, type ConstructionPart, type WikellsPick } from "./newDevWikells";
+import { layerMasses, type AssemblyLayerSpec, type AssemblyPart } from "./newDevAssemblies";
+import type { DesignShape, DesignZone, DesignWindow } from "../api/client";
 
 /* ── Types (also the shape persisted in the wizard store) ─────────────────── */
 export interface NewDevBuilding {
@@ -26,6 +28,66 @@ export interface NewDevBuilding {
   floors: number;
   floorHeightM: number;
   use: string;            // bostad_flerfamilj | bostad_enfamilj | verksamhet
+  /** Facts read from the building's own design model (Rhino, 2026-12-02); absent = estimated from the outline. */
+  model?: NewDevModelFacts;
+}
+
+export interface NewDevModelFacts {
+  source: string;                         // file name
+  heatedM2: number | null;                // rooms on the storeys
+  atticM2: number | null;                 // rooms in the attic
+  includeAttic: boolean;                  // count the attic as heated (user option)
+  livingM2: number | null;
+  apartments: Record<string, number>;     // "2 ROK" -> count
+  roofPitchDeg: number | null;
+  /** Each façade: true compass direction it faces, its wall and its openings (m²).
+   *  `normalDeg` = the direction in the model's own frame, kept so moving the model turns it again. */
+  sides: { compassDeg: number; normalDeg?: number; lengthM: number; wallM2: number; windowM2: number; doorM2: number }[];
+  /** The outline in the model's own metres, kept so the model can be moved or turned later. */
+  local?: [number, number][];
+  /** Roof volume, dormers and balconies from the model (model metres; heights from the ground floor). Drawn in 3D only. */
+  roof?: DesignShape | null;
+  dormers?: DesignShape[];
+  addons?: (DesignShape & { kind: "balcony" | "railing" | "deck" | "canopy" })[];
+  /** Rooms / apartments as thermal zones and the windows in their walls (model metres; heights from the
+   *  ground floor), for the per-apartment simulation in Step 3. zref = ground-floor level in the model. */
+  zones?: DesignZone[];
+  windows?: DesignWindow[];
+  zref?: number;
+}
+
+/** Where a hand-placed design model sits (keyed by its file name): the model's
+ *  origin on the map and its clockwise turn. Every building from that model and
+ *  its guide of neighbouring buildings are placed with it (2026-12-02). */
+export interface NewDevPlacement {
+  lat: number;
+  lon: number;
+  rotation: number;
+  /** The model's own existing buildings, model metres, shown as a placement guide. */
+  context: [number, number][][];
+  /** False until the user has placed it (a pre-loaded pilot starts unplaced). */
+  placed: boolean;
+}
+
+/** Heated floor area: the model's rooms (attic only if included), else null (estimate). */
+export function modelHeatedM2(b: NewDevBuilding): number | null {
+  const m = b.model;
+  if (!m || m.heatedM2 == null) return null;
+  return m.heatedM2 + (m.includeAttic ? m.atticM2 ?? 0 : 0);
+}
+
+/** Glazed share per compass direction from the model's windows and (mostly
+ *  glazed balcony) doors, for the simulation's per-façade glazing. */
+export function modelWwrByOrientation(b: NewDevBuilding): Record<string, number> | undefined {
+  const sides = b.model?.sides;
+  if (!sides?.length) return undefined;
+  const acc: Record<string, { wall: number; glass: number }> = {};
+  for (const s of sides) {
+    const dir = ["north", "east", "south", "west"][Math.round((((s.compassDeg % 360) + 360) % 360) / 90) % 4]!;
+    const a = (acc[dir] ??= { wall: 0, glass: 0 });
+    a.wall += s.wallM2; a.glass += s.windowM2 + s.doorM2;
+  }
+  return Object.fromEntries(Object.entries(acc).filter(([, a]) => a.wall > 0).map(([d, a]) => [d, Math.round((a.glass / a.wall) * 1000) / 1000]));
 }
 
 export interface NewDevVariant {
@@ -45,6 +107,10 @@ export interface NewDevVariant {
   ventId?: string;
   /** Wikells constructions chosen per element; an absent part keeps the frame's typical build-up. */
   constructions?: Partial<Record<ConstructionPart, WikellsPick>>;
+  /** Layer-by-layer build-ups (Framtiden 3D designer, 2026-12-02). A part built
+   *  here sets its U-value and replaces the frame's typical build-up and any
+   *  Wikells construction in the carbon count. Outside layer first. */
+  assemblies?: Partial<Record<AssemblyPart, AssemblyLayerSpec[]>>;
 }
 
 /* ── Ventilation ───────────────────────────────────────────────────────────── */
@@ -105,9 +171,11 @@ export function quantities(b: NewDevBuilding, v: Pick<NewDevVariant, "wwr">): Qu
   const floors = Math.max(1, Math.round(b.floors));
   const bta = footprintM2 * floors;
   const facade = perimeterM * floors * b.floorHeightM;
-  const windows = facade * Math.max(0, Math.min(0.9, v.wwr));
+  // A design model's own windows and doors, else the option's glazing share.
+  const modelGlass = b.model?.sides?.length ? b.model.sides.reduce((a, s) => a + s.windowM2 + s.doorM2, 0) : null;
+  const windows = modelGlass != null ? Math.min(0.9 * facade, modelGlass) : facade * Math.max(0, Math.min(0.9, v.wwr));
   return {
-    footprintM2, perimeterM, btaM2: bta, atempM2: bta * ATEMP_PER_BTA,
+    footprintM2, perimeterM, btaM2: bta, atempM2: modelHeatedM2(b) ?? bta * ATEMP_PER_BTA,
     areas: {
       ground: footprintM2,
       floors: footprintM2 * (floors - 1),
@@ -163,10 +231,28 @@ export function embodied(b: NewDevBuilding, v: NewDevVariant): EmbodiedResult {
     lines.push({ element, material: f.name, note, kg, carbon: c });
   };
 
+  // Layer-by-layer build-ups come first: every layer's mass × its Boverket factor.
+  const built = new Set<ElementKey>();
+  for (const [part, layers] of Object.entries(v.assemblies ?? {}) as [AssemblyPart, AssemblyLayerSpec[] | undefined][]) {
+    if (!layers?.length) continue;
+    const element = PART_ELEMENT[part];
+    built.add(element);
+    const area = q.areas[element];
+    if (!(area > 0)) continue;
+    for (const l of layers) for (const x of layerMasses(l, part, v.climateConcrete)) {
+      const kg = x.kg * area;
+      if (!(kg > 0)) continue;
+      const c = materialCarbon(x.factor, kg);
+      byElement[element] = addStage(byElement[element], c);
+      lines.push({ element, material: x.factor.name, note: `${x.note} (your build-up)`, kg, carbon: c });
+    }
+  }
+
   // Wikells constructions replace the frame's typical build-up for their element
   // (its structure, insulation and cladding are all in the Wikells item).
   const picked = new Map<ElementKey, WikellsPick>(
-    Object.entries(v.constructions ?? {}).filter(([, p]) => !!p).map(([part, p]) => [PART_ELEMENT[part as ConstructionPart], p!]));
+    Object.entries(v.constructions ?? {}).filter(([part, p]) => !!p && !built.has(PART_ELEMENT[part as ConstructionPart]))
+      .map(([part, p]) => [PART_ELEMENT[part as ConstructionPart], p!]));
   for (const [element, p] of picked) {
     const area = q.areas[element];
     if (!(area > 0)) continue;
@@ -179,7 +265,7 @@ export function embodied(b: NewDevBuilding, v: NewDevVariant): EmbodiedResult {
   }
 
   for (const [key, bu] of Object.entries(frame.elements) as [Exclude<ElementKey, "windows">, typeof frame.elements.ground][]) {
-    if (picked.has(key)) continue;
+    if (picked.has(key) || built.has(key)) continue;
     for (const l of bu.layers) push(key, swap(l.mat), l.kgM2, l.note);
     const u = uOf[key];
     if (bu.insulation && u && u > 0) {
@@ -210,7 +296,8 @@ export function constructionCost(b: NewDevBuilding, v: NewDevVariant): Construct
   const q = quantities(b, v);
   const byPart: Partial<Record<ConstructionPart, number>> = {};
   for (const [part, p] of Object.entries(v.constructions ?? {}) as [ConstructionPart, WikellsPick | undefined][]) {
-    if (p) byPart[part] = p.costSekM2 * q.areas[PART_ELEMENT[part]];
+    // A part rebuilt layer by layer is no longer the Wikells construction (layers are not priced).
+    if (p && !(part !== "win" && v.assemblies?.[part]?.length)) byPart[part] = p.costSekM2 * q.areas[PART_ELEMENT[part]];
   }
   return { byPart, totalSek: Object.values(byPart).reduce((a, x) => a + (x ?? 0), 0) };
 }
@@ -331,7 +418,7 @@ export function summarise(buildings: NewDevBuilding[], v: NewDevVariant, sims: N
  *  results are out of date (outline, floors, use, fabric, ventilation). */
 export function simInputSig(buildings: NewDevBuilding[], variants: NewDevVariant[]): string {
   return JSON.stringify([
-    buildings.map((b) => [b.id, b.ring, b.floors, b.floorHeightM, b.use]),
+    buildings.map((b) => [b.id, b.ring, b.floors, b.floorHeightM, b.use, modelHeatedM2(b), modelWwrByOrientation(b) ?? null]),
     variants.map((v) => [v.id, v.u, v.wwr, v.infiltrationAch, v.ventilationAch, effectiveHeatRecovery(v)]),
   ]);
 }

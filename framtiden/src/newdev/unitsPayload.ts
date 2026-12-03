@@ -1,0 +1,48 @@
+/* What the per-apartment EnergyPlus simulation needs (backend/newdev_multizone.py),
+   built from the project: the model's buildings with their rooms and windows,
+   the surroundings turned into the model's own frame, and every design option's
+   layer build-ups (2026-12-02). */
+import { effectiveHeatRecovery, outlineGeometry, type NewDevBuilding, type NewDevPlacement, type NewDevVariant } from "@planner/utils/newDevCalc";
+import { ASSEMBLY_PARTS, energyPlusLayers, groundBPrime, typicalAssembly, type AssemblyPart } from "@planner/utils/newDevAssemblies";
+import type { Surroundings } from "./Building3D";
+
+/** Buildings that came from a design model with rooms (only those can be simulated per apartment). */
+export const unitBuildings = (buildings: NewDevBuilding[]) =>
+  buildings.filter((b) => (b.model?.zones?.length ?? 0) > 0 && (b.model?.local?.length ?? 0) >= 3);
+
+export function buildUnitsPayload(buildings: NewDevBuilding[], variants: NewDevVariant[],
+  placements: Record<string, NewDevPlacement> | undefined, surroundings: Surroundings | null, weather: string) {
+  const mb = unitBuildings(buildings);
+  if (!mb.length || !variants.length) return null;
+  const pl = placements?.[mb[0]!.model!.source];
+  const rot = pl?.rotation ?? 0;
+  const a = (rot * Math.PI) / 180;
+  // Map coordinates → the model's own metres (the inverse of placeLocal).
+  const toLocal = (lon: number, lat: number): [number, number] => {
+    if (!pl) return [0, 0];
+    const mx = 111_320 * Math.cos((pl.lat * Math.PI) / 180), my = 110_540;
+    const xr = (lon - pl.lon) * mx, yr = (lat - pl.lat) * my;
+    return [Math.round((xr * Math.cos(a) - yr * Math.sin(a)) * 100) / 100, Math.round((xr * Math.sin(a) + yr * Math.cos(a)) * 100) / 100];
+  };
+  const bPrime = groundBPrime(buildings.map((b) => outlineGeometry(b.ring)));
+  const layersOf = (v: NewDevVariant, p: AssemblyPart) => v.assemblies?.[p] ?? typicalAssembly(v.frameId, p, v.u[p], bPrime);
+  return {
+    weather,
+    north_deg: rot,
+    buildings: mb.map((b) => ({
+      id: b.id, name: b.name, zones: b.model!.zones, windows: b.model!.windows ?? [], outline: b.model!.local,
+      addons: (b.model!.addons ?? []).filter((x) => x.kind !== "railing"), include_attic: !!b.model!.includeAttic,
+      zref: b.model!.zref ?? 0, eave: b.model!.roof?.z0 ?? b.floors * b.floorHeightM,
+    })),
+    context: pl && surroundings ? {
+      buildings: surroundings.buildings.map((c) => ({ ring: c.ring.map(([lon, lat]) => toLocal(lon, lat)), height: Math.round(c.heightM * 10) / 10 })),
+      trees: surroundings.trees.map((t) => { const [x, y] = toLocal(t.lon, t.lat); return { x, y, h: t.h, crown: t.crown }; }),
+    } : {},
+    options: variants.map((v) => ({
+      id: v.id, name: v.name, frame: v.frameId, u_win: v.u.win, u: { wall: v.u.wall, roof: v.u.roof, floor: v.u.floor },
+      infiltration_ach: v.infiltrationAch,
+      ventilation_ach: v.ventilationAch, heat_recovery: effectiveHeatRecovery(v),
+      layers: Object.fromEntries(ASSEMBLY_PARTS.map((p) => [p, energyPlusLayers(layersOf(v, p), p)])),
+    })),
+  };
+}
