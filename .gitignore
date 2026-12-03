@@ -91,3 +91,6 @@ data/poseidon_stock.sqlite3-shm
 
 # Local data backups before rebuilds (large)
 data/backups/
+
+# Framtiden: per-apartment EnergyPlus results cache (rebuilt on demand)
+data/newdev_units/

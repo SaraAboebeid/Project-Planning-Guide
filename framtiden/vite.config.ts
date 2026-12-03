@@ -9,7 +9,11 @@ import path from "path";
    Only the interface lives here. Packages come from the main planner's
    node_modules (linked), so there is one React. */
 const PLANNER_SRC = path.resolve(process.cwd(), "..", "frontend", "src");
-const API = process.env.VITE_API_PROXY_TARGET || "http://localhost:8000";
+/* Framtiden runs its OWN backend from this branch (2026-12-03, like Poseidon on
+   :8012): `backend/` of the Framtiden_Byggutveckling worktree on :8013, so every
+   Framtiden endpoint lives on this branch and the main planner's backend stays
+   untouched. On a server, point VITE_API_PROXY_TARGET (or a reverse proxy) at it. */
+const API = process.env.VITE_API_PROXY_TARGET || "http://localhost:8013";
 
 export default defineConfig({
   plugins: [react()],
