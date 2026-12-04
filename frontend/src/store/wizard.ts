@@ -395,6 +395,25 @@ interface ProjectState {
   /* New Development pipeline (buildingDevelopmentType "new"): drawn buildings,
      design options and their simulation. Absent on renovation projects. */
   newDev?: NewDevState;
+  /* Framtiden renovation section (2026-12-04): which bundled area model the project is
+     (framtiden/src/pilots/jattesten_existing.json) and which of its buildings are in the
+     renovation plan. Absent on the planner's own projects. */
+  renovationArea?: RenovationAreaState;
+  /* Framtiden renovation section: weights, flagged buildings, chosen measures and the
+     staged-plan settings (shape: framtiden/src/renovation/model.ts RenoPlan). */
+  renovationPlan?: Record<string, unknown>;
+}
+
+export interface RenovationAreaState {
+  /** A bundled area model (Jättesten); absent = buildings chosen on the map. */
+  pilot?: "jattesten";
+  /** Buildings chosen on the map or from a neighbourhood (absent for a pilot, whose
+   *  buildings come from its model). id = "lat,lon" of the outline's centre. */
+  buildings?: { id: string; name: string; outline: [number, number][]; centroid: [number, number] }[];
+  /** The neighbourhood the buildings were taken from, if any. */
+  district?: string | null;
+  /** Ids of the buildings included in the renovation plan. */
+  included: string[];
 }
 
 export interface StagedMilestone { id: string; year: number; kind: "building-pct" | "building-level" | "portfolio-pct"; value: number | null; enabled: boolean }

@@ -1,6 +1,6 @@
 /* Page frame: header (brand, navigation, language) and footer. */
 import type { ReactNode } from "react";
-import { NavLink, Link } from "react-router-dom";
+import { NavLink, Link, useLocation } from "react-router-dom";
 import { Home } from "lucide-react";
 import { useT, useLang, setLang } from "@planner/i18n";
 
@@ -14,6 +14,7 @@ export const PLANNER_URL: string | null =
 export default function Shell({ children }: { children: ReactNode }) {
   const t = useT();
   const lang = useLang();
+  const location = useLocation();
   return (
     <div style={{ minHeight: "100%", display: "flex", flexDirection: "column" }}>
       <header className="ft-header">
@@ -28,8 +29,8 @@ export default function Shell({ children }: { children: ReactNode }) {
           </Link>
           <nav className="ft-nav">
             <NavLink to="/" end className={({ isActive }) => (isActive ? "is-active" : "")}>{t("Projects")}</NavLink>
-            <NavLink to="/new/1" className={({ isActive }) => (isActive ? "is-active" : "")}>{t("New development")}</NavLink>
-            {PLANNER_URL && <a href={PLANNER_URL} target="_blank" rel="noopener noreferrer">{t("Renovation")} ↗</a>}
+            <NavLink to="/new/1" className={() => (location.pathname.startsWith("/new") ? "is-active" : "")}>{t("New development")}</NavLink>
+            <NavLink to="/renovate/1" className={() => (location.pathname.startsWith("/renovate") ? "is-active" : "")}>{t("Renovation")}</NavLink>
           </nav>
           {/* Back to the main planner's home page (its landing page), same tab (2026-12-04). */}
           {PLANNER_URL && (

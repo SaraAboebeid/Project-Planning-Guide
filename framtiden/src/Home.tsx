@@ -2,14 +2,16 @@
    planner, until those steps are rebuilt here), and reopen saved projects. */
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, ArrowUpRight, Building2, Hammer, FolderOpen, Loader2 } from "lucide-react";
+import { ArrowRight, Building2, Hammer, FolderOpen, Loader2 } from "lucide-react";
 import { useT, useLang } from "@planner/i18n";
 import { useWizardStore } from "@planner/store/wizard";
 import { projectsBackend } from "@planner/utils/projectStore";
 import { openProject } from "@planner/utils/projectSave";
 import type { ProjectMeta } from "@planner/api/accounts";
-import { PLANNER_URL, FRAMTIDEN_CITY } from "./Shell";
+import { FRAMTIDEN_CITY } from "./Shell";
 import { ensurePilots } from "./pilots";
+import { routeForProject } from "./renovation/route";
+import { newRenovationProject } from "./renovation/jattesten";
 
 export default function Home() {
   const t = useT();
@@ -33,12 +35,21 @@ export default function Home() {
     navigate("/new/1");
   };
 
+  /** A new renovation project: buildings are chosen on the map in Step 1 (saved ones, such
+   *  as Jättesten with its area model, open from the list below). */
+  const startRenovation = async () => {
+    reset();
+    setProject(newRenovationProject());
+    navigate("/renovate/1");
+  };
+
   const open = async (p: ProjectMeta) => {
     setOpening(p.id); setNote(null);
     try {
       const step = await openProject(p.id);
-      if (useWizardStore.getState().project.buildingDevelopmentType === "new") navigate(`/new/${step || 1}`);
-      else setNote(t("Renovation projects open in the renovation planner."));
+      const to = routeForProject(step);
+      if (to) navigate(to);
+      else setNote(t("This renovation project was made in the main planner - open it there."));
     } finally { setOpening(null); }
   };
   const date = (iso: string) => new Date(iso).toLocaleDateString(lang === "sv" ? "sv-SE" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -60,20 +71,18 @@ export default function Home() {
             <p>{t("Upload the architect's model (Rhino, IFC or DXF) or draw the buildings, then compare ways to build them: Wikells constructions and ventilation, energy against the building regulations, carbon and cost over 50 years, and a report.")}</p>
             <span className="ft-go">{t("Start")} <ArrowRight size={15} /></span>
           </button>
-          {PLANNER_URL ? (
-            <a className="ft-start-card" href={PLANNER_URL} target="_blank" rel="noopener noreferrer">
-              <Hammer size={26} color="var(--accent)" strokeWidth={1.6} />
-              <h3>{t("Plan a renovation")}</h3>
-              <p>{t("Existing buildings: data and façades, the energy baseline, renovation packages and a staged plan. Opens the renovation planner.")}</p>
-              <span className="ft-go">{t("Open the renovation planner")} <ArrowUpRight size={15} /></span>
-            </a>
-          ) : null}
+          <button className="ft-start-card" onClick={() => void startRenovation()}>
+            <Hammer size={26} color="var(--accent)" strokeWidth={1.6} />
+            <h3>{t("Plan a renovation")}</h3>
+            <p>{t("Existing buildings anywhere in Gothenburg: building data and condition, the energy baseline, renovation measures and packages with Wikells prices, a 10-year staged plan and a report.")}</p>
+            <span className="ft-go">{t("Start")} <ArrowRight size={15} /></span>
+          </button>
         </div>
       </section>
 
       <section className="ft-card">
         <div style={{ display: "flex", alignItems: "center", marginBottom: 10 }}>
-          <h2 className="ft-h2">{t("Planned projects")}</h2>
+          <h2 className="ft-h2">{t("Saved projects")}</h2>
         </div>
         {note && <div className="ft-notice ft-notice-info" style={{ marginBottom: 10 }}>{note}</div>}
         {projects == null ? (

@@ -98,3 +98,7 @@ data/newdev_daylight/
 data/material_sources.json
 data/wikells/
 .venv-foton/
+
+# Framtiden renovation section databases (2026-12-04)
+data/framtiden_renovation.sqlite3*
+data/framtiden_renovation_secrets.sqlite3*

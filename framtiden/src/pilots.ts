@@ -16,6 +16,7 @@ import { seCityId } from "@planner/config/countryNav";
 import { applyPlacement } from "./placement";
 import { FRAMTIDEN_CITY } from "./Shell";
 import jattesten from "./pilots/jattesten.json";
+import { ensureRenovationPilot } from "./renovation/jattesten";
 
 const PILOT_NAME = "Jättesten";
 /** Set once seeded, so a pilot the user deletes is not brought back. */
@@ -123,6 +124,7 @@ async function seed(): Promise<void> {
 let once: Promise<void> | null = null;
 /** Make sure the pilot projects exist (once per page load; never throws). */
 export function ensurePilots(): Promise<void> {
-  once ??= seed().catch(() => { /* a pilot that cannot be saved is not worth blocking the app */ });
+  once ??= seed().catch(() => { /* a pilot that cannot be saved is not worth blocking the app */ })
+    .then(() => ensureRenovationPilot()).catch(() => { /* same */ });
   return once;
 }

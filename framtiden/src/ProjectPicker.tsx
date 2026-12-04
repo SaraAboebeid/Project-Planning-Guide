@@ -11,6 +11,7 @@ import { openProject, saveProject } from "@planner/utils/projectSave";
 import type { ProjectMeta } from "@planner/api/accounts";
 import { FRAMTIDEN_CITY } from "./Shell";
 import { ensurePilots } from "./pilots";
+import { routeForProject } from "./renovation/route";
 
 /** The wizard re-mounts its step page on this event, so no half-done upload
  *  or selection from the previous project lingers. */
@@ -40,12 +41,13 @@ export default function ProjectPicker() {
     try {
       await keepCurrent();
       const step = await openProject(id);
-      if (useWizardStore.getState().project.buildingDevelopmentType !== "new") {
-        setNote(t("Renovation projects open in the renovation planner."));
+      const to = routeForProject(step);
+      if (!to) {
+        setNote(t("This renovation project was made in the main planner - open it there."));
         return;
       }
       switched();
-      navigate(`/new/${step || 1}`);
+      navigate(to);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally { setBusy(false); }

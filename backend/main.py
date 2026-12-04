@@ -38,12 +38,17 @@ from backend import simdb
 from backend import accounts
 from backend import pv_optimizer
 from backend import staged_plan
+# Framtiden renovation section (2026-12-04): Poseidon's renovation wizard backend, own prefix + database.
+from backend import reno_stock, reno_catalogue, reno_staged
 
 app = FastAPI(title="Project Planning Guide API", version="0.1.0")
 # Email sign-in + saved projects (backend/accounts.py).
 app.include_router(accounts.router)
 # Staged renovation plan: MILP timing of measures within a budget (backend/staged_plan.py).
 app.include_router(staged_plan.router)
+app.include_router(reno_stock.router)
+app.include_router(reno_catalogue.router)
+app.include_router(reno_staged.router)
 
 app.add_middleware(
     CORSMiddleware,

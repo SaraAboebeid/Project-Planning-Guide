@@ -7,6 +7,7 @@ import "./i18n";
 import Shell from "./Shell";
 import Home from "./Home";
 import NewDevWizard from "./NewDevWizard";
+import RenovationWizard from "./RenovationWizard";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -15,6 +16,7 @@ createRoot(document.getElementById("root")!).render(
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/new/:n" element={<NewDevWizard />} />
+          <Route path="/renovate/:n" element={<RenovationWizard />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Shell>
