@@ -92,3 +92,6 @@ data/poseidon_stock.sqlite3-shm
 
 # Local data backups before rebuilds (large)
 data/backups/
+
+# Wikells material register (licensed) and its derived caches - never commit
+data/wikells/

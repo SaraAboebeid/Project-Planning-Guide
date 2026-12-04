@@ -380,6 +380,7 @@ function waitForTilesetGeometry(tileset, budgetMs) {
 // attempts/timeoutMs are parameterised so startup can take one short, bounded
 // shot at alignment (buildings on screen fast) while the slower retry budget
 // moves to a background pass — see the startup sequence.
+let _calibTerrain = null;
 async function refreshBuildingBaseOffsetFromTiles({ attempts = 3, timeoutMs = 12000 } = {}) {
   if (calibrationInProgress) return;
   // Any loaded ground-truth massing (Google's photorealistic mesh, or Cesium OSM
@@ -435,6 +436,37 @@ async function refreshBuildingBaseOffsetFromTiles({ attempts = 3, timeoutMs = 12
     // at raw ellipsoid height" - retry a few times with a short pause instead, so
     // buildings self-correct once the tileset catches up rather than staying
     // permanently misaligned with it.
+    // Google photorealistic (2026-12-04): read the ground from Cesium World Terrain
+    // instead of the mesh. clampToHeightMostDetailed on 240 points city-wide made
+    // Google stream its finest (2 m) tiles at every point - thousands of tiles,
+    // ~1 GB, re-fired on every timeout without cancelling - which starved the
+    // tiles of the actual view, so the photorealistic layer stayed blurry.
+    // Terrain heights are small height-map tiles from a different server, are
+    // ellipsoidal like Google's mesh, and have no roofs or trees to dodge.
+    if (tilesEnabled && googleTileset && !osmEnabled) {
+      try {
+        if (!_calibTerrain) _calibTerrain = await Cesium.CesiumTerrainProvider.fromIonAssetId(1);
+        const carts = [];
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
+          carts.push(Cesium.Cartographic.fromDegrees(minLon + c * lonStep, minLat + r * latStep));
+        await Promise.race([
+          Cesium.sampleTerrainMostDetailed(_calibTerrain, carts),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Terrain sampling timeout')), 15000)),
+        ]);
+        const tv = carts.map(c => (Number.isFinite(c.height) ? Math.max(0, c.height) : NaN));
+        const ok = tv.filter(Number.isFinite);
+        if (ok.length) {
+          const avg = ok.reduce((a, b) => a + b, 0) / ok.length;
+          const values = tv.map(v => (Number.isFinite(v) ? v : avg));
+          groundOffsetGrid = { minLon, maxLon, minLat, maxLat, lonStep, latStep, cols, rows, values, avg };
+          buildingBaseOffsetMeters = avg;
+          return;
+        }
+      } catch (err) {
+        console.warn('Terrain calibration failed, falling back to the 3D tiles:', err.message);
+      }
+    }
+
     let clamped = null;
     let lastErr = null;
     for (let attempt = 1; attempt <= attempts && !clamped; attempt++) {
@@ -494,10 +526,11 @@ async function loadGoogleTiles(token, { skipAutoRebuild = false } = {}) {
     if (googleTileset) { viewer.scene.primitives.remove(googleTileset); googleTileset = null; tilesGeometryReady = false; }
     // Exactly as per https://cesium.com/learn/cesiumjs-learn/cesiumjs-photorealistic-3d-tiles/
     googleTileset = await Cesium.createGooglePhotorealistic3DTileset();
-    // Sharper mesh: default screen-space error is 16; lower = finer tiles pulled
-    // in, at higher tile bandwidth + GPU. 4 ≈ maximum useful detail. Raise back
-    // toward 12–16 if loading feels slow.
-    googleTileset.maximumScreenSpaceError = 4;
+    // Level of detail (2026-12-04): was 4. The blurry-layer bug itself was the
+    // ground calibration (see refreshBuildingBaseOffsetFromTiles), but 4 also
+    // pulls far more tiles than a 1-2 km oblique view benefits from; 8 is still
+    // twice as sharp as Cesium's default (16) and loads noticeably faster.
+    googleTileset.maximumScreenSpaceError = 8;
     viewer.scene.primitives.add(googleTileset);
     // The tileset object resolves as soon as its root is fetched - actual ground
     // geometry is still streaming. Dropping the imagery here (as this used to do

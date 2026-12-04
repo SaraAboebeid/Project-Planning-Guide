@@ -2377,6 +2377,24 @@ def buildings_bbox_list(
     return deduped
 
 
+# ── Wikells material register: single-layer prices (2026-12-04) ───────────────
+# Step 4's layer composer (Sweden) prices each layer from Wikells' material register,
+# as Framtiden does (backend/wikells_layers.py). Only the matched articles leave the
+# server, not the licensed register.
+@app.get("/api/wikells/layer-prices")
+def wikells_layer_prices():
+    """Per library material, the Wikells articles by thickness with their cost per m²."""
+    from backend.wikells_layers import layer_prices
+    return layer_prices()
+
+
+@app.get("/api/wikells/products")
+def wikells_layer_products():
+    """The Wikells products as layer materials: families with the thicknesses Wikells sells."""
+    from backend.wikells_layers import wikells_products
+    return wikells_products()
+
+
 # ── Boverket materials ───────────────────────────────────────────────────────
 @app.get("/api/boverket/materials")
 def boverket_materials(component: str = Query(...)):

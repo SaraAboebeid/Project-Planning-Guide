@@ -31,6 +31,7 @@ import { ASSUMPTIONS, MODEL_ASSUMPTIONS, STUDY_PERIOD_YR } from "../config/optim
 import { measureLifeYears, replacementsWithin } from "../config/serviceLifeSE";
 import { computeAssemblyU, MATERIAL_BY_ID, type AssemblyLayer, type ComponentKind } from "../config/assemblyLayers";
 import { computeAssemblyCarbon, nearestWikellsAssembly } from "../utils/assemblyCosting";
+import { useWikellsLayers, wikellsLayersCost, wikellsLayerNote } from "../config/wikellsLayers";
 import { parseAssemblyParts } from "../config/materialProperties";
 import type { OptimizeComponentInput, OptimizeParams, OptimizePoint, OptimizeResponse } from "../api/client";
 import type { WikellsItem } from "../config/wikellsData";
@@ -152,6 +153,10 @@ interface ComponentConfig {
   costPerM2: number | null;
   costFromCode?: string;
   costDeltaU?: number;
+  /** Sweden, layer build-ups (2026-12-04): priced layer by layer from the Wikells material
+   *  register; true when a layer's thickness had to be interpolated. */
+  costFromLayers?: boolean;
+  costApprox?: boolean;
   carbonPerM2: number | null;
   carbonUnmatched?: string[];
   /** Added to the existing component, or replacing it (see RenovationCalcSelection.mode). */
@@ -1490,12 +1495,14 @@ export default function RenovationSimulator() {
     if (isNewBuild) setDraftLayers((ls) => ls.some((l) => l.materialId === EXISTING_LAYER_ID)
       ? ls.filter((l) => l.materialId !== EXISTING_LAYER_ID) : ls);
   }, [isNewBuild]);
+  // Sweden: the Wikells material register - its products as layers and a price per layer.
+  const wikellsLayers = useWikellsLayers();
   const activeLayerMaterials = useMemo(
     () => (activeItem && activeLayerKind
-      ? layerMaterialsFor(layerCountry ?? "se", activeLayerKind, baselineUForKey(activeItem.key, pickedGeo), effLayerMode)
+      ? layerMaterialsFor(layerCountry ?? "se", activeLayerKind, baselineUForKey(activeItem.key, pickedGeo), effLayerMode, wikellsLayers?.materials)
       : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [layerCountry, activeItem?.key, activeLayerKind, pickedGeo, effLayerMode]);
+    [layerCountry, activeItem?.key, activeLayerKind, pickedGeo, effLayerMode, wikellsLayers]);
   const activeBoverket = activeItem ? (boverketByComponent[activeItem.boverketComponent] ?? []) : [];
 
   const activeRecommendations = useMemo(
@@ -1606,17 +1613,20 @@ export default function RenovationSimulator() {
     const byIdSE = activeLayerMaterials ? Object.fromEntries(activeLayerMaterials.map((m) => [m.id, m])) : undefined;
     const u = computeAssemblyU(draftLayers, kind, byIdSE);
     const carbon = computeAssemblyCarbon(draftLayers, boverketAll);
-    // Cost is quoted from the nearest REAL Wikells assembly (Wikells prices
-    // complete sections, never single layers). It is matched on the NEW layers
-    // only — the existing construction is excluded — so the same materials cost
-    // the same whether added or used to rebuild; add/replace changes U and energy only.
+    // Cost (2026-12-04): each NEW layer from the Wikells material register at its
+    // thickness, incl. Wikells' overhead on labour (config/wikellsLayers.ts). The
+    // existing construction is excluded, so the same materials cost the same whether
+    // added or used to rebuild; add/replace changes U and energy only. Only when the
+    // register is not on the server: the nearest REAL Wikells assembly, as before.
     const newLayers = draftLayers.filter((l) => l.materialId !== EXISTING_LAYER_ID);
+    const layerCost = wikellsLayersCost(newLayers, wikellsLayers);
     const uNew = newLayers.length ? computeAssemblyU(newLayers, kind, byIdSE).uValue : null;
-    const cost = nearestWikellsAssembly(uNew, kind, allItems);
+    const cost = layerCost.costPerM2 == null ? nearestWikellsAssembly(uNew, kind, allItems) : null;
     // Name the actual insulation (mineral wool, EPS, wood fibre …) not a generic
     // "mm ins." — with look-alike U-values the material is what tells packages apart.
     const insLayers = draftLayers.filter((l) => l.materialId.startsWith("mw_")
-      || ["eps", "xps", "pir", "cellulose", "wood_fibre"].includes(l.materialId));
+      || ["eps", "xps", "pir", "cellulose", "wood_fibre"].includes(l.materialId)
+      || (l.materialId.startsWith("wk:") && MATERIAL_BY_ID[l.materialId]?.category === "insulation"));
     const insName = insLayers.length
       ? insLayers.map((l) => `${l.thicknessMm} mm ${(MATERIAL_BY_ID[l.materialId]?.label ?? t("insulation")).toLowerCase()}`).join(" + ")
       : t("custom");
@@ -1625,8 +1635,11 @@ export default function RenovationSimulator() {
       componentKey: activeItem.key,
       name: draftName.trim() || `${verb} ${insName} · U ${u.uValue?.toFixed(2) ?? "—"}`,
       source: "layers", layers: draftLayers, uValue: u.uValue, mode: effLayerMode,
-      costPerM2: cost?.costSEK ?? null, costFromCode: cost?.code, costDeltaU: cost?.deltaU,
-      carbonPerM2: carbon.total, carbonUnmatched: carbon.unmatched,
+      costPerM2: layerCost.costPerM2 ?? cost?.costSEK ?? null, costFromCode: cost?.code, costDeltaU: cost?.deltaU,
+      costFromLayers: layerCost.costPerM2 != null, costApprox: layerCost.approx,
+      carbonPerM2: carbon.total,
+      carbonUnmatched: [...(layerCost.costPerM2 != null ? layerCost.unpriced.map((n) => `${n} (${t("no Wikells price")})`) : []),
+        ...carbon.unmatched.map((n) => `${n} (${t("no Boverket data")})`)],
     }]);
     setDraftLayers([]); setDraftName("");
   }
@@ -3208,7 +3221,8 @@ export default function RenovationSimulator() {
                         onChange={setDraftLayers}
                         materials={activeLayerMaterials}
                         presets={layerPresetsFor(layerCountry ?? "se", kindForKey(activeItem.key)!, effLayerMode)}
-                        layerNote={layerCountry ? (l) => catalogueLayerNote(layerCountry, l) : undefined}
+                        layerNote={layerCountry ? (l) => catalogueLayerNote(layerCountry, l)
+                          : wikellsLayers ? (l) => { const n = wikellsLayerNote(l, wikellsLayers); return n ? t(n) : null; } : undefined}
                       />
                       <button onClick={saveLayerConfig} disabled={draftLayers.length === 0}
                         style={{ marginTop: 10, display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 15px",
@@ -3287,6 +3301,12 @@ export default function RenovationSimulator() {
                               {" · "}
                               {c.carbonPerM2 != null ? `${c.carbonPerM2.toFixed(1)} kg CO₂e/m²` : t("carbon —")}
                             </div>
+                            {c.costFromLayers && (
+                              <div style={{ fontSize: 11, color: "rgba(255,255,255,0.32)", marginTop: 3 }}>
+                                {c.costApprox ? t("cost: Wikells material register, layer by layer (≈ some thicknesses interpolated), incl. overhead")
+                                  : t("cost: Wikells material register, layer by layer, incl. overhead")}
+                              </div>
+                            )}
                             {c.costFromCode && (
                               <div style={{ fontSize: 11, color: "rgba(255,255,255,0.32)", marginTop: 3 }}>
                                 {t("cost from Wikells {code} (nearest, ΔU {du})", { code: c.costFromCode, du: c.costDeltaU?.toFixed(2) ?? "—" })}
@@ -3294,7 +3314,7 @@ export default function RenovationSimulator() {
                             )}
                             {c.carbonUnmatched && c.carbonUnmatched.length > 0 && (
                               <div style={{ fontSize: 11, color: "#E8880C", marginTop: 3 }}>
-                                {layerCountry ? t("missing in the catalogue") : t("no Boverket data")}: {c.carbonUnmatched.join(", ")}
+                                {layerCountry ? t("missing in the catalogue") : c.costFromLayers ? t("missing") : t("no Boverket data")}: {c.carbonUnmatched.join(", ")}
                               </div>
                             )}
                           </div>

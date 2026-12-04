@@ -236,9 +236,12 @@ const STRUCTURAL_IDS = ["timber_stud", "timber_joist", "clt", "concrete", "lwc",
  *  the existing construction; "replace" builds the component new. */
 export function layerMaterialsFor(
   country: CatalogueCountry | "se", kind: ComponentKind, baselineU: number | null, mode: "add" | "replace",
+  /** Sweden: the Wikells products as layer materials (config/wikellsLayers.ts), listed first. */
+  wikells: LayerMaterial[] = [],
 ): LayerMaterial[] {
   if (country === "se") {
-    return mode === "add" ? [existingLayer(kind, baselineU), ...LAYER_MATERIALS] : LAYER_MATERIALS;
+    const list = [...wikells, ...LAYER_MATERIALS];
+    return mode === "add" ? [existingLayer(kind, baselineU), ...list] : list;
   }
   const withExisting = catalogueLayerMaterials(country, kind, baselineU);
   if (mode === "add") return withExisting;

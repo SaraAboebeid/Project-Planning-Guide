@@ -3,7 +3,10 @@
 
    Two different problems, two different (honest) answers:
 
-   COST   — Wikells prices complete SECTIONS (SEK/m², material + labour), never
+   COST   — (2026-12-04: Sweden's layer composer now prices each layer from the
+            Wikells MATERIAL REGISTER - config/wikellsLayers.ts. The nearest-assembly
+            quote below is only the fallback when the register is not on the server.)
+            Wikells' Sektionsdata prices complete SECTIONS (SEK/m², material + labour), never
             individual layers. Deriving a per-layer rate is unreliable: fitting
             the 24 exterior-wall assemblies against insulation thickness gives
             R²=0.71, and a matched-pair check disagrees with that slope by ~2x
@@ -21,6 +24,7 @@
 import type { BoverketResource, WikellsItemLike } from "../types/assembly";
 import { MATERIAL_BY_ID, type AssemblyLayer, type ComponentKind } from "../config/assemblyLayers";
 import { a4a5PerKg } from "./materialRecommendation";
+import { carbonMaterialId } from "../config/wikellsLayers";
 
 /* Keywords used to find each layer material in the Boverket database. Matching
    is substring-based and scored; the best-scoring row wins. */
@@ -124,7 +128,8 @@ export function computeAssemblyCarbon(
     if (!m) continue;
     if (m.category === "cavity") continue;           // an air gap has no material
 
-    const row = matchBoverket(l.materialId, rows);
+    // A Wikells product (wk:…) takes the Boverket entry of the material it is.
+    const row = matchBoverket(carbonMaterialId(l.materialId), rows);
     const density = row ? num(row["Density / Conversion"]) : null;
     const f = row ? a4a5PerKg(row) : null;
     const massKgM2 = density != null ? (l.thicknessMm / 1000) * density : null;

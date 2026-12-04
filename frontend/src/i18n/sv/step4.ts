@@ -839,4 +839,11 @@ export const SV_STEP4: Record<string, string> = {
   "The package chosen for {target} uses build-ups or parts you changed in 4.1 — choose again below.": "Paketet som valts för {target} använder konstruktioner eller delar som du ändrat i 4.1 – välj igen nedan.",
   "“Heating system” is not ticked in Materials & packages, so it is not part of the renovation scope — the comparison below is for information.": "”Uppvärmningssystem” är inte ikryssat under Material och paket, så det ingår inte i renoveringen – jämförelsen nedan är för information.",
   "= best retrofit in that future. Every value is measured against keeping the building as it is (0), so retrofits are ranked among themselves. Saved to the Step 5 report.": "= bästa renoveringen i den framtiden. Varje värde mäts mot att behålla byggnaden som den är (0), så renoveringarna rangordnas sinsemellan. Sparas i rapporten i steg 5.",
+  // Step 4 layer composer: Wikells material register prices (2026-12-04)
+  "no Wikells price": "inget Wikells-pris",
+  "missing": "saknas",
+  "cost: Wikells material register, layer by layer, incl. overhead": "kostnad: Wikells materialregister, skikt för skikt, inkl. omkostnader",
+  "cost: Wikells material register, layer by layer (≈ some thicknesses interpolated), incl. overhead": "kostnad: Wikells materialregister, skikt för skikt (≈ vissa tjocklekar interpolerade), inkl. omkostnader",
+  "no Wikells price for this material": "inget Wikells-pris för detta material",
+  "kept as is — no cost, no new embodied carbon": "behålls som den är – ingen kostnad, ingen ny inbyggd koldioxid",
 };
