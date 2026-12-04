@@ -9,6 +9,7 @@ import { useT } from "@planner/i18n";
 import { STUDY_PERIOD_YR } from "@planner/config/newDevelopment";
 import { outlineGeometry, quantities, stageTotal, type NewDevBuilding, type VariantSummary } from "@planner/utils/newDevCalc";
 import { groundBPrime, type AssemblyLayerSpec, type AssemblyPart } from "@planner/utils/newDevAssemblies";
+import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { fmt, th, td, tdNum } from "./shared";
 import { CARRIERS } from "@planner/config/hvacSystems";
 import { heatingElectricityKwh } from "./energyRules";
@@ -167,80 +168,172 @@ export function OptionsTable({ rows, fresh }: { rows: OptionFigures[]; fresh: bo
 
 const short = (r: OptionFigures) => r.s.variant.name.split(" · ")[0] ?? r.s.variant.name;
 
-/** Cost (x) against life-cycle carbon (y); dot size = energy use. The best trade-offs on cost
- *  and carbon form a staircase (the Pareto front); everything above-right of it is worse on both.
- *  Options with the same figures share one dot. A ring = best trade-off on all three
- *  (cost, carbon and energy). */
-export function ParetoPlot({ rows }: { rows: OptionFigures[] }) {
-  const t = useT();
-  const [hover, setHover] = useState<Pt | null>(null);
-  const valid = rows.filter((r) => r.lcc && r.lifeCycleT != null && r.energyKwhM2 != null);
-  if (valid.length < 2) return <div style={{ fontSize: 12.5, color: "var(--muted)", padding: "30px 0", textAlign: "center" }}>{t("Run Step 3's energy simulation to compare the options on cost, carbon and energy.")}</div>;
-  // Same figures (copies of an option) -> one dot.
-  const groups = new Map<string, OptionFigures[]>();
-  for (const r of valid) {
-    const k = `${Math.round(r.lcc![1]! / 5e4)}|${Math.round(r.lifeCycleT! / 2)}|${Math.round(r.energyKwhM2!)}`;
-    groups.set(k, [...(groups.get(k) ?? []), r]);
-  }
-  const pts: Pt[] = [...groups.values()].map((rs) => ({ rs, r: rs[0]!, cost: rs[0]!.lcc![1]! / 1e6, lo: rs[0]!.lcc![0]! / 1e6, hi: rs[0]!.lcc![2]! / 1e6, co2: rs[0]!.lifeCycleT!, e: rs[0]!.energyKwhM2!, front: false }));
-  for (const p of pts) p.front = !pts.some((q) => q !== p && q.cost <= p.cost && q.co2 <= p.co2 && (q.cost < p.cost || q.co2 < p.co2));
-  const front = pts.filter((p) => p.front).sort((a, b) => a.cost - b.cost);
 
-  const W = 760, H = 380, l = 70, r = 24, top = 16, bot = 52;
-  const xs = pts.flatMap((p) => [p.lo, p.hi]), ys = pts.map((p) => p.co2);
-  const nice = (lo: number, hi: number) => { const pad = (hi - lo) * 0.12 || hi * 0.1 || 1; return [Math.max(0, lo - pad), hi + pad]; };
-  const [x0, x1] = nice(Math.min(...xs), Math.max(...xs)), [y0, y1] = nice(Math.min(...ys), Math.max(...ys));
-  const X = (v: number) => l + ((v - x0) / (x1 - x0)) * (W - l - r), Y = (v: number) => top + (1 - (v - y0) / (y1 - y0)) * (H - top - bot);
-  const es = pts.map((p) => p.e), e0 = Math.min(...es), e1 = Math.max(...es);
-  const R = (e: number) => 7 + (e1 > e0 ? ((e - e0) / (e1 - e0)) * 11 : 5);
-  const ticks = (a: number, b: number) => { const s = Math.pow(10, Math.floor(Math.log10((b - a) / 4))); const st = [1, 2, 5, 10].map((m) => m * s).find((v) => (b - a) / v <= 6)!; const o = []; for (let v = Math.ceil(a / st) * st; v <= b; v += st) o.push(v); return o; };
-  // Staircase: up from the cheapest best option, then step right-and-down through the others.
-  const stair: [number, number][] = [[X(front[0]!.cost), top]];
-  front.forEach((p, i) => { if (i) stair.push([X(p.cost), Y(front[i - 1]!.co2)]); stair.push([X(p.cost), Y(p.co2)]); });
-  stair.push([W - r, Y(front[front.length - 1]!.co2)]);
-  const shade = [...stair, [W - r, top] as [number, number]];
-  const label = (p: Pt) => p.rs.map(short).join(", ");
-  const names = (p: Pt) => p.rs.map((x) => x.s.variant.name).join(" = ");
+/* Trade-off chart (rebuilt 2026-12-04 in the renovation planner's style, its optimiser chart
+   frontend/src/components/ParetoChart.tsx): cost (x) against life-cycle carbon (y), energy use as
+   colour (darker = less) with a colour bar, a solid line through the best trade-offs on cost and
+   carbon, a ring on every option nothing beats on all three, "better" written in the good corner,
+   a legend drawing the plot's own markers, and a click pins the option's figures in a card.
+   Options with the same figures share one dot. */
+const VIRIDIS: [number, number, number][] = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
+function viridis(t: number): string {
+  const x = Math.max(0, Math.min(1, t)) * (VIRIDIS.length - 1);
+  const i = Math.floor(x), f = x - i;
+  const a = VIRIDIS[i]!, b = VIRIDIS[Math.min(VIRIDIS.length - 1, i + 1)]!;
+  return `rgb(${Math.round(a[0] + (b[0] - a[0]) * f)},${Math.round(a[1] + (b[1] - a[1]) * f)},${Math.round(a[2] + (b[2] - a[2]) * f)})`;
+}
+const DOT_R = 8, RING_R = 13;
+const FRONT_COLOR = "#B8A3D0", OPT_COLOR = "#8B6EAD";
+const INK = (o: number) => `rgba(22,33,31,${o})`;
+
+interface Pt { rs: OptionFigures[]; r: OptionFigures; x: number; y: number; c: number; lo: number; hi: number; fill: string; front: boolean; label: string }
+
+function LegendMark({ kind, lo, hi }: { kind: "dot" | "front" | "ring"; lo?: string; hi?: string }) {
   return (
-    <div style={{ position: "relative", maxWidth: 900 }}>
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", maxWidth: 900, height: "auto", display: "block" }} onMouseLeave={() => setHover(null)}>
-        <polygon points={shade.map(([a, b]) => `${a},${b}`).join(" ")} fill="#16211f" fillOpacity={0.045} />
-        {ticks(y0, y1).map((v) => <g key={`y${v}`}><line x1={l} x2={W - r} y1={Y(v)} y2={Y(v)} stroke="#ebe8e0" /><text x={l - 6} y={Y(v) + 3} fontSize="10" textAnchor="end" fill="#898781">{fmt(v)}</text></g>)}
-        {ticks(x0, x1).map((v) => <g key={`x${v}`}><line x1={X(v)} x2={X(v)} y1={top} y2={H - bot} stroke="#f3f1ea" /><text x={X(v)} y={H - bot + 14} fontSize="10" textAnchor="middle" fill="#898781">{fmt(v, v < 10 ? 1 : 0)}</text></g>)}
-        <polyline points={stair.map(([a, b]) => `${a},${b}`).join(" ")} fill="none" stroke="#16211f" strokeWidth={1.4} strokeDasharray="5 3" />
-        <text x={W - r - 6} y={top + 14} fontSize="10.5" textAnchor="end" fill="#6b6860">{t("shaded: worse on both cost and carbon")}</text>
-        <text x={(l + W - r) / 2} y={H - 10} fontSize="11" textAnchor="middle" fill="#55524b">{t("Cost over {n} years, MSEK (line: energy at half - double today's price)", { n: STUDY_PERIOD_YR })}</text>
-        <text x={14} y={(top + H - bot) / 2} fontSize="11" textAnchor="middle" fill="#55524b" transform={`rotate(-90 14 ${(top + H - bot) / 2})`}>{t("Life-cycle carbon, t CO₂e")}</text>
-        {pts.map((p) => (
-          <g key={p.r.s.variant.id} onMouseEnter={() => setHover(p)} style={{ cursor: "default" }} opacity={p.front ? 1 : 0.6}>
-            <line x1={X(p.lo)} x2={X(p.hi)} y1={Y(p.co2)} y2={Y(p.co2)} stroke={p.r.s.variant.color} strokeWidth={2} strokeOpacity={0.55} />
-            <circle cx={X(p.cost)} cy={Y(p.co2)} r={R(p.e)} fill={p.r.s.variant.color} fillOpacity={0.88}
-              stroke={p.r.pareto ? "#16211f" : "#ffffff"} strokeWidth={p.r.pareto ? 2.2 : 1.5} />
-            <text x={X(p.cost) + R(p.e) + 4} y={Y(p.co2) - R(p.e) + 2} fontSize="11" fill="#16211f" stroke="#fff" strokeWidth={3} paintOrder="stroke">{label(p)}</text>
-          </g>
-        ))}
-      </svg>
-      {hover && (
-        <div style={{ position: "absolute", top: 8, left: 80, background: "rgba(22,33,31,0.92)", color: "#fff", fontSize: 11.5, padding: "6px 9px", lineHeight: 1.5, pointerEvents: "none", maxWidth: 420 }}>
-          <b>{names(hover)}</b>{hover.rs.length > 1 && <> · {t("same figures")}</>}<br />
-          {t("Cost")}: {fmt(hover.cost, 1)} MSEK ({t("energy at half price")} {fmt(hover.lo, 1)} · {t("at double")} {fmt(hover.hi, 1)})<br />
-          {t("Carbon")}: {fmt(hover.co2)} t CO₂e · {t("Energy")}: {fmt(hover.e)} kWh/m²·yr<br />
-          {hover.front ? t("On the best-trade-off line: no option is both cheaper and lower in carbon") : t("Another option is at least as cheap and lower in carbon")}
-        </div>
-      )}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 11.5, color: "var(--ink-2)", marginTop: 4 }}>
-        {pts.map((p) => <span key={p.r.s.variant.id} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ width: 9, height: 9, borderRadius: 99, background: p.r.s.variant.color }} />{names(p)}</span>)}
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><svg width="34" height="18"><circle cx="7" cy="9" r="5" fill="#c9c5ba" /><circle cx="24" cy="9" r="8" fill="#c9c5ba" /></svg>{t("dot size: energy use, {a}–{b} kWh/m²·yr", { a: fmt(e0), b: fmt(e1) })}</span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><svg width="26" height="12"><line x1="0" y1="6" x2="26" y2="6" stroke="#16211f" strokeWidth="1.4" strokeDasharray="5 3" /></svg>{t("best trade-offs on cost and carbon (Pareto front)")}</span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="#fff" stroke="#16211f" strokeWidth="2" /></svg>{t("ring: also best on energy use")}</span>
-      </div>
-      <div style={{ fontSize: 12, color: "var(--ink-2)", marginTop: 8, lineHeight: 1.5 }}>
-        {front.length === 1
-          ? t("{o} is both the cheapest and the lowest in carbon, so there is no trade-off to make: the front is a single corner. It becomes a curve when one option is cheaper but another has less carbon.", { o: names(front[0]!) })
-          : t("Moving along the line from left to right buys less carbon for more money; options in the shaded area are beaten on both.")}
-      </div>
-    </div>
+    <svg width={kind === "front" ? 30 : kind === "dot" ? 26 : 30} height={28} style={{ flexShrink: 0 }} aria-hidden>
+      {kind === "dot" && (<>
+        <circle cx={6} cy={14} r={5} fill={lo} stroke={INK(0.35)} />
+        <circle cx={19} cy={14} r={5} fill={hi} stroke={INK(0.35)} />
+      </>)}
+      {kind === "front" && <line x1={1} y1={14} x2={29} y2={14} stroke={FRONT_COLOR} strokeWidth={2.5} />}
+      {kind === "ring" && (<>
+        <circle cx={15} cy={14} r={RING_R - 1} fill="rgba(139,110,173,0.12)" stroke={OPT_COLOR} strokeWidth={2.2} />
+        <circle cx={15} cy={14} r={5} fill={viridis(0.3)} stroke="#fff" strokeWidth={1.2} />
+      </>)}
+    </svg>
   );
 }
 
-interface Pt { rs: OptionFigures[]; r: OptionFigures; cost: number; lo: number; hi: number; co2: number; e: number; front: boolean }
+export function ParetoPlot({ rows, height = 360 }: { rows: OptionFigures[]; height?: number }) {
+  const t = useT();
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const valid = rows.filter((r) => r.lcc && r.lifeCycleT != null && r.energyKwhM2 != null);
+  const pts: Pt[] = useMemo(() => {
+    // Same figures (copies of an option) -> one dot.
+    const groups = new Map<string, OptionFigures[]>();
+    for (const r of valid) {
+      const k = `${Math.round(r.lcc![1]! / 5e4)}|${Math.round(r.lifeCycleT! / 2)}|${Math.round(r.energyKwhM2!)}`;
+      groups.set(k, [...(groups.get(k) ?? []), r]);
+    }
+    const es = valid.map((r) => r.energyKwhM2!), e0 = Math.min(...es), e1 = Math.max(...es);
+    const out: Pt[] = [...groups.values()].map((rs) => {
+      const r = rs[0]!;
+      return { rs, r, x: r.lcc![1]! / 1e6, y: r.lifeCycleT!, c: r.energyKwhM2!, lo: r.lcc![0]! / 1e6, hi: r.lcc![2]! / 1e6,
+        fill: viridis(e1 > e0 ? (r.energyKwhM2! - e0) / (e1 - e0) : 0.5), front: false, label: rs.map(short).join(", ") };
+    });
+    for (const p of out) p.front = !out.some((q) => q !== p && q.x <= p.x && q.y <= p.y && (q.x < p.x || q.y < p.y));
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows]);
+  if (pts.length === 0 || valid.length < 2) return <div style={{ fontSize: 12.5, color: "var(--muted)", padding: "30px 0", textAlign: "center" }}>{t("Run Step 3's energy simulation to compare the options on cost, carbon and energy.")}</div>;
+
+  const frontier = pts.filter((p) => p.front).sort((a, b) => a.x - b.x);
+  const es = pts.map((p) => p.c), e0 = Math.min(...es), e1 = Math.max(...es);
+  const pad = (arr: number[]): [number, number] => { const lo = Math.min(...arr), hi = Math.max(...arr); const p = (hi - lo) * 0.12 || hi * 0.08 || 1; return [Math.max(0, lo - p), hi + p]; };
+  const dx = pad(pts.map((p) => p.x)), dy = pad(pts.map((p) => p.y));
+  const names = (p: Pt) => p.rs.map((x) => x.s.variant.name).join(" = ");
+  const pinned = pts.find((p) => p.r.s.variant.id === pinnedId) ?? null;
+  const shortlisted = pts.filter((p) => p.r.pareto);
+
+  const OptionDot = (props: { cx?: number; cy?: number; payload?: Pt }) => {
+    const { cx, cy, payload: p } = props;
+    if (cx == null || cy == null || !p) return null;
+    const on = p.r.s.variant.id === pinnedId;
+    return (
+      <g style={{ cursor: "pointer" }}>
+        {p.r.pareto && <circle cx={cx} cy={cy} r={RING_R} fill="rgba(139,110,173,0.12)" stroke={OPT_COLOR} strokeWidth={on ? 3 : 2.2} />}
+        <circle cx={cx} cy={cy} r={DOT_R} fill={p.fill} stroke={on ? INK(0.9) : "#fff"} strokeWidth={on ? 2 : 1.5} />
+        <text x={cx + RING_R + 4} y={cy - 6} fontSize={12} fontWeight={600} fill={INK(0.85)} stroke="#fff" strokeWidth={3} paintOrder="stroke">{p.label}</text>
+      </g>
+    );
+  };
+  const Tip = ({ active, payload }: { active?: boolean; payload?: Array<{ payload: Pt }> }) => {
+    if (!active || !payload?.length) return null;
+    const p = payload[0]!.payload;
+    if (!p?.rs) return null;
+    return (
+      <div style={{ background: "#fff", border: `1px solid ${INK(0.15)}`, padding: "8px 11px", fontSize: 12, lineHeight: 1.55, maxWidth: 300, boxShadow: "var(--shadow)" }}>
+        <div style={{ fontWeight: 700, marginBottom: 3 }}>{names(p)}{p.rs.length > 1 && <span style={{ fontWeight: 400, color: INK(0.55) }}> · {t("same figures")}</span>}</div>
+        <div>{t("Cost over {n} years", { n: STUDY_PERIOD_YR })}: <b>{fmt(p.x, 1)} MSEK</b></div>
+        <div style={{ color: INK(0.6) }}>{t("energy at half price {a} · at double {b} MSEK", { a: fmt(p.lo, 1), b: fmt(p.hi, 1) })}</div>
+        <div>{t("Life-cycle carbon")}: <b>{fmt(p.y)} t CO₂e</b></div>
+        <div style={{ color: INK(0.7) }}>{t("Energy use")}: {fmt(p.c)} kWh/m²·yr</div>
+        <div style={{ color: OPT_COLOR, marginTop: 3 }}>{t("click to pin its figures")}</div>
+      </div>
+    );
+  };
+
+  return (
+    <div style={{ maxWidth: 940 }}>
+      {/* How to read it - before the chart, in plain words (as the renovation planner). */}
+      <div style={{ fontSize: 12.5, color: "var(--ink-2)", lineHeight: 1.6, marginBottom: 8 }}>
+        {t("Each dot is one design option. Further left = cheaper over {n} years; further down = less carbon over the life cycle; the colour shows energy use (darker = less). The best options sit towards the bottom-left.", { n: STUDY_PERIOD_YR })}
+      </div>
+      <div style={{ display: "flex", gap: 10 }}>
+        <div style={{ flex: 1, height, position: "relative", minWidth: 0 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <ScatterChart margin={{ top: 14, right: 40, bottom: 30, left: 18 }}>
+              <CartesianGrid stroke={INK(0.07)} />
+              <XAxis type="number" dataKey="x" domain={dx} allowDataOverflow tick={{ fill: INK(0.55), fontSize: 11 }}
+                tickFormatter={(v: number) => fmt(v, v < 10 ? 1 : 0)} stroke={INK(0.2)}
+                label={{ value: t("Cost over {n} years (MSEK)", { n: STUDY_PERIOD_YR }), position: "bottom", offset: 12, fill: INK(0.7), fontSize: 12 }} />
+              <YAxis type="number" dataKey="y" domain={dy} allowDataOverflow tick={{ fill: INK(0.55), fontSize: 11 }} width={58}
+                tickFormatter={(v: number) => fmt(v)} stroke={INK(0.2)}
+                label={{ value: t("Life-cycle carbon (t CO₂e)"), angle: -90, position: "insideLeft", offset: -6, fill: INK(0.7), fontSize: 12, style: { textAnchor: "middle" } }} />
+              <Tooltip content={<Tip />} cursor={{ stroke: INK(0.15) }} />
+              {frontier.length > 1 && <Scatter data={frontier} line={{ stroke: FRONT_COLOR, strokeWidth: 2.5 }} lineJointType="linear" shape={() => <g />} isAnimationActive={false} legendType="none" />}
+              <Scatter data={pts} shape={<OptionDot />} isAnimationActive={false}
+                onClick={(d: unknown) => {
+                  const o = d as { r?: OptionFigures; payload?: Pt } | undefined;
+                  const id = (o?.r ?? o?.payload?.r)?.s.variant.id;
+                  if (id) setPinnedId((cur) => (cur === id ? null : id));
+                }} />
+            </ScatterChart>
+          </ResponsiveContainer>
+          {/* The good corner, labelled where it is. */}
+          <span style={{ position: "absolute", left: 92, bottom: 66, fontSize: 11, fontWeight: 600, color: INK(0.4), pointerEvents: "none" }}>↙ {t("better")}</span>
+        </div>
+        {/* colour scale for energy use */}
+        <div style={{ width: 78, display: "flex", flexDirection: "column", alignItems: "center", paddingBottom: 30, paddingTop: 10 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: INK(0.7), textAlign: "center", lineHeight: 1.3 }}>{t("Energy use")}</div>
+          <div style={{ fontSize: 10, color: INK(0.5), marginBottom: 4 }}>kWh/m²·yr</div>
+          <div style={{ fontSize: 11, color: INK(0.55) }}>{fmt(e1)} · {t("more")}</div>
+          <div style={{ width: 12, flex: 1, margin: "3px 0", border: `1px solid ${INK(0.12)}`,
+            background: `linear-gradient(to top, ${viridis(0)}, ${viridis(0.25)}, ${viridis(0.5)}, ${viridis(0.75)}, ${viridis(1)})` }} />
+          <div style={{ fontSize: 11, color: INK(0.55) }}>{fmt(e0)} · {t("less")}</div>
+        </div>
+      </div>
+
+      {/* Legend - the same markers as the plot. */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: "4px 16px", fontSize: 12, color: "var(--ink-2)", marginTop: 4, paddingLeft: 8 }}>
+        <span style={{ display: "flex", gap: 7, alignItems: "center" }}><LegendMark kind="dot" lo={viridis(0.1)} hi={viridis(0.9)} />{t("One design option (colour = energy use)")}</span>
+        <span style={{ display: "flex", gap: 7, alignItems: "center" }}><LegendMark kind="front" />{t("Lowest carbon you can get for each cost")}</span>
+        <span style={{ display: "flex", gap: 7, alignItems: "center" }}><LegendMark kind="ring" />{t("Shortlisted: nothing else is better on cost, carbon and energy at once (click to see its figures)")}</span>
+      </div>
+      <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 6, paddingLeft: 8, lineHeight: 1.5 }}>
+        {frontier.length === 1
+          ? t("{o} is both the cheapest and the lowest in carbon, so there is no trade-off to make. The line appears when one option is cheaper but another has less carbon.", { o: names(frontier[0]!) })
+          : t("Moving along the line from left to right buys less carbon for more money.")}
+        {" "}{shortlisted.some((p) => !p.front) && t("A shortlisted ring can sit above the line: it may cost or emit a little more but use clearly less energy, which the line (cost and carbon only) does not show.")}
+      </div>
+
+      {/* Pinned option - a stationary card, unlike the hover tooltip. */}
+      {pinned && (
+        <div style={{ marginTop: 10, padding: "11px 14px", background: "rgba(139,110,173,0.07)", border: "1px solid rgba(139,110,173,0.35)", display: "flex", gap: 12, alignItems: "flex-start" }}>
+          <div style={{ flex: 1, fontSize: 12.5, lineHeight: 1.6 }}>
+            <div style={{ fontWeight: 700, color: OPT_COLOR, marginBottom: 2 }}>{names(pinned)}</div>
+            <div>{t("Cost over {n} years", { n: STUDY_PERIOD_YR })}: <b>{fmt(pinned.x, 1)} MSEK</b>
+              <span style={{ color: "var(--muted)" }}> · {t("energy at half price {a} · at double {b} MSEK", { a: fmt(pinned.lo, 1), b: fmt(pinned.hi, 1) })}</span></div>
+            <div>{t("Life-cycle carbon")}: <b>{fmt(pinned.y)} t CO₂e</b>
+              <span style={{ color: "var(--muted)" }}> · {t("materials {a} t + energy {b} t", { a: fmt(pinned.r.embodiedT), b: fmt(pinned.r.operationalT ?? 0) })}</span></div>
+            <div>{t("Energy use")}: <b>{fmt(pinned.c)} kWh/m²·yr</b></div>
+            {pinned.r.maxRegret != null && <div>{t("Worst miss vs best")}: <b>{pinned.r.maxRegret < 1 ? t("0 - never behind") : `${fmt(pinned.r.maxRegret / 1e6, 1)} MSEK`}</b></div>}
+            <div style={{ color: "var(--muted)" }}>{pinned.r.pareto ? t("Shortlisted: no other option is at least as good on cost, carbon and energy at once.")
+              : pinned.front ? t("On the line: no option is both cheaper and lower in carbon.") : t("Another option is at least as cheap and lower in carbon.")}</div>
+          </div>
+          <button onClick={() => setPinnedId(null)} style={{ background: "transparent", border: 0, cursor: "pointer", color: "var(--muted)", fontSize: 16, lineHeight: 1 }} title={t("Clear selection")}>×</button>
+        </div>
+      )}
+    </div>
+  );
+}

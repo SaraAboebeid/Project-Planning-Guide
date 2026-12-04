@@ -70,9 +70,6 @@ export default function NewDevCarbon() {
 
       <Card>
         <SectionTitle>{t("Cost, carbon and energy - the best trade-offs")}</SectionTitle>
-        <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>
-          {t("Lower-left is better: cheaper and less carbon. Smaller dots use less energy. A ringed option is a best trade-off - no other option is at least as good on cost, carbon and energy use at once.")}
-        </div>
         <ParetoPlot rows={figs} />
       </Card>
 

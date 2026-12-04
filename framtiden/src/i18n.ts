@@ -399,6 +399,32 @@ const FRAMTIDEN_SV: Record<string, string> = {
   "Layer build-ups: {s}.": "Skiktuppbyggnader: {s}.",
   "Cost: walls, roof and ground slab from the Step 2 layers at Wikells prices × their areas, plus the heating plant and the energy over {n} years. Windows, the frame, floors and inner walls are not priced yet. Energy-price futures as in the renovation planner: half, today's and double today's prices.":
     "Kostnad: väggar, tak och grundplatta från skikten i steg 2 till Wikells priser × deras areor, plus värmeanläggningen och energin under {n} år. Fönster, stomme, bjälklag och innerväggar är inte prissatta ännu. Energiprisframtider som i renoveringsplaneraren: halva, dagens och dubbla dagens priser.",
+  // Step 4 trade-off chart, renovation-planner style (2026-12-04)
+  "Each dot is one design option. Further left = cheaper over {n} years; further down = less carbon over the life cycle; the colour shows energy use (darker = less). The best options sit towards the bottom-left.": "Varje punkt är ett designalternativ. Längre till vänster = billigare över {n} år; längre ner = mindre koldioxid över livscykeln; färgen visar energianvändningen (mörkare = mindre). De bästa alternativen ligger nere till vänster.",
+  "Cost over {n} years (MSEK)": "Kostnad över {n} år (MSEK)",
+  "Life-cycle carbon (t CO₂e)": "Livscykelns koldioxid (t CO₂e)",
+  "Life-cycle carbon": "Livscykelns koldioxid",
+  "Energy use": "Energianvändning",
+  "better": "bättre",
+  "more": "mer",
+  "less": "mindre",
+  "same figures": "samma värden",
+  "Cost over {n} years": "Kostnad över {n} år",
+  "energy at half price {a} · at double {b} MSEK": "energi till halva priset {a} · dubbla {b} MSEK",
+  "click to pin its figures": "klicka för att fästa dess värden",
+  "One design option (colour = energy use)": "Ett designalternativ (färg = energianvändning)",
+  "Lowest carbon you can get for each cost": "Lägsta koldioxid du kan få för varje kostnad",
+  "Shortlisted: nothing else is better on cost, carbon and energy at once (click to see its figures)": "Utvald: inget annat är bättre på kostnad, koldioxid och energi samtidigt (klicka för att se värdena)",
+  "{o} is both the cheapest and the lowest in carbon, so there is no trade-off to make. The line appears when one option is cheaper but another has less carbon.": "{o} är både billigast och lägst i koldioxid, så det finns ingen avvägning att göra. Linjen visas när ett alternativ är billigare men ett annat har mindre koldioxid.",
+  "Moving along the line from left to right buys less carbon for more money.": "Längs linjen från vänster till höger köper man mindre koldioxid för mer pengar.",
+  "A shortlisted ring can sit above the line: it may cost or emit a little more but use clearly less energy, which the line (cost and carbon only) does not show.": "En utvald ring kan ligga ovanför linjen: den kan kosta eller släppa ut lite mer men använda klart mindre energi, vilket linjen (bara kostnad och koldioxid) inte visar.",
+  "materials {a} t + energy {b} t": "material {a} t + energi {b} t",
+  "Shortlisted: no other option is at least as good on cost, carbon and energy at once.": "Utvald: inget annat alternativ är minst lika bra på kostnad, koldioxid och energi samtidigt.",
+  "On the line: no option is both cheaper and lower in carbon.": "På linjen: inget alternativ är både billigare och lägre i koldioxid.",
+  "Another option is at least as cheap and lower in carbon.": "Ett annat alternativ är minst lika billigt och lägre i koldioxid.",
+  "Clear selection": "Rensa val",
+  "Worst miss vs best": "Största miss mot bästa",
+  "0 - never behind": "0 – aldrig efter",
 };
 
 Object.assign(SV, FRAMTIDEN_SV);
