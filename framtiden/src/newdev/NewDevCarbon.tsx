@@ -20,6 +20,8 @@ import { useNewDev, StepHeader, Card, SectionTitle, Notice, Provisional, fmt } f
 import { forwardVariants, useFgeo } from "./energyRules";
 import { useWizardStore } from "@planner/store/wizard";
 import { OptionsTable, ParetoPlot, useOptionFigures } from "./OptionsCompare";
+import { PV_COST_SEK_KWP, usePvProduction } from "./SolarPanel";
+import { useHeatingAssumptions } from "./heatingAssumptions";
 
 type ChartRow = { name: string; a13: number; a4: number; a5: number; b6: number; total: number; } & Record<string, string | number>;
 
@@ -34,13 +36,14 @@ const ELEMENT_COLORS: Record<ElementKey, string> = {
 export default function NewDevCarbon() {
   const t = useT();
   const [nd] = useNewDev();
+  const hsig = useHeatingAssumptions(nd);   // the project's own heating values
   const { buildings, sim } = nd;
   const variants = forwardVariants(nd.variants);           // the options taken forward in Step 2
   const { fgeo } = useFgeo(useWizardStore((s) => s.project.city), nd.fgeo);
   const fresh = !!sim && sim.inputSig === simInputSig(buildings, nd.variants);
 
   const summaries = useMemo(() => variants.map((v) => summarise(buildings, v, fresh ? sim!.results : [], fgeo)),
-    [variants, buildings, sim, fresh, fgeo]);
+    [variants, buildings, sim, fresh, fgeo, hsig]);
   const lifecycle = fresh;   // operational energy in the chart once Step 3 has simulated
 
   // One row per option: kg CO₂e/m² per building element (+ operational energy in the life-cycle view).
@@ -59,7 +62,8 @@ export default function NewDevCarbon() {
     return row;
   });
 
-  const figs = useOptionFigures(buildings, summaries, annuity(DISCOUNT, STUDY_PERIOD_YR));
+  const pvBy = usePvProduction(buildings, nd.placements);
+  const figs = useOptionFigures(buildings, summaries, annuity(DISCOUNT, STUDY_PERIOD_YR), pvBy);
   const chartTip = { background: "#ffffff", border: "1px solid rgba(22,33,31,0.12)", fontSize: 12 };
 
   return (
@@ -76,6 +80,7 @@ export default function NewDevCarbon() {
             { dh: CARRIERS.district_heating.carbonKgPerKwh, el: CARRIERS.electricity.carbonKgPerKwh, n: STUDY_PERIOD_YR,
               dhp: CARRIERS.district_heating.tariffSek, elp: CARRIERS.electricity.tariffSek })}{" "}
           {t("Replacements during the life cycle (B4) and end of life (C) are not included yet.")}{" "}
+          {t("Solar panels: the buildings use their power themselves up to the electricity they buy over a year (hour-by-hour match not modelled, surplus not counted); it lowers bought electricity, its cost and carbon. Panels cost {a} SEK/kWp (above 100 kWp {b}), Energimyndigheten / IEA PVPS survey 2024; their own material carbon and replacement after 25 years are not counted yet.", { a: PV_COST_SEK_KWP.small, b: PV_COST_SEK_KWP.large })}{" "}
           {t("Cost: walls, roof and ground slab from the Step 2 layers at Wikells prices × their areas, plus the heating plant and the energy over {n} years. Windows, the frame, floors and inner walls are not priced yet. Energy-price futures as in the renovation planner: half, today's and double today's prices.", { n: STUDY_PERIOD_YR })}
         </p>
       </Card>

@@ -7,6 +7,7 @@
  */
 import type { CSSProperties, ReactNode } from "react";
 import { useT } from "@planner/i18n";
+import { FRAME_TYPES } from "@planner/config/newDevelopment";
 
 export {
   useNewDev, newId, variantFromLevel, fmt,
@@ -19,8 +20,17 @@ import { defaultVariants as plannerDefaults } from "@planner/pages/newdev/shared
  *  planner's purple/blue pair failed both). Options are coloured by their order,
  *  so A, B, C read the same in every step and chart. */
 export const VARIANT_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"];   // 8 slots, validated 2026-12-03
+/** Frames offered in Framtiden: no CLT (2026-12-03) - Wikells has no CLT, and every material
+ *  here comes from Wikells. */
+export const FRAMES = FRAME_TYPES.filter((f) => f.id !== "clt");
+/** A CLT option becomes a light timber frame, its name too ("timber (CLT)" → "timber frame"). */
+export function withoutClt<T extends { frameId: string; name: string }>(v: T): T {
+  if (v.frameId !== "clt" && !/CLT/.test(v.name)) return v;
+  const name = v.name.replace(/timber \(CLT\)/g, "timber frame").replace(/\(CLT\)/g, "").replace(/\bCLT\b/g, "timber frame").replace(/\s{2,}/g, " ").trim();
+  return { ...v, frameId: v.frameId === "clt" ? "timber_frame" : v.frameId, name };
+}
 /** The three fixed reference options (A, B, C): editing one makes the user's own copy. */
-export const defaultVariants = () => plannerDefaults().map((v, i) => ({ ...v, color: VARIANT_COLORS[i % VARIANT_COLORS.length]!, reference: true }));
+export const defaultVariants = () => plannerDefaults().map((v, i) => withoutClt({ ...v, color: VARIANT_COLORS[i % VARIANT_COLORS.length]!, reference: true }));
 /** Recoloured options when any is off the palette order, else null. */
 export function recolorVariants<T extends { color: string }>(vs: T[]): T[] | null {
   return vs.some((v, i) => v.color !== VARIANT_COLORS[i % VARIANT_COLORS.length])

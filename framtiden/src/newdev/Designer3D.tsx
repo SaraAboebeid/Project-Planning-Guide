@@ -5,7 +5,7 @@
 import { useMemo, useState } from "react";
 import { Box, Scissors, Plus, Pencil, Trash2 } from "lucide-react";
 import { useT } from "@planner/i18n";
-import { outlineGeometry, modelWwrByOrientation, type NewDevBuilding, type NewDevVariant, type NewDevPlacement, type NewDevSimResult } from "@planner/utils/newDevCalc";
+import { heatingIdOf, outlineGeometry, modelWwrByOrientation, ventOf, type NewDevBuilding, type NewDevVariant, type NewDevPlacement, type NewDevSimResult } from "@planner/utils/newDevCalc";
 import {
   ASSEMBLY_PARTS, ASSEMBLY_PART_LABEL, NEW_LAYER_BY_ID, ASSEMBLY_FACTOR_SOURCE, assemblyFigures, groundBPrime,
   type AssemblyLayerSpec, type AssemblyPart,
@@ -23,7 +23,14 @@ import Building3D, { type ColorMode, type CutMode, type SectionHit } from "./Bui
 import SectionDrawing from "./SectionDrawing";
 import { useSurroundings } from "./surroundings";
 import AssemblyEditor from "./AssemblyEditor";
+import HeatingPanel from "./HeatingPanel";
+import type { HeatingAssumptions } from "./heatingAssumptions";
 import { Card, SectionTitle, fmt } from "./shared";
+
+/** The steps of building an option, in order. */
+type StepId = AssemblyPart | "heating" | "solar";
+const STEPS: StepId[] = ["wall", "roof", "floor", "heating", "solar"];
+const STEP_LABEL: Record<StepId, string> = { wall: "External walls", roof: "Roof", floor: "Ground slab", heating: "Heating system", solar: "Solar panels" };
 
 const SLAB: Record<string, { thicknessM: number; color: string }> = {
   concrete: { thicknessM: 0.25, color: "#a9a9a4" },
@@ -36,11 +43,17 @@ const ramp = (x: number) => RAMP[Math.max(0, Math.min(RAMP.length - 1, Math.roun
 const U_SCALE: Record<AssemblyPart, [number, number]> = { wall: [0.1, 0.35], roof: [0.06, 0.25], floor: [0.06, 0.3] };
 const CO2_SCALE: [number, number] = [10, 150];
 
-export default function Designer3D({ buildings, variants, patch, placements, demolished = [], cityId = null, createOwn, canCreate = true, sunMoment, onSunMoment, sims = [], onPv, onRemove }: {
+export default function Designer3D({ buildings, variants, patch, placements, demolished = [], cityId = null, createOwn, canCreate = true, sunMoment, onSunMoment, sims = [], onPv, onRemove, onHeating, assumptions, onAssumptions }: {
+  /** The project's own heating values, and changing them. */
+  assumptions?: HeatingAssumptions; onAssumptions?: (a: HeatingAssumptions) => void;
+  /** Choose the option's heating system; returns the id of the option that changed. */
+  onHeating?: (v: NewDevVariant, heatingId: string) => string | void;
   /** Delete one of the user's own options. */
   onRemove?: (id: string) => void;
   /** The options' simulation results (for the heat pump's electricity) and saving a building's solar panels. */
-  sims?: NewDevSimResult[]; onPv?: (buildingId: string, pv: BuildingPv) => void;
+  sims?: NewDevSimResult[];
+  /** Save solar panels: per building, the same for every option. */
+  onPv?: (pv: Record<string, BuildingPv>) => void;
   /** Date and hour for the sun and shadows (shared with the daylight plans in Step 3). */
   sunMoment?: SunMoment; onSunMoment?: (m: SunMoment) => void;
   /** "+ Create your own": copies an option as the user's own; returns the new option's id. */
@@ -72,7 +85,10 @@ export default function Designer3D({ buildings, variants, patch, placements, dem
   const [naming, setNaming] = useState<string | null>(null);   // the own option being renamed
   const v = variants.find((x) => x.id === activeId) ?? variants[0];
   const [part, setPart] = useState<AssemblyPart>("wall");
-  const [side, setSide] = useState<"layers" | "solar">("layers");
+  const [side, setSide] = useState<"layers" | "solar" | "heating">("layers");
+  const step: StepId = side === "layers" ? part : side;
+  const stepIdx = STEPS.indexOf(step);
+  const go = (id: StepId) => { if (id === "heating" || id === "solar") setSide(id); else { setSide("layers"); setPart(id); } };
   const [colorMode, setColorMode] = useState<ColorMode>("material");
   const [cut, setCut] = useState<CutMode>("none");
   const [cutPos, setCutPos] = useState(0.5);
@@ -88,12 +104,19 @@ export default function Designer3D({ buildings, variants, patch, placements, dem
     // The typical build-ups in Wikells products (options A, B, C show only Wikells materials).
     return Object.fromEntries(ASSEMBLY_PARTS.map((p) => [p, optionLayers(v, p, bPrime, coldAttic, wkProducts)])) as Record<AssemblyPart, AssemblyLayerSpec[]>;
   }, [v, bPrime, coldAttic, wkProducts]);
-  // Layer edits are a draft (shown in the model and the section) until Save (2026-12-03);
-  // switching option or part drops an unsaved draft.
-  const [draft, setDraft] = useState<{ key: string; layers: AssemblyLayerSpec[] } | null>(null);
-  const draftKey = `${v?.id}-${part}`;
-  const dirty = !!draft && draft.key === draftKey;
-  const layers = useMemo(() => (saved && dirty ? { ...saved, [part]: draft!.layers } : saved), [saved, dirty, draft, part]);
+  // The option is built step by step - walls, roof, ground slab, heating - as a draft (shown in
+  // the model and the section) and saved in one go at the end (2026-12-04). The draft belongs
+  // to one option: it waits while another option is looked at.
+  const [draft, setDraft] = useState<{ vid: string; layers: Partial<Record<AssemblyPart, AssemblyLayerSpec[]>>; heatingId?: string; pv?: Record<string, BuildingPv> } | null>(null);
+  const mine = draft && v && draft.vid === v.id ? draft : null;
+  const optionDirty = !!mine && (Object.keys(mine.layers).length > 0 || mine.heatingId != null);
+  const pvDirty = !!mine?.pv && Object.keys(mine.pv).length > 0;
+  const dirty = optionDirty || pvDirty;
+  // The buildings with the unsaved solar panels, for the panel list and the 3D view.
+  const withPv = (bs: NewDevBuilding[]) => (mine?.pv ? bs.map((b) => (mine.pv![b.id] ? { ...b, pv: mine.pv![b.id] } : b)) : bs);
+  const shownBuildings = useMemo(() => withPv(buildings), [buildings, mine]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const shownInside = useMemo(() => withPv(buildingsInside), [buildingsInside, mine]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const layers = useMemo(() => (saved && mine ? { ...saved, ...mine.layers } : saved), [saved, mine]);
   const figs = useMemo(() => layers && v ? Object.fromEntries(ASSEMBLY_PARTS.map((p) =>
     [p, assemblyFigures(layers[p], p, { climateConcrete: v.climateConcrete, groundBPrime: bPrime })])) as Record<AssemblyPart, ReturnType<typeof assemblyFigures>> : null,
   [layers, v, bPrime]);
@@ -109,11 +132,23 @@ export default function Designer3D({ buildings, variants, patch, placements, dem
   if (!v || !layers || !figs) return null;
   if (!buildings.length) return null;
 
-  const setLayers = (ls: AssemblyLayerSpec[]) => {
-    const u = assemblyFigures(ls, part, { climateConcrete: v.climateConcrete, groundBPrime: bPrime }).u;
-    const constructions = { ...(v.constructions ?? {}) }; delete constructions[part];
-    const id = patch(v.id, { assemblies: { ...(v.assemblies ?? {}), [part]: ls }, constructions,
-      ...(u != null ? { u: { ...v.u, [part]: Math.round(u * 1000) / 1000 } } : {}) });
+  /** Save the whole draft to the option: every edited part's layers (and its U-value) and the
+   *  heating system - one change, so a reference becomes one own copy. */
+  const saveDraft = () => {
+    if (!mine) return;
+    const assemblies = { ...(v.assemblies ?? {}) }, constructions = { ...(v.constructions ?? {}) }, u = { ...v.u };
+    for (const [pt, ls] of Object.entries(mine.layers) as [AssemblyPart, AssemblyLayerSpec[]][]) {
+      assemblies[pt] = ls; delete constructions[pt];
+      const uu = assemblyFigures(ls, pt, { climateConcrete: v.climateConcrete, groundBPrime: bPrime }).u;
+      if (uu != null) u[pt] = Math.round(uu * 1000) / 1000;
+    }
+    // Heating and ventilation must agree: an exhaust-air heat pump needs exhaust ventilation.
+    const h = mine.heatingId;
+    const heat = h == null ? {} : h === "eahp" ? { heatingId: h, ventId: "fvp" } : { heatingId: h, ...(ventOf(v).heatingId ? { ventId: "f" } : {}) };
+    // Solar panels belong to the buildings (every option), so they never make an own copy.
+    if (pvDirty) onPv?.(mine.pv!);
+    const id = optionDirty ? patch(v.id, { assemblies, constructions, u, ...heat }) : v.id;
+    setDraft(null);
     if (typeof id === "string" && id !== v.id) setActiveId(id);      // a reference became the user's own copy
   };
   const reset = () => {
@@ -211,13 +246,13 @@ export default function Designer3D({ buildings, variants, patch, placements, dem
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.45fr) minmax(340px, 1fr)", gap: 16, alignItems: "start" }}>
         <div>
-          <Building3D buildings={buildingsInside} placements={placements} layers={layers} slab={SLAB[v.frameId] ?? SLAB.concrete!}
+          <Building3D buildings={shownInside} placements={placements} layers={layers} slab={SLAB[v.frameId] ?? SLAB.concrete!}
             glazing={(b) => modelWwrByOrientation(b) ?? v.wwr} colorMode={colorMode} partColor={partColor}
-            cut={cut} cutPos={cutPos} cutAcross={cutAcross} selectedPart={part} onPick={setPart}
+            cut={cut} cutPos={cutPos} cutAcross={cutAcross} selectedPart={part} onPick={(p) => go(p)}
             surroundings={showSurround ? surround.data : null} onSection={setSectionHit} sun={sunNow} sunPath={sunDay} />
           {cut === "section" && sectionHit && buildings[sectionHit.buildingIndex] && (
             <SectionDrawing building={buildings[sectionHit.buildingIndex]!} widthM={sectionHit.widthM} layers={layers}
-              slab={SLAB[v.frameId] ?? SLAB.concrete!} optionName={v.name} onPick={setPart} />
+              slab={SLAB[v.frameId] ?? SLAB.concrete!} optionName={v.name} onPick={(p) => go(p)} />
           )}
           {cut === "section" && !sectionHit && (
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>{t("Move the section slider until the cut passes through a building to see its section and layer details.")}</div>
@@ -270,28 +305,44 @@ export default function Designer3D({ buildings, variants, patch, placements, dem
         </div>
 
         <div>
-          {/* What the right-hand side edits: the layers, or the solar panels on the roofs. */}
+          {/* Build the option step by step: walls → roof → ground slab → heating → solar panels. */}
           <div style={{ display: "flex", marginBottom: 10 }}>
-            {([["layers", t("Layers")], ["solar", t("Solar panels")]] as const).map(([id, label], i) => (
-              <button key={id} onClick={() => setSide(id)} style={{ ...seg(side === id), flex: 1, borderRadius: 0, marginLeft: i ? -1 : 0, fontWeight: 700 }}>{label}</button>
-            ))}
-          </div>
-          {side === "solar" ? (
-            <SolarPanel buildings={buildings} placements={placements} variant={v} sims={sims} onChange={(bid, pv) => onPv?.(bid, pv)} />
-          ) : <>
-          <MaterialSources />
-          <div style={{ display: "flex", gap: 0, marginBottom: 10 }}>
-            {ASSEMBLY_PARTS.map((p, i) => (
-              <button key={p} onClick={() => setPart(p)} style={{ ...seg(part === p), flex: 1, borderRadius: 0, marginLeft: i ? -1 : 0 }}>
-                {t(ASSEMBLY_PART_LABEL[p])}{v.assemblies?.[p] ? " ●" : ""}
+            {STEPS.map((id, i) => (
+              <button key={id} onClick={() => go(id)} style={{ ...seg(step === id), flex: 1, borderRadius: 0, marginLeft: i ? -1 : 0, fontWeight: 600, padding: "5px 4px", fontSize: 11.5 }}>
+                {i + 1} {t(STEP_LABEL[id])}{(id === "heating" ? mine?.heatingId != null : id === "solar" ? pvDirty : !!mine?.layers[id as AssemblyPart]) ? " ●" : ""}
               </button>
             ))}
           </div>
+          {step === "heating" ? (
+            <HeatingPanel buildings={buildings} variant={v} sims={sims} selected={mine?.heatingId}
+              assumptions={assumptions} onAssumptions={onAssumptions}
+              onPick={(h) => setDraft({ vid: v.id, layers: mine?.layers ?? {}, heatingId: h === heatingIdOf(v) ? undefined : h })} />
+          ) : step === "solar" ? (
+            <SolarPanel buildings={shownBuildings} placements={placements} variant={v} sims={sims}
+              onChange={(bid, pv) => setDraft({ vid: v.id, layers: mine?.layers ?? {}, heatingId: mine?.heatingId, pv: { ...(mine?.pv ?? {}), [bid]: pv } })} />
+          ) : <>
+          <MaterialSources />
           <AssemblyEditor key={`${v.id}-${part}`} part={part} layers={layers[part]} isCustom={!!v.assemblies?.[part]}
             targetU={ENERGY_LEVELS.find((l) => l.id === v.energyLevelId)?.u[part] ?? v.u[part]} climateConcrete={v.climateConcrete} groundBPrime={bPrime} frameId={v.frameId}
-            onChange={(ls) => setDraft({ key: draftKey, layers: ls })} onReset={() => { setDraft(null); reset(); }}
-            dirty={dirty} onSave={() => { if (draft) setLayers(draft.layers); setDraft(null); }} onDiscard={() => setDraft(null)} />
+            onChange={(ls) => setDraft({ vid: v.id, layers: { ...(mine?.layers ?? {}), [part]: ls }, heatingId: mine?.heatingId })}
+            onReset={() => { if (mine) { const ls = { ...mine.layers }; delete ls[part]; setDraft({ ...mine, layers: ls }); } reset(); }}
+            dirty={!!mine?.layers[part]} />
           </>}
+          {/* Back / Next, and one Save for everything changed in the steps. */}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+            <button className="ft-btn" disabled={stepIdx === 0} onClick={() => go(STEPS[stepIdx - 1]!)}
+              style={{ padding: "5px 12px", fontSize: 12.5, opacity: stepIdx === 0 ? 0.4 : 1 }}>← {t("Back")}</button>
+            {dirty && <span style={{ fontSize: 12, color: "#a86a00" }}>{t("Unsaved changes")}</span>}
+            {dirty && <button className="ft-btn" onClick={() => setDraft(null)} style={{ padding: "5px 12px", fontSize: 12.5 }}>{t("Discard")}</button>}
+            <span style={{ marginLeft: "auto" }} />
+            {stepIdx < STEPS.length - 1 && (
+              <button className="ft-btn" onClick={() => go(STEPS[stepIdx + 1]!)} style={{ padding: "5px 12px", fontSize: 12.5 }}>
+                {t("Next")}: {t(STEP_LABEL[STEPS[stepIdx + 1]!])} →</button>
+            )}
+            <button className="ft-btn ft-btn-primary" disabled={!dirty} onClick={saveDraft}
+              style={{ padding: "5px 14px", fontSize: 12.5, opacity: dirty ? 1 : 0.45 }}
+              title={v.reference && optionDirty ? t("Saves your changes as your own copy of this option") : undefined}>{t("Save option")}</button>
+          </div>
         </div>
       </div>
     </Card>

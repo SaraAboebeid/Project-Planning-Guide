@@ -65,6 +65,14 @@ export interface NewDevState {
    *  hour = clock hour in local standard time (the hour hour..hour+1). */
   sunMoment?: { month: number; day: number; hour: number };
   sim: { at: string; inputSig: string; epw: string; seconds: number; results: NewDevSimResult[] } | null;
+  /** The project's own heating-system values (Framtiden, 2026-12-04); absent = the catalogue's. */
+  heatingAssumptions?: HeatingAssumptions;
+}
+
+/** Changes to the heating catalogue (config/hvacSystems.ts) for one project. */
+export interface HeatingAssumptions {
+  systems?: Record<string, Partial<Record<"spf" | "capexFixedSek" | "capexPerKwSek" | "groundLoopPerKwSek" | "omFractionYr" | "lifetimeYr", number>>>;
+  carriers?: Partial<Record<"district_heating" | "electricity", Partial<Record<"tariffSek" | "carbonKgPerKwh", number>>>>;
 }
 
 export const DEFAULT_NEW_DEV: NewDevState = { buildings: [], demolished: [], variants: [], fgeo: 1.0, sim: null };

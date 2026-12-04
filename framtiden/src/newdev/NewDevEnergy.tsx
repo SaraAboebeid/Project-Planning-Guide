@@ -20,7 +20,8 @@ import { setWizardCanNext, setWizardNextError } from "@planner/components/wizard
 import { useT } from "@planner/i18n";
 import { useNewDev, StepHeader, Card, SectionTitle, Notice, NumField, Provisional, fmt, th, td, tdNum } from "./shared";
 import AnalysisPanel from "./AnalysisPanel";
-import { forwardVariants, useFgeo, useNewDevSim, RulesBar, ComplianceTable, RulesNote, ClassBadge } from "./energyRules";
+import { forwardVariants, useFgeo, useNewDevSim, ComplianceTable, RulesNote, ClassBadge } from "./energyRules";
+import { useHeatingAssumptions } from "./heatingAssumptions";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -28,11 +29,12 @@ export default function NewDevEnergy() {
   const t = useT();
   const city = useWizardStore((s) => s.project.city);
   const [nd, update] = useNewDev();
+  const hsig = useHeatingAssumptions(nd);   // the project's own heating values
   const { buildings, sim } = nd;
   // Every option is simulated (Step 2 compares them all); this step shows the ones taken forward.
   const variants = forwardVariants(nd.variants);
   const { fgeo, kommun } = useFgeo(city, nd.fgeo);
-  const rules = nd.rules ?? "bfs2026";
+  const rules = "bfs2026" as "bfs2026" | "bbr29";   // both rule sets are in the table; per building: the new rules
   const { fresh, run, running, error } = useNewDevSim(nd, update, city, nd.variants, { auto: true });
 
   useEffect(() => {
@@ -42,7 +44,7 @@ export default function NewDevEnergy() {
   }, [running, fresh, t]);
 
   const summaries = useMemo(() => (fresh ? variants.map((v) => summarise(buildings, v, sim!.results, fgeo)) : []),
-    [fresh, variants, buildings, sim, fgeo]);
+    [fresh, variants, buildings, sim, fgeo, hsig]);
   const failed = fresh ? sim!.results.filter((r) => r.error) : [];
 
   const monthly = useMemo(() => MONTHS.map((m, i) => {
@@ -78,7 +80,6 @@ export default function NewDevEnergy() {
               : sim ? t("The buildings or options changed since the last run.") : t("Not simulated yet.")}
           </span>
           <div style={{ marginLeft: "auto" }}>
-            <RulesBar rules={rules} setRules={(r) => update({ rules: r })} fgeo={fgeo} kommun={kommun} />
           </div>
         </div>
         {error && <div style={{ marginTop: 10 }}><Notice tone="error">{t("The simulation failed: {error}", { error })}</Notice></div>}

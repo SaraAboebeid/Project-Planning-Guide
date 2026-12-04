@@ -5,8 +5,9 @@
    against the heat pump's electricity from the simulation - how much of it they cover.
    Saved with the project; the same for every option. */
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, Check, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useT } from "@planner/i18n";
+import { ASSUMPTIONS } from "@planner/config/optimizationAssumptions";
 import type { NewDevBuilding, NewDevPlacement, NewDevSimResult, NewDevVariant } from "@planner/utils/newDevCalc";
 import { heatingIdOf } from "@planner/utils/newDevCalc";
 import { HVAC_SYSTEMS } from "@planner/config/hvacSystems";
@@ -29,6 +30,45 @@ function slopeYield(lat: number, lon: number, s: RoofSlope, tilt: number): Promi
   return yieldCache.get(key)!;
 }
 
+/** Solar panel cost per kWp excl. VAT (the planner's PV assumptions, Energimyndigheten / IEA PVPS
+ *  survey 2024): 10-100 kWp on apartment buildings, and above 100 kWp. */
+const pvAssumption = (k: string) => ASSUMPTIONS.SE.find((a) => a.key === k);
+export const PV_COST_SEK_KWP = { small: pvAssumption("pv_capex_10_100")?.value ?? 12100, large: pvAssumption("pv_capex_100_250")?.value ?? 9400 };
+export const PV_COST_SOURCE = pvAssumption("pv_capex_10_100")?.source ?? "";
+export const pvCostSek = (kwp: number) => kwp * (kwp > 100 ? PV_COST_SEK_KWP.large : PV_COST_SEK_KWP.small);
+
+/** Each building's panels and what they make in a year (PVGIS per slope), for the tables in
+ *  Steps 2 and 4. Null kWh while the yields load or when they can't be had. */
+export function usePvProduction(buildings: NewDevBuilding[], placements?: Record<string, NewDevPlacement>) {
+  const jobs = useMemo(() => buildings.flatMap((b) => {
+    if (!b.pv || !b.model?.roof?.ridge) return [];
+    const pl = b.model.source ? placements?.[b.model.source] : undefined;
+    const lat = pl?.lat ?? 57.72, lon = pl?.lon ?? 11.9;
+    return roofSlopes(b, pl?.rotation ?? 0).map((sl) => {
+      const n = placed(sl, slopeCover(b.pv, sl)).length;
+      return { bid: b.id, sl, tilt: slopeTilt(b.pv, sl), lat, lon, kwp: n * MODULE.kwp };
+    }).filter((j) => j.kwp > 0);
+  }), [buildings, placements]);
+  const [y, setY] = useState<Record<string, number | "error">>({});
+  const keyOf = (j: (typeof jobs)[number]) => `${j.lat.toFixed(3)}|${j.lon.toFixed(3)}|${Math.round(j.tilt)}|${Math.round(j.sl.compassDeg)}`;
+  useEffect(() => {
+    let alive = true;
+    for (const j of jobs) {
+      slopeYield(j.lat, j.lon, j.sl, j.tilt).then((r) => { if (alive) setY((m) => ({ ...m, [keyOf(j)]: r.annual })); })
+        .catch(() => { if (alive) setY((m) => ({ ...m, [keyOf(j)]: "error" })); });
+    }
+    return () => { alive = false; };
+  }, [jobs]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const out: Record<string, { kwp: number; kwh: number | null }> = {};
+  for (const b of buildings) out[b.id] = { kwp: 0, kwh: 0 };
+  for (const j of jobs) {
+    const o = out[j.bid]!, a = y[keyOf(j)];
+    o.kwp += j.kwp;
+    o.kwh = o.kwh == null || a == null || a === "error" ? null : o.kwh + a * j.kwp;
+  }
+  return out;
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const PV_COLOR = "#eda100", HP_COLOR = "#2a78d6";
@@ -43,7 +83,6 @@ export default function SolarPanel({ buildings, placements, variant, sims, onCha
   const list = useMemo(() => buildings.filter((b) => b.model?.roof?.ridge)
     .sort((x, y) => x.name.localeCompare(y.name, "sv", { numeric: true })), [buildings]);
   const [bid, setBid] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
   const b = list.find((x) => x.id === bid) ?? list[0];
   const pl = b?.model?.source ? placements?.[b.model.source] : undefined;
   const lat = pl?.lat ?? 57.72, lon = pl?.lon ?? 11.9;
@@ -77,13 +116,17 @@ export default function SolarPanel({ buildings, placements, variant, sims, onCha
   // Each slope's own share; a building saved with one share for all starts from what it showed.
   const setCover = (key: RoofSlope["key"], v: number) => {
     const cover = Object.fromEntries(slopes.map((s) => [s.key, s.key === key ? v : slopeCover(pv, s)]));
-    onChange(b.id, { ...pv, cover }); setSaved(null);
+    onChange(b.id, { ...pv, cover });
   };
   const setTilt = (key: RoofSlope["key"], v: number) => {
     if (!Number.isFinite(v)) return;
     onChange(b.id, { ...pv, cover: Object.fromEntries(slopes.map((s) => [s.key, slopeCover(pv, s)])), tilt: { ...pv.tilt, [key]: Math.max(0, Math.min(90, Math.round(v))) } });
-    setSaved(null);
   };
+  // "No panels": every slope at 0 %. Turning panels back on starts the slopes that face
+  // east, south or west at 50 % (north-facing ones stay empty).
+  const none = per.every((x) => x.cover === 0);
+  const setNone = (on: boolean) => onChange(b.id, { ...pv, cover: Object.fromEntries(slopes.map((s) =>
+    [s.key, on ? 0 : Math.cos(((s.compassDeg - 180) * Math.PI) / 180) > -0.2 ? 50 : 0])) });
   const kwpOf = (x: NewDevBuilding) => (x.pv ? roofSlopes(x, (x.model?.source ? placements?.[x.model.source]?.rotation : 0) ?? 0)
     .reduce((a, s) => a + placed(s, slopeCover(x.pv, s)).length * MODULE.kwp, 0) : 0);
 
@@ -98,12 +141,6 @@ export default function SolarPanel({ buildings, placements, variant, sims, onCha
   const winter = hpMonthly ? [11, 0, 1].reduce((a, m) => a + monthly[m]!, 0) / Math.max(1, [11, 0, 1].reduce((a, m) => a + hpMonthly[m]!, 0)) : null;
   const surplus = hpMonthly ? MONTHS.filter((_, m) => monthly[m]! > hpMonthly[m]!) : [];
 
-  const next = () => {
-    const i = list.findIndex((x) => x.id === b.id);
-    setSaved(b.name);
-    setBid(list[(i + 1) % list.length]!.id);
-  };
-
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {/* Building by building */}
@@ -111,7 +148,7 @@ export default function SolarPanel({ buildings, placements, variant, sims, onCha
         {list.map((x, i) => {
           const on = x.id === b.id, k = kwpOf(x);
           return (
-            <button key={x.id} onClick={() => { setBid(x.id); setSaved(null); }}
+            <button key={x.id} onClick={() => setBid(x.id)}
               style={{ flex: 1, padding: "6px 8px", fontSize: 12.5, fontWeight: 600, cursor: "pointer", marginLeft: i ? -1 : 0,
                 border: "1px solid var(--line-strong)", background: on ? "var(--accent)" : "#fff", color: on ? "#fff" : "var(--ink-2)" }}>
               {x.name}{k > 0 ? ` · ${fmt(k, 0)} kWp` : ""}
@@ -120,8 +157,12 @@ export default function SolarPanel({ buildings, placements, variant, sims, onCha
         })}
       </div>
 
-      {/* Roof slopes */}
-      <div>
+      {/* No panels on this building at all, or the share of each slope */}
+      <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, cursor: "pointer" }}>
+        <input type="checkbox" checked={none} onChange={(e) => setNone(e.target.checked)} style={{ accentColor: "#1f5c4b" }} />
+        {t("No solar panels on {b}", { b: b.name })}
+      </label>
+      {!none && <div>
         <div style={{ fontSize: 11.5, color: "var(--muted)", marginBottom: 4 }}>{t("Roof slopes")}</div>
         {per.map(({ s, cover, n, y, failed }) => (
           <div key={s.key} style={{ fontSize: 12.5, padding: "7px 0", borderTop: "1px solid var(--line)" }}>
@@ -150,7 +191,7 @@ export default function SolarPanel({ buildings, placements, variant, sims, onCha
           </div>
         ))}
         <div style={{ fontSize: 11, color: "var(--muted)" }}>{t("Share of each slope covered: 80 % at most - room for maintenance walkways.")}</div>
-      </div>
+      </div>}
 
       {/* What it makes */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 }}>
@@ -179,13 +220,7 @@ export default function SolarPanel({ buildings, placements, variant, sims, onCha
         )}
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <button className="ft-btn" onClick={next} style={{ padding: "6px 12px" }}>
-          {t("Save and next building")} <ArrowRight size={14} />
-        </button>
-        {saved && <span style={{ fontSize: 12, color: "var(--accent)", display: "inline-flex", alignItems: "center", gap: 4 }}><Check size={13} /> {t("{b} saved", { b: saved })}</span>}
-        {loading && <Loader2 size={14} className="animate-spin" />}
-      </div>
+      {loading && <Loader2 size={14} className="animate-spin" />}
       <div style={{ fontSize: 11, color: "var(--muted)", lineHeight: 1.45 }}>
         {t("Yield from PVGIS (EU Joint Research Centre) for each slope's tilt and direction, 14 % system losses; modules about 1.0 × 1.7 m, 420 W. Shading from the neighbours is not included. The same panels for every option.")}
       </div>

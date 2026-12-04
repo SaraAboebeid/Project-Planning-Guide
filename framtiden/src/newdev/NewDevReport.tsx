@@ -18,17 +18,19 @@ import { useT } from "@planner/i18n";
 import { useNewDev, StepHeader, Card, SectionTitle, Notice, fmt, th, td, tdNum } from "./shared";
 import { forwardVariants, useFgeo, ClassBadge } from "./energyRules";
 import { BFS2026_SOURCE } from "@planner/config/bfs2026";
+import { useHeatingAssumptions } from "./heatingAssumptions";
 
 export default function NewDevReport() {
   const t = useT();
   const project = useWizardStore((s) => s.project);
   const [nd] = useNewDev();
+  const hsig = useHeatingAssumptions(nd);   // the project's own heating values
   const { buildings, sim } = nd;
   const variants = forwardVariants(nd.variants);           // the options taken forward in Step 2
   const { fgeo } = useFgeo(project.city, nd.fgeo);
   const fresh = !!sim && sim.inputSig === simInputSig(buildings, nd.variants);
   const summaries = useMemo(() => variants.map((v) => summarise(buildings, v, fresh ? sim!.results : [], fgeo)),
-    [variants, buildings, sim, fresh, fgeo]);
+    [variants, buildings, sim, fresh, fgeo, hsig]);
 
   const totalBta = buildings.reduce((a, b) => a + outlineGeometry(b.ring).footprintM2 * b.floors, 0);
   const lowestEmb = summaries.length ? summaries.reduce((a, b) => (stageTotal(b.embodied) < stageTotal(a.embodied) ? b : a)) : null;

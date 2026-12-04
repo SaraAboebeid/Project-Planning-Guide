@@ -5,7 +5,7 @@
 import { MATERIAL_INFO } from "./materialInfo";
 import { NON_WIKELLS_KEPT, asWikells, defaultFamily, familyIndex, toWikellsLayers, priceOf, useLayerPrices, useWikellsProducts, type WkFamily } from "./layerPrices";
 import { useMemo, useState } from "react";
-import { ArrowUp, ArrowDown, Trash2, Plus, RotateCcw, Info, X, Save } from "lucide-react";
+import { ArrowUp, ArrowDown, Trash2, Plus, RotateCcw, Info, X } from "lucide-react";
 import { useT } from "@planner/i18n";
 import {
   NEW_LAYER_MATERIALS, NEW_LAYER_BY_ID, ASSEMBLY_PRESETS, STUD_FRACTION, assemblyFigures, sizeForU,
@@ -32,8 +32,6 @@ export interface AssemblyEditorProps {
   onReset: () => void;
   /** Edits not yet saved to the option. */
   dirty: boolean;
-  onSave: () => void;
-  onDiscard: () => void;
 }
 
 export default function AssemblyEditor(p: AssemblyEditorProps) {
@@ -273,19 +271,11 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
           )}
         </label>
       </div>
-      {/* Save the layers to the option (edits are a draft until then). */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", borderTop: "1px solid var(--line)", paddingTop: 8 }}>
-        {p.isCustom && !p.dirty && (
-          <button className="ft-btn" style={{ padding: "4px 10px", fontSize: 12 }} onClick={p.onReset}
-            title={t("Back to the frame's typical build-up and the option's U-value")}><RotateCcw size={13} /> {t("Typical build-up")}</button>
-        )}
-        {p.dirty && <span style={{ fontSize: 12, color: "#a86a00" }}>{t("Unsaved changes")}</span>}
-        <button className="ft-btn" disabled={!p.dirty} onClick={p.onDiscard}
-          style={{ marginLeft: "auto", padding: "5px 12px", fontSize: 12.5, opacity: p.dirty ? 1 : 0.45 }}>{t("Discard")}</button>
-        <button className="ft-btn ft-btn-primary" disabled={!p.dirty} onClick={p.onSave}
-          style={{ padding: "5px 14px", fontSize: 12.5, opacity: p.dirty ? 1 : 0.45 }}><Save size={13} /> {t("Save")}</button>
-      </div>
-      {fig.notes.map((n, i) => <div key={i} style={{ fontSize: 11.5, color: "var(--muted)" }}>{t(n)}</div>)}
+      {p.isCustom && !p.dirty && (
+        <div><button className="ft-btn" style={{ padding: "4px 10px", fontSize: 12 }} onClick={p.onReset}
+          title={t("Back to the frame's typical build-up and the option's U-value")}><RotateCcw size={13} /> {t("Typical build-up")}</button></div>
+      )}
+      {fig.notes.filter((n) => !n.startsWith("Includes the ground")).map((n, i) => <div key={i} style={{ fontSize: 11.5, color: "var(--muted)" }}>{t(n)}</div>)}
     </div>
   );
 }

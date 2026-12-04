@@ -17,7 +17,8 @@ import {
 import { embodied, stageTotal, constructionCost, ventOf, heatingIdOf, summarise, type NewDevVariant } from "@planner/utils/newDevCalc";
 import { useWizardStore } from "@planner/store/wizard";
 import { Loader2, Play } from "lucide-react";
-import { useFgeo, useNewDevSim, RulesBar, ComplianceTable, RulesNote, MAX_SHORTLIST } from "./energyRules";
+import { useFgeo, useNewDevSim, ComplianceTable, RulesNote, MAX_SHORTLIST } from "./energyRules";
+import { usePvProduction } from "./SolarPanel";
 import { WIKELLS_NEW_BUILD, PART_LABEL, type ConstructionPart, type WikellsPick } from "@planner/utils/newDevWikells";
 import { WIKELLS_SOURCE } from "@planner/config/wikellsData";
 
@@ -25,7 +26,8 @@ const PARTS: ConstructionPart[] = ["wall", "roof", "floor", "win"];
 /** Wikells items grouped as the catalogue groups them, for the pickers. */
 const GROUPED: Record<ConstructionPart, [string, WikellsPick[]][]> = Object.fromEntries(PARTS.map((p) => {
   const m = new Map<string, WikellsPick[]>();
-  for (const it of WIKELLS_NEW_BUILD[p]) m.set(it.group, [...(m.get(it.group) ?? []), it]);
+  // No CLT constructions (2026-12-03): Framtiden offers no CLT.
+  for (const it of WIKELLS_NEW_BUILD[p]) if (!/\bCLT\b/.test(`${it.group} ${it.desc}`)) m.set(it.group, [...(m.get(it.group) ?? []), it]);
   return [p, [...m.entries()]];
 })) as Record<ConstructionPart, [string, WikellsPick[]][]>;
 import { useT } from "@planner/i18n";
@@ -34,8 +36,9 @@ import OptionInfo from "./OptionInfo";
 import { upgradePilot } from "../pilots";
 import {
   useNewDev, StepHeader, Card, SectionTitle, Notice, NumField, Provisional, inputStyle, fmt,
-  defaultVariants, newId, VARIANT_COLORS, recolorVariants,
+  defaultVariants, newId, VARIANT_COLORS, recolorVariants, FRAMES, withoutClt,
 } from "./shared";
+import { useHeatingAssumptions } from "./heatingAssumptions";
 
 /** 3 fixed references + up to 5 of the user's own: one validated colour each (8-slot palette). */
 const MAX_OPTIONS = 8;
@@ -46,6 +49,7 @@ const SEL = { padding: "3px 7px", fontSize: 12.5, marginBottom: 3 } as const;
 export default function NewDevDesign() {
   const t = useT();
   const [nd, update] = useNewDev();
+  const hsig = useHeatingAssumptions(nd);   // the project's own heating values
   const { buildings, variants } = nd;
 
   // First visit: the three fixed reference options. Projects from before the
@@ -60,7 +64,12 @@ export default function NewDevDesign() {
       const own = variants.filter((v) => !refs.some((r) => r.id === v.id)).map((v) => ({ ...v, reference: false, name: `${v.name} (${t("mine")})` }));
       const all = [...refs, ...own];
       update({ variants: recolorVariants(all) ?? all });
-    } else { const rc = recolorVariants(variants); if (rc) update({ variants: rc }); }   // options coloured by position
+    } else {
+      // Options coloured by position; CLT options from before 2026-12-03 become timber frame.
+      const noClt = variants.map(withoutClt), changed = noClt.some((v, i) => v !== variants[i]);
+      const rc = recolorVariants(noClt);
+      if (rc || changed) update({ variants: rc ?? noClt });
+    }
     // Jättesten saved from an older version of the model: refresh it from the bundled one.
     const up = upgradePilot(nd);
     if (up) update({ ...up, sim: nd.sim });
@@ -119,7 +128,7 @@ export default function NewDevDesign() {
     const sys = VENTILATION_SYSTEMS.find((s) => s.id === ventId)!;
     patch(v.id, { ventId, heatingId: sys.heatingId ?? (v.heatingId === "eahp" ? "dh_keep" : v.heatingId) });
   };
-  const setHeating = (v: NewDevVariant, heatingId: string) =>
+  const setHeating = (v: NewDevVariant, heatingId: string): string =>
     patch(v.id, heatingId === "eahp" ? { heatingId, ventId: "fvp" } : { heatingId, ...(ventOf(v).heatingId ? { ventId: "f" } : {}) });
 
   /** Pick (or clear) a Wikells construction: it brings its U-value, which can
@@ -139,8 +148,11 @@ export default function NewDevDesign() {
   const { fgeo, kommun } = useFgeo(city, nd.fgeo);
   const rules = nd.rules ?? "bfs2026";
   const simState = useNewDevSim(nd, update, city, variants, { auto: true, debounceMs: 1500 });
+  // What the solar panels make a year, all buildings (null while the yields load).
+  const pvBy = usePvProduction(buildings, nd.placements);
+  const pvTotal = Object.values(pvBy).reduce<number | null>((a, x) => (a == null || x.kwh == null ? null : a + x.kwh), 0);
   const compareSummaries = useMemo(() => variants.map((v) => summarise(buildings, v, simState.fresh ? nd.sim!.results : [], fgeo)),
-    [variants, buildings, nd.sim, simState.fresh, fgeo]);
+    [variants, buildings, nd.sim, simState.fresh, fgeo, hsig]);
 
   // Live embodied carbon (A1–A5) per option, kg CO₂e per m² gross floor area.
   const embodiedOf = useMemo(() => Object.fromEntries(variants.map((v) => {
@@ -165,8 +177,9 @@ export default function NewDevDesign() {
         createOwn={createOwn} canCreate={variants.length < MAX_OPTIONS}
         demolished={(nd.demolished ?? []).map((d) => d.key)} cityId="gothenburg"
         sunMoment={nd.sunMoment} onSunMoment={(m) => update({ sunMoment: m })}
-        sims={simState.fresh ? nd.sim!.results : []} onRemove={remove}
-        onPv={(bid, pv) => update({ buildings: buildings.map((x) => (x.id === bid ? { ...x, pv } : x)), sim: nd.sim })} />
+        sims={simState.fresh ? nd.sim!.results : []} onRemove={remove} onHeating={setHeating}
+        assumptions={nd.heatingAssumptions} onAssumptions={(a) => update({ heatingAssumptions: a, sim: nd.sim })}
+        onPv={(pv) => update({ buildings: buildings.map((x) => (pv[x.id] ? { ...x, pv: pv[x.id] } : x)), sim: nd.sim })} />
 
       {/* Every option simulated (EPSM RC, seconds) and checked against the energy rules;
           tick the ones to take forward to Steps 3-5. */}
@@ -180,9 +193,8 @@ export default function NewDevDesign() {
           </span>}>
           {t("Compare the options")}
         </SectionTitle>
-        <div style={{ marginBottom: 8 }}><RulesBar rules={rules} setRules={(r) => update({ rules: r })} fgeo={fgeo} kommun={kommun} /></div>
         {simState.error && <Notice tone="error">{t("The simulation failed: {error}", { error: simState.error })}</Notice>}
-        <ComplianceTable summaries={compareSummaries} rules={rules}
+        <ComplianceTable summaries={compareSummaries} pvKwh={pvTotal}
           shortlist={{ isOn: (id) => !!variants.find((v) => v.id === id)?.shortlisted, toggle: (id) => {
             const v = variants.find((x) => x.id === id)!;
             setShortlisted(id, !v.shortlisted);
@@ -270,7 +282,7 @@ export default function NewDevDesign() {
                 {t("Structural frame")} <Provisional title={t("The frame's carbon counts inner walls from typical ratios (0.25 m² load-bearing and 0.45 m² partition wall per m² floor), not this project's own quantities.")} />
               </div>
               <select value={v.frameId} onChange={(e) => patch(v.id, { frameId: e.target.value })} style={{ ...inputStyle, ...SEL }}>
-                {FRAME_TYPES.map((f) => <option key={f.id} value={f.id}>{t(f.name)}</option>)}
+                {FRAMES.map((f) => <option key={f.id} value={f.id}>{t(f.name)}</option>)}
               </select>
               <p style={{ fontSize: 11, color: "rgba(22,33,31,0.58)", margin: "0 0 4px", lineHeight: 1.35 }}>{frame ? t(frame.description) : ""}</p>
               {/* Every frame stands on a concrete ground slab, so the choice always applies. */}

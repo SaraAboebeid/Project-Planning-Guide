@@ -10,6 +10,9 @@ import { STUDY_PERIOD_YR } from "@planner/config/newDevelopment";
 import { outlineGeometry, quantities, stageTotal, type NewDevBuilding, type VariantSummary } from "@planner/utils/newDevCalc";
 import { groundBPrime, type AssemblyLayerSpec, type AssemblyPart } from "@planner/utils/newDevAssemblies";
 import { fmt, th, td, tdNum } from "./shared";
+import { CARRIERS } from "@planner/config/hvacSystems";
+import { heatingElectricityKwh } from "./energyRules";
+import { pvCostSek } from "./SolarPanel";
 import { NON_WIKELLS_KEPT, familyIndex, optionLayers, priceOf, useLayerPrices, useWikellsProducts } from "./layerPrices";
 
 const PRICE_FUTURES = [{ key: "low", label: "Cheap energy (½×)", k: 0.5 }, { key: "med", label: "Today's prices", k: 1 }, { key: "high", label: "Expensive energy (2×)", k: 2 }];
@@ -20,6 +23,11 @@ export interface OptionFigures {
   embodiedT: number; operationalTYr: number | null; operationalT: number | null; lifeCycleT: number | null;
   energyKwhM2: number | null; energyCostYr: number | null; plantSek: number;
   envelopeSek: number; unpriced: string[];
+  /** Solar panels: what they make a year (all buildings), the part of it the buildings use
+   *  themselves (counted against bought electricity), and their install cost. */
+  pvKwh: number | null; pvUsedKwh: number; pvSek: number;
+  /** Electricity the heat pump uses a year (0 with district heating). */
+  heatingElKwh: number | null;
   /** Cost over the study period under each price future (build + plant + discounted energy), SEK. */
   lcc: number[] | null;
   maxRegret: number | null;
@@ -27,7 +35,8 @@ export interface OptionFigures {
 }
 
 /** The options' figures, from the summaries and the Wikells layer prices. */
-export function useOptionFigures(buildings: NewDevBuilding[], summaries: VariantSummary[], annuityFactor: number): OptionFigures[] {
+export function useOptionFigures(buildings: NewDevBuilding[], summaries: VariantSummary[], annuityFactor: number,
+  pv: Record<string, { kwp: number; kwh: number | null }> = {}): OptionFigures[] {
   const prod = useWikellsProducts();
   const wk = useLayerPrices();
   return useMemo(() => {
@@ -51,16 +60,27 @@ export function useOptionFigures(buildings: NewDevBuilding[], summaries: Variant
         envelope += perM2 * area;
       }
       const atemp = s.operational.reduce((a, o) => a + o.atempM2, 0);
-      const bought = s.operational.reduce((a, o) => a + o.delivered.district_heating + o.delivered.electricity, 0);
       const sim = s.simulated;
-      const build = envelope + s.heatingCapexSek;
-      const lcc = sim ? PRICE_FUTURES.map((f) => build + s.costSekYr * f.k * annuityFactor) : null;
+      // Solar panels (2026-12-04): each building uses its panels' power itself, up to the electricity it
+      // buys over the year (building services, heat pump and households) - a yearly balance, the hour-by-hour
+      // match is not modelled; any surplus is left out (it would earn only about the spot price).
+      const pvKwh = Object.values(pv).reduce<number | null>((a, x) => (a == null || x.kwh == null ? null : a + x.kwh), 0);
+      const pvUsed = s.operational.reduce((a, o) => a + Math.min(pv[o.buildingId]?.kwh ?? 0, o.delivered.electricity + o.householdElKwh), 0);
+      const pvSek = buildings.reduce((a, b) => a + pvCostSek(pv[b.id]?.kwp ?? 0), 0);
+      const el = CARRIERS.electricity;
+      const bought = s.operational.reduce((a, o) => a + o.delivered.district_heating + o.delivered.electricity, 0) - pvUsed;
+      const carbonKgYr = s.carbonKgYr - pvUsed * el.carbonKgPerKwh;
+      const costSekYr = s.costSekYr - pvUsed * el.tariffSek;
+      const build = envelope + s.heatingCapexSek + pvSek;
+      const lcc = sim ? PRICE_FUTURES.map((f) => build + costSekYr * f.k * annuityFactor) : null;
+      const embodiedT = stageTotal(s.embodied) / 1000;
       return {
-        s, embodiedT: stageTotal(s.embodied) / 1000,
-        operationalTYr: sim ? s.carbonKgYr / 1000 : null, operationalT: sim ? (s.carbonKgYr * STUDY_PERIOD_YR) / 1000 : null,
-        lifeCycleT: s.lifeCycleKg != null ? s.lifeCycleKg / 1000 : null,
-        energyKwhM2: sim && atemp > 0 ? bought / atemp : null, energyCostYr: sim ? s.costSekYr : null,
+        s, embodiedT,
+        operationalTYr: sim ? carbonKgYr / 1000 : null, operationalT: sim ? (carbonKgYr * STUDY_PERIOD_YR) / 1000 : null,
+        lifeCycleT: sim ? embodiedT + (carbonKgYr * STUDY_PERIOD_YR) / 1000 : null,
+        energyKwhM2: sim && atemp > 0 ? Math.max(0, bought) / atemp : null, energyCostYr: sim ? costSekYr : null,
         plantSek: s.heatingCapexSek, envelopeSek: envelope, unpriced: [...unpriced], lcc, maxRegret: null as number | null, pareto: false,
+        pvKwh, pvUsedKwh: pvUsed, pvSek, heatingElKwh: heatingElectricityKwh(s),
       };
     });
     // Minimax regret: in each price future, how much more an option costs than the cheapest one then.
@@ -76,7 +96,7 @@ export function useOptionFigures(buildings: NewDevBuilding[], summaries: Variant
       r.pareto = !rows.some((q) => { const b = obj(q); return q !== r && b && b.every((x, i) => x <= a[i]!) && b.some((x, i) => x < a[i]!); });
     }
     return rows;
-  }, [buildings, summaries, annuityFactor, prod, wk]);
+  }, [buildings, summaries, annuityFactor, prod, wk, pv]);
 }
 
 const LABEL: Record<string, string> = { clt: "CLT", vent_gap: "air gap", membrane: "roofing felt" };
@@ -100,7 +120,7 @@ export function OptionsTable({ rows, fresh }: { rows: OptionFigures[]; fresh: bo
           <tr>
             <th style={th} rowSpan={2}>{t("Option")}</th>
             <th style={{ ...th, textAlign: "center", borderBottom: "1px solid var(--line)" }} colSpan={4}>{t("Carbon, all buildings")}</th>
-            <th style={{ ...th, textAlign: "center", borderBottom: "1px solid var(--line)" }} colSpan={2}>{t("Energy")}</th>
+            <th style={{ ...th, textAlign: "center", borderBottom: "1px solid var(--line)" }} colSpan={4}>{t("Energy a year")}</th>
             <th style={{ ...th, textAlign: "center", borderBottom: "1px solid var(--line)" }} colSpan={3}>{t("Cost over {n} years", { n: STUDY_PERIOD_YR })}</th>
           </tr>
           <tr>
@@ -108,9 +128,11 @@ export function OptionsTable({ rows, fresh }: { rows: OptionFigures[]; fresh: bo
             <th style={{ ...th, textAlign: "right" }} title={t("The energy the buildings buy × its carbon factor, every year for {n} years (B6)", { n: STUDY_PERIOD_YR })}>{t("Operational B6, {n} yr", { n: STUDY_PERIOD_YR })}</th>
             <th style={{ ...th, textAlign: "right" }}>{t("Life cycle")}</th>
             <th style={{ ...th, textAlign: "right" }} title={t("How many years of the option's lower yearly energy carbon it takes to make up for its extra material carbon, compared with the first option")}>{t("Extra material carbon paid back in")}</th>
-            <th style={{ ...th, textAlign: "right" }} title={t("Energy bought for heating, hot water and building services, per m² heated floor")}>{t("Bought, kWh/m²·yr")}</th>
+            <th style={{ ...th, textAlign: "right" }} title={t("What the solar panels make in a year (all buildings) - the same for every option")}>{t("Solar panels make")}</th>
+            <th style={{ ...th, textAlign: "right" }} title={t("Electricity the heat pump uses for heating and hot water; district heating uses none")}>{t("Heating system uses")}</th>
+            <th style={{ ...th, textAlign: "right" }} title={t("Energy bought for heating, hot water and building services, per m² heated floor, after the solar power the buildings use themselves")}>{t("Bought, kWh/m²·yr")}</th>
             <th style={{ ...th, textAlign: "right" }}>{t("Cost per year")}</th>
-            <th style={{ ...th, textAlign: "right" }} title={t("Walls, roof and ground slab from the Step 2 layers at Wikells prices × their areas, plus the heating plant")}>{t("Envelope + heating plant")}</th>
+            <th style={{ ...th, textAlign: "right" }} title={t("Walls, roof and ground slab from the Step 2 layers at Wikells prices × their areas, plus the heating plant and the solar panels")}>{t("Envelope, heating and solar")}</th>
             <th style={{ ...th, textAlign: "right" }} title={t("Building cost + {n} years of energy, discounted 3 %. Big number: energy at today's prices. Small numbers: if energy costs half / double today's price.", { n: STUDY_PERIOD_YR })}>{t("Total at today's energy price")}</th>
             <th style={{ ...th, textAlign: "right" }} title={t("Minimax regret: in the energy-price future that suits this option least, how much more it costs than the cheapest option in that future. The smallest is the safe choice whatever prices do.")}>{t("Worst miss vs best")}</th>
           </tr>
@@ -125,10 +147,13 @@ export function OptionsTable({ rows, fresh }: { rows: OptionFigures[]; fresh: bo
                 {r.operationalTYr != null && <div style={{ fontSize: 10.5, color: "var(--muted)" }}>{fmt(r.operationalTYr, 1)} t/yr</div>}</td>
               <td style={{ ...tdNum, fontWeight: 700 }}>{r.lifeCycleT != null ? `${fmt(r.lifeCycleT)} t` : "—"}</td>
               <td style={tdNum}>{payback(r)}</td>
+              <td style={tdNum} title={r.pvKwh ? t("{u} MWh of it used in the buildings", { u: fmt(r.pvUsedKwh / 1000, 0) }) : undefined}>
+                {r.pvKwh == null ? "…" : r.pvKwh === 0 ? t("no panels") : `${fmt(r.pvKwh / 1000, 0)} MWh`}</td>
+              <td style={tdNum}>{r.heatingElKwh == null ? "—" : r.heatingElKwh === 0 ? t("none") : `${fmt(r.heatingElKwh / 1000, 0)} MWh`}</td>
               <td style={tdNum}>{r.energyKwhM2 != null ? fmt(r.energyKwhM2) : "—"}</td>
               <td style={tdNum}>{r.energyCostYr != null ? `${fmt(r.energyCostYr / 1000)} kSEK` : "—"}</td>
               <td style={tdNum} title={r.unpriced.length ? t("Not priced: {m}", { m: r.unpriced.map((m) => LABEL[m] ?? m).join(", ") }) : undefined}>
-                {msek(r.envelopeSek + r.plantSek)}{r.unpriced.length > 0 && <span style={{ color: "#a86a00" }}> *</span>}</td>
+                {msek(r.envelopeSek + r.plantSek + r.pvSek)}{r.unpriced.length > 0 && <span style={{ color: "#a86a00" }}> *</span>}</td>
               <td style={{ ...tdNum, fontWeight: 700 }}>{r.lcc ? <>{msek(r.lcc[1]!)}<div style={{ fontSize: 10.5, color: "var(--muted)", fontWeight: 400 }}>{t("half price {a} · double {b}", { a: fmt(r.lcc[0]! / 1e6, 1), b: fmt(r.lcc[2]! / 1e6, 1) })}</div></> : "—"}</td>
               <td style={{ ...tdNum, ...(r === safest ? { color: "var(--accent)", fontWeight: 700 } : {}) }}>
                 {r.maxRegret != null ? (r.maxRegret < 1 ? t("0 - never behind") : msek(r.maxRegret)) : "—"}{r === safest && " ★"}</td>
