@@ -67,6 +67,11 @@ export interface NewDevState {
   sim: { at: string; inputSig: string; epw: string; seconds: number; results: NewDevSimResult[] } | null;
   /** The project's own heating-system values (Framtiden, 2026-12-04); absent = the catalogue's. */
   heatingAssumptions?: HeatingAssumptions;
+  /** Weather file chosen for Step 3's apartment simulation (Framtiden, 2026-12-04); absent = typical year. */
+  unitsWeather?: string;
+  /** Apartments simulated on their own in Step 3 (building id + zone index), so the report can
+   *  fetch their cached results (Framtiden, 2026-12-04). */
+  apartmentRuns?: { buildingId: string; zoneIndex: number }[];
 }
 
 /** Changes to the heating catalogue (config/hvacSystems.ts) for one project. */

@@ -14,7 +14,7 @@ import { useMemo } from "react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, CartesianGrid, LabelList } from "recharts";
 import { ELEMENT_LABEL, STUDY_PERIOD_YR, type ElementKey } from "@planner/config/newDevelopment";
 import { CARRIERS } from "@planner/config/hvacSystems";
-import { stageTotal, summarise, simInputSig } from "@planner/utils/newDevCalc";
+import { stageTotal, summarise, simInputSig, type VariantSummary } from "@planner/utils/newDevCalc";
 import { useT } from "@planner/i18n";
 import { useNewDev, StepHeader, Card, SectionTitle, Notice, Provisional, fmt } from "./shared";
 import { forwardVariants, useFgeo } from "./energyRules";
@@ -46,25 +46,8 @@ export default function NewDevCarbon() {
     [variants, buildings, sim, fresh, fgeo, hsig]);
   const lifecycle = fresh;   // operational energy in the chart once Step 3 has simulated
 
-  // One row per option: kg CO₂e/m² per building element (+ operational energy in the life-cycle view).
-  const B6 = "Operational energy (B6)";
-  const chartKeys = [
-    ...(Object.keys(ELEMENT_LABEL) as ElementKey[]).map((k) => ({ key: ELEMENT_LABEL[k], color: ELEMENT_COLORS[k] })),
-    ...(lifecycle ? [{ key: B6, color: "#9aa7b8" }] : []),
-  ];
-  const chartRows: ChartRow[] = summaries.map((s) => {
-    const bta = s.btaM2 || 1;
-    const row: ChartRow = { name: s.variant.name, a13: s.embodied.a13 / bta, a4: s.embodied.a4 / bta, a5: s.embodied.a5 / bta,
-      b6: lifecycle ? (s.carbonKgYr * STUDY_PERIOD_YR) / bta : 0, total: 0 };
-    for (const k of Object.keys(ELEMENT_LABEL) as ElementKey[]) row[ELEMENT_LABEL[k]] = Math.round(stageTotal(s.embodiedByElement[k]) / bta);
-    if (lifecycle) row[B6] = Math.round(row.b6);
-    row.total = row.a13 + row.a4 + row.a5 + row.b6;
-    return row;
-  });
-
   const pvBy = usePvProduction(buildings, nd.placements);
   const figs = useOptionFigures(buildings, summaries, annuity(DISCOUNT, STUDY_PERIOD_YR), pvBy);
-  const chartTip = { background: "#ffffff", border: "1px solid rgba(22,33,31,0.12)", fontSize: 12 };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20, width: "100%" }}>
@@ -102,40 +85,66 @@ export default function NewDevCarbon() {
           {lifecycle ? t("Carbon over {n} years by building element, kg CO₂e per m² gross floor area", { n: STUDY_PERIOD_YR })
             : t("Embodied carbon by building element, kg CO₂e per m² gross floor area (A1–A5)")}
         </SectionTitle>
-        <div style={{ height: 70 + 44 * chartRows.length }}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartRows} layout="vertical" margin={{ top: 4, right: 56, left: 8, bottom: 0 }}>
-              <CartesianGrid stroke="rgba(22,33,31,0.06)" horizontal={false} />
-              <XAxis type="number" tick={{ fill: "rgba(22,33,31,0.68)", fontSize: 11 }} axisLine={false} tickLine={false} />
-              <YAxis type="category" dataKey="name" width={230} tick={{ fill: "rgba(22,33,31,0.83)", fontSize: 11.5 }} axisLine={false} tickLine={false} />
-              <Tooltip cursor={{ fill: "rgba(22,33,31,0.04)" }} content={({ active, payload }) => {
-                const r = active ? (payload?.[0]?.payload as ChartRow | undefined) : undefined;
-                if (!r) return null;
-                return (
-                  <div style={{ ...chartTip, padding: "7px 10px", lineHeight: 1.55 }}>
-                    <b>{r.name}</b>
-                    {chartKeys.filter((k) => Number(r[k.key]) > 0).map((k) => (
-                      <div key={k.key} style={{ display: "flex", gap: 10, justifyContent: "space-between" }}>
-                        <span><span style={{ display: "inline-block", width: 8, height: 8, background: k.color, marginRight: 6 }} />{t(k.key)}</span><span>{fmt(Number(r[k.key]))}</span>
-                      </div>))}
-                    <div style={{ borderTop: "1px solid rgba(22,33,31,0.12)", marginTop: 4, paddingTop: 4 }}>
-                      <b>{t("Total")}: {fmt(r.total)}</b> kg CO₂e/m²<br />
-                      <span style={{ color: "rgba(22,33,31,0.65)" }}>{t("Materials (A1–A3)")} {fmt(r.a13)} · {t("Transport (A4)")} {fmt(r.a4)} · {t("Construction (A5)")} {fmt(r.a5)}{lifecycle ? ` · ${t("Operational energy (B6)")} ${fmt(r.b6)}` : ""}</span>
-                    </div>
-                  </div>
-                );
-              }} />
-              <Legend wrapperStyle={{ fontSize: 12 }} formatter={(v) => t(String(v))} />
-              {chartKeys.map((k, i) => (
-                <Bar key={k.key} dataKey={k.key} stackId="e" fill={k.color} isAnimationActive={false}>
-                  {/* the total at the end of each bar */}
-                  {i === chartKeys.length - 1 && <LabelList dataKey="total" position="right" fontSize={11} fill="#16211f" formatter={(v: unknown) => fmt(Number(v))} />}
-                </Bar>
-              ))}
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+        <CarbonByElementChart summaries={summaries} lifecycle={lifecycle} />
       </Card>
+    </div>
+  );
+}
+
+/** kg CO₂e per m² gross floor area by building element, one bar per option; with `lifecycle`
+ *  also the operational energy over the study period (B6). Shared with the report (2026-12-04). */
+export function CarbonByElementChart({ summaries, lifecycle }: { summaries: VariantSummary[]; lifecycle: boolean }) {
+  const t = useT();
+  // One row per option: kg CO₂e/m² per building element (+ operational energy in the life-cycle view).
+  const B6 = "Operational energy (B6)";
+  const chartKeys = [
+    ...(Object.keys(ELEMENT_LABEL) as ElementKey[]).map((k) => ({ key: ELEMENT_LABEL[k], color: ELEMENT_COLORS[k] })),
+    ...(lifecycle ? [{ key: B6, color: "#9aa7b8" }] : []),
+  ];
+  const chartRows: ChartRow[] = summaries.map((s) => {
+    const bta = s.btaM2 || 1;
+    const row: ChartRow = { name: s.variant.name, a13: s.embodied.a13 / bta, a4: s.embodied.a4 / bta, a5: s.embodied.a5 / bta,
+      b6: lifecycle ? (s.carbonKgYr * STUDY_PERIOD_YR) / bta : 0, total: 0 };
+    for (const k of Object.keys(ELEMENT_LABEL) as ElementKey[]) row[ELEMENT_LABEL[k]] = Math.round(stageTotal(s.embodiedByElement[k]) / bta);
+    if (lifecycle) row[B6] = Math.round(row.b6);
+    row.total = row.a13 + row.a4 + row.a5 + row.b6;
+    return row;
+  });
+
+  const chartTip = { background: "#ffffff", border: "1px solid rgba(22,33,31,0.12)", fontSize: 12 };
+  return (
+    <div style={{ height: 70 + 44 * chartRows.length }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={chartRows} layout="vertical" margin={{ top: 4, right: 56, left: 8, bottom: 0 }}>
+          <CartesianGrid stroke="rgba(22,33,31,0.06)" horizontal={false} />
+          <XAxis type="number" tick={{ fill: "rgba(22,33,31,0.68)", fontSize: 11 }} axisLine={false} tickLine={false} />
+          <YAxis type="category" dataKey="name" width={230} tick={{ fill: "rgba(22,33,31,0.83)", fontSize: 11.5 }} axisLine={false} tickLine={false} />
+          <Tooltip cursor={{ fill: "rgba(22,33,31,0.04)" }} content={({ active, payload }) => {
+            const r = active ? (payload?.[0]?.payload as ChartRow | undefined) : undefined;
+            if (!r) return null;
+            return (
+              <div style={{ ...chartTip, padding: "7px 10px", lineHeight: 1.55 }}>
+                <b>{r.name}</b>
+                {chartKeys.filter((k) => Number(r[k.key]) > 0).map((k) => (
+                  <div key={k.key} style={{ display: "flex", gap: 10, justifyContent: "space-between" }}>
+                    <span><span style={{ display: "inline-block", width: 8, height: 8, background: k.color, marginRight: 6 }} />{t(k.key)}</span><span>{fmt(Number(r[k.key]))}</span>
+                  </div>))}
+                <div style={{ borderTop: "1px solid rgba(22,33,31,0.12)", marginTop: 4, paddingTop: 4 }}>
+                  <b>{t("Total")}: {fmt(r.total)}</b> kg CO₂e/m²<br />
+                  <span style={{ color: "rgba(22,33,31,0.65)" }}>{t("Materials (A1–A3)")} {fmt(r.a13)} · {t("Transport (A4)")} {fmt(r.a4)} · {t("Construction (A5)")} {fmt(r.a5)}{lifecycle ? ` · ${t("Operational energy (B6)")} ${fmt(r.b6)}` : ""}</span>
+                </div>
+              </div>
+            );
+          }} />
+          <Legend wrapperStyle={{ fontSize: 12 }} formatter={(v) => t(String(v))} />
+          {chartKeys.map((k, i) => (
+            <Bar key={k.key} dataKey={k.key} stackId="e" fill={k.color} isAnimationActive={false}>
+              {/* the total at the end of each bar */}
+              {i === chartKeys.length - 1 && <LabelList dataKey="total" position="right" fontSize={11} fill="#16211f" formatter={(v: unknown) => fmt(Number(v))} />}
+            </Bar>
+          ))}
+        </BarChart>
+      </ResponsiveContainer>
     </div>
   );
 }

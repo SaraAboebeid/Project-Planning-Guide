@@ -78,7 +78,8 @@ export default function AnalysisPanel({ nd, update, cityId }: { nd: NewDevState;
       <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "center", marginBottom: 10 }}>
         <Segmented items={mb.map((x) => ({ id: x.id, label: x.name }))} value={b.id} onChange={(id) => setBid(id)} />
         <Segmented items={floors.map((f) => ({ id: String(f), label: t("Floor {n}", { n: f }) }))} value={String(fl)} onChange={(f) => setFloor(Number(f))} />
-        <Segmented items={[{ id: "all", label: t("All apartments") }, { id: "one", label: t("One apartment") }]} value={one ? "one" : "all"}
+        {/* A view setting only - it runs nothing (renamed 2026-12-04: "All apartments" was mistaken for "Colour all apartments"). */}
+        <Segmented items={[{ id: "all", label: t("Whole floor") }, { id: "one", label: t("Zoom to apartment") }]} value={one ? "one" : "all"}
           onChange={(v) => setOne(v === "one")} />
         {one && <span style={{ fontSize: 12, color: "var(--muted)" }}>
           {apt ? <>{apt.slice(0, apt.lastIndexOf("#")).replace(/^Hus\s+\S+\s+Plan\s+\d+\s+-\s+/, "")} · {t("click another apartment to switch")}</> : t("Click an apartment on a plan")}</span>}

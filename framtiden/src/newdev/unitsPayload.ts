@@ -4,6 +4,7 @@
    layer build-ups (2026-12-02). */
 import { effectiveHeatRecovery, outlineGeometry, type NewDevBuilding, type NewDevPlacement, type NewDevVariant } from "@planner/utils/newDevCalc";
 import { ASSEMBLY_PARTS, energyPlusLayers, groundBPrime, type AssemblyPart } from "@planner/utils/newDevAssemblies";
+import type { DesignInterior } from "@planner/api/client";
 import type { Surroundings } from "./Building3D";
 import { optionLayers } from "./layerPrices";
 
@@ -47,6 +48,25 @@ export function buildUnitsPayload(buildings: NewDevBuilding[], variants: NewDevV
       layers: Object.fromEntries(ASSEMBLY_PARTS.map((p) => [p, energyPlusLayers(layersOf(v, p), p)])),
     })),
   };
+}
+
+/** The model's interior standing on one floor (its own walls, fittings, stairs) plus the shafts
+ *  and lifts that run through every storey. */
+export function floorInterior(b: NewDevBuilding, fl: number): DesignInterior[] {
+  return (b.model?.interior ?? []).filter((it) => it.floor === fl || (it.floor == null && !it.attic && ["lift", "liftcar", "shaft"].includes(it.k)));
+}
+
+/** The daylight request for one floor of one building, every option (Step 3 and the report
+ *  build it the same way, so the report finds Step 3's cached results). `b` must carry its interior. */
+export function buildDaylightPayload(buildings: NewDevBuilding[], variants: NewDevVariant[],
+  placements: Record<string, NewDevPlacement> | undefined, surroundings: Surroundings | null, b: NewDevBuilding, fl: number,
+  inside: DesignInterior[] = floorInterior(b, fl)) {
+  if (!variants.length) return null;
+  const base = buildUnitsPayload(buildings, variants, placements, surroundings, "");
+  if (!base) return null;
+  return { buildings: base.buildings, context: base.context, north_deg: base.north_deg,
+    target: { building_id: b.id, floor: fl }, interior: inside,
+    options: variants.map((v) => daylightOptionInputs(buildings, v)) };
 }
 
 /** What daylight needs from an option (2026-12-03): how deep the window reveals are (the

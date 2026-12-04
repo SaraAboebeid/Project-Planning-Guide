@@ -137,6 +137,24 @@ const FRAMTIDEN_SV: Record<string, string> = {
   "Sun on the spring equinox": "Sol vid vårdagjämning",
   "Solar on the windows": "Solinstrålning på fönstren",
   "Warmest, with airing": "Varmast, med vädring",
+  "Whole floor": "Hela planet",
+  "Zoom to apartment": "Zooma till lägenheten",
+  "Click an apartment and run it: every option is simulated for heating, summer heat and cooling at once (about 20 seconds), and all results appear in the table below the plans. \"Colour all apartments\" runs every apartment in the building (about 15 minutes) and colours the plans by heating per m².":
+    "Klicka på en lägenhet och kör den: alla alternativ simuleras för uppvärmning, sommarvärme och kyla på en gång (ungefär 20 sekunder), och alla resultat visas i tabellen under planerna. ”Färglägg alla lägenheter” kör varje lägenhet i byggnaden (ungefär 15 minuter) och färgar planerna efter uppvärmning per m².",
+  "A full year with the chosen weather file. The apartment is kept at 21 °C (stairwells 18 °C) and the heat it needs is added up hour by hour, then divided by the apartment's floor area. It counts heat lost through walls, windows, roof, ground, air leakage and ventilation (after heat recovery), minus the free heat from sun, people and appliances (Swedish standard values, Sveby). Neighbouring apartments are assumed to be at the same temperature, so no heat flows between them. Hot water is not included.":
+    "Ett helt år med valda klimatdata. Lägenheten hålls vid 21 °C (trapphus 18 °C) och värmen som behövs summeras timme för timme och delas sedan med lägenhetens golvarea. Den räknar med värmeförluster genom väggar, fönster, tak, mark, otäthet och ventilation (efter värmeåtervinning), minus gratisvärmen från sol, människor och apparater (svenska standardvärden, Sveby). Grannlägenheterna antas ha samma temperatur, så ingen värme flödar mellan dem. Varmvatten ingår inte.",
+  "1 May to 30 September with the chosen weather file, no heating or cooling. Residents open the windows when it is above 24 °C inside and warmer inside than out (about 3 air changes an hour). Counts the hours when the felt indoor temperature (air and surfaces together) is above 26 °C, the Public Health Agency's guide value. Heat recovery is bypassed in summer, as real units do.":
+    "1 maj till 30 september med valda klimatdata, utan värme eller kyla. De boende öppnar fönstren när det är över 24 °C inne och varmare inne än ute (ungefär 3 luftomsättningar i timmen). Räknar timmarna då den upplevda inomhustemperaturen (luft och ytor tillsammans) är över 26 °C, Folkhälsomyndighetens riktvärde. Värmeåtervinningen kopplas förbi på sommaren, som i verkliga aggregat.",
+  "The same summer as above, but the windows stay shut and only the ventilation runs: the worst case. The gap to the airing figure shows how much the apartment relies on residents opening windows.":
+    "Samma sommar som ovan, men fönstren hålls stängda och bara ventilationen går: värsta fallet. Skillnaden mot vädringssiffran visar hur mycket lägenheten är beroende av att de boende öppnar fönster.",
+  "The highest felt indoor temperature (air and surfaces together) in any hour of the summer with airing.":
+    "Den högsta upplevda inomhustemperaturen (luft och ytor tillsammans) under någon timme av sommaren med vädring.",
+  "1 May to 30 September with the windows closed and an ideal cooler that never lets the apartment go above 26 °C. The heat it has to remove is added up and divided by the floor area. Pick a future-climate weather file to see how cooling needs grow.":
+    "1 maj till 30 september med stängda fönster och en ideal kylare som aldrig låter lägenheten gå över 26 °C. Värmen den måste föra bort summeras och delas med golvarean. Välj framtida klimatdata för att se hur kylbehovet växer.",
+  "On 20 March, the hours when at least half of a window is in direct sun, with balconies, the other houses, the surroundings and trees casting shade. The apartment's sunniest window is shown.":
+    "Den 20 mars, timmarna då minst halva fönstret har direkt sol, med skugga från balkonger, de andra husen, omgivningen och träd. Lägenhetens soligaste fönster visas.",
+  "The sunlight (direct and diffuse) falling on the outside of the apartment's windows over a year, per m² of window, averaged over its windows, with the same shading as above.":
+    "Solinstrålningen (direkt och diffus) mot fönstrens utsida under ett år, per m² fönster, i genomsnitt över lägenhetens fönster, med samma skuggning som ovan.",
   "May-September, residents open windows when it is warmer inside than out. 26 °C is the Public Health Agency's guide value for indoor temperature.":
     "Maj–september, de boende öppnar fönster när det är varmare inne än ute. 26 °C är Folkhälsomyndighetens riktvärde för inomhustemperatur.",
   "May-September with windows kept shut: the worst case, showing how much depends on airing or shading.":
@@ -258,6 +276,127 @@ const FRAMTIDEN_SV: Record<string, string> = {
   "Could not save: {error}": "Kunde inte spara: {error}",
   "Untitled project": "Namnlöst projekt",
   "Step {n}": "Steg {n}",
+
+  // Step 5 report, everything in it (2026-12-04)
+  "Everything that was compared and how each design option performs: energy rules, energy use, comfort and daylight in the apartments, solar panels, carbon and cost - with the method and sources behind every figure.":
+    "Allt som jämförts och hur varje designalternativ presterar: energikrav, energianvändning, komfort och dagsljus i lägenheterna, solceller, klimatpåverkan och kostnad – med metod och källor bakom varje siffra.",
+  "New development in {city} · {n} buildings · {bta} m² gross floor area · {at} m² heated floor area":
+    "Nybyggnad i {city} · {n} byggnader · {bta} m² bruttoarea · {at} m² uppvärmd area",
+  "{n} apartments": "{n} lägenheter",
+  "Options compared: {o}. Report made {d}.": "Jämförda alternativ: {o}. Rapporten skapad {d}.",
+  "The energy simulation failed: {error}. Open Step 3 to run it again.": "Energisimuleringen misslyckades: {error}. Öppna steg 3 och kör den igen.",
+  "Calculating the energy results for the current design - the report fills in by itself in a few seconds.":
+    "Beräknar energiresultaten för den aktuella designen – rapporten fylls i av sig själv om några sekunder.",
+  "Waiting for the energy simulation…": "Väntar på energisimuleringen…",
+  "Site and buildings": "Tomt och byggnader",
+  "Heated floor area, Atemp (m²)": "Uppvärmd area, Atemp (m²)",
+  "Heated area from": "Uppvärmd area från",
+  "model rooms, attic heated": "modellens rum, vinden uppvärmd",
+  "model rooms, attic not heated": "modellens rum, vinden ouppvärmd",
+  "estimate: {p} % of gross": "uppskattning: {p} % av bruttoarean",
+  "Existing buildings to be demolished: {l}.": "Befintliga byggnader som rivs: {l}.",
+  "built": "byggd",
+  "Design options": "Designalternativ",
+  "U wall": "U vägg", "U roof": "U tak", "U ground slab": "U grundplatta", "U windows": "U fönster",
+  "Glazing": "Glasandel", "Air leakage (ach)": "Luftläckage (oms/h)", "Heat recovery": "Värmeåtervinning",
+  "from the model": "från modellen",
+  "U-values in W/m²K. Glazing from the model = each façade's own windows and glazed doors from the design model.":
+    "U-värden i W/m²K. Glasandel från modellen = varje fasads egna fönster och glasade dörrar i designmodellen.",
+  "Build-ups, outside to inside": "Uppbyggnader, utifrån och in",
+  "typical build-up": "typisk uppbyggnad",
+  "(between studs)": "(mellan reglar)",
+  "Heating systems and energy prices": "Uppvärmningssystem och energipriser",
+  "Heating system": "Uppvärmningssystem",
+  "Seasonal efficiency": "Årsverkningsgrad",
+  "Install cost, fixed (SEK)": "Installationskostnad, fast (kr)",
+  "Install cost per kW (SEK/kW)": "Installationskostnad per kW (kr/kW)",
+  "Boreholes per kW (SEK/kW)": "Borrhål per kW (kr/kW)",
+  "Upkeep a year (share of install cost)": "Underhåll per år (andel av installationskostnaden)",
+  "Service life (years)": "Livslängd (år)",
+  "Energy carrier": "Energibärare",
+  "Price (SEK/kWh)": "Pris (kr/kWh)",
+  "Carbon (kg CO₂e/kWh)": "Klimatpåverkan (kg CO₂e/kWh)",
+  "* = changed for this project in Step 2 (the catalogue's value: {l}).": "* = ändrat för det här projektet i steg 2 (katalogens värde: {l}).",
+  "All values are the catalogue's; none were changed for this project.": "Alla värden är katalogens; inga har ändrats för det här projektet.",
+  "Solar panels": "Solceller",
+  "No roof from a design model, so no panels were laid out.": "Inget tak från en designmodell, så inga paneler har placerats.",
+  "No solar panels were chosen in Step 2.": "Inga solceller valdes i steg 2.",
+  "Roof slopes used": "Takfall som används",
+  "Panels": "Paneler",
+  "MWh a year": "MWh per år",
+  "kWh per kWp": "kWh per kWp",
+  "Cost (kSEK)": "Kostnad (tkr)",
+  "{dir}, {c} % covered, tilt {tilt}°": "{dir}, {c} % täckt, lutning {tilt}°",
+  "north-east": "nordost", "south-east": "sydost", "south-west": "sydväst", "north-west": "nordväst",
+  "Against each option's electricity": "Mot varje alternativs el",
+  "the buildings use {u} MWh of the panels' power a year themselves{hp}.": "byggnaderna använder själva {u} MWh av panelernas el per år{hp}.",
+  "; the heat pump uses {h} MWh, which the panels' yearly output would cover {p} %": "; värmepumpen använder {h} MWh, som panelernas årsproduktion skulle täcka till {p} %",
+  " (district heating: no heat pump electricity)": " (fjärrvärme: ingen el till värmepump)",
+  "A yearly balance: the buildings use the panels' power up to the electricity they buy (building services, heat pump and households); the hour-by-hour match is not modelled and a surplus is not counted. Panels' own material carbon and replacement after 25 years are not counted yet.":
+    "En årsbalans: byggnaderna använder panelernas el upp till den el de köper (fastighetsel, värmepump och hushåll); matchningen timme för timme modelleras inte och ett överskott räknas inte. Panelernas egen materialpåverkan och utbyte efter 25 år räknas inte ännu.",
+  "Climate factor (Fgeo) used: {f}{k}.": "Geografisk justeringsfaktor (Fgeo): {f}{k}.",
+  "Energy use by design option": "Energianvändning per designalternativ",
+  "Carbon and cost, options side by side": "Klimatpåverkan och kostnad, alternativen sida vid sida",
+  "Apartment by apartment: heating and summer heat": "Lägenhet för lägenhet: uppvärmning och sommarvärme",
+  "EnergyPlus, one zone per apartment · weather: {w}": "EnergyPlus, en zon per lägenhet · klimatdata: {w}",
+  "The surroundings could not be loaded, so results that depend on them may be missing.": "Omgivningen kunde inte hämtas, så resultat som beror på den kan saknas.",
+  "All apartments": "Alla lägenheter",
+  "Not run for the current design: press \"Colour all apartments\" in Step 3 (about 15 minutes) to add every apartment to the report.":
+    "Inte körd för den aktuella designen: tryck ”Färglägg alla lägenheter” i steg 3 (ungefär 15 minuter) för att få med alla lägenheter i rapporten.",
+  "Heating, median (lowest-highest), kWh/m²·yr": "Uppvärmning, median (lägsta–högsta), kWh/m²·år",
+  "Over 100 h above 26 °C with airing": "Över 100 h över 26 °C med vädring",
+  "Most hours above 26 °C, with airing / closed": "Flest timmar över 26 °C, med vädring / stängt",
+  "Warmest apartment, with airing (°C)": "Varmaste lägenheten, med vädring (°C)",
+  "Cooling to keep 26 °C, highest (kWh/m²)": "Kyla för att hålla 26 °C, högsta (kWh/m²)",
+  "Apartments simulated one by one": "Lägenheter simulerade en och en",
+  "None yet: click an apartment in Step 3 and press \"Run this apartment\" (about 20 seconds) to add it here.":
+    "Inga ännu: klicka på en lägenhet i steg 3 och tryck ”Kör den här lägenheten” (ungefär 20 sekunder) för att lägga till den här.",
+  "Apartment": "Lägenhet",
+  "floor {n}": "plan {n}",
+  "Loading…": "Laddar…",
+  "Not run for the current design (run it again in Step 3).": "Inte körd för den aktuella designen (kör den igen i steg 3).",
+  "Heating (kWh/m²·yr)": "Uppvärmning (kWh/m²·år)",
+  "Warmest, with airing (°C)": "Varmast, med vädring (°C)",
+  "Cooling to keep 26 °C (kWh/m²)": "Kyla för att hålla 26 °C (kWh/m²)",
+  "Sun on the spring equinox (h)": "Sol vid vårdagjämning (h)",
+  "Solar on the windows (kWh/m²·yr)": "Solinstrålning på fönstren (kWh/m²·år)",
+  "Heating: a year at 21 °C, per m² of the apartment (in brackets: the simpler RC model for the same apartment). Hours above 26 °C: 1 May - 30 September, felt (operative) temperature; with airing the residents open windows above 24 °C indoors. Up to 25 hours with airing reads as comfortable, over 100 hours as often too warm. Cooling: what an ideal cooler would remove to stay at 26 °C with the windows closed. Sun: hours with at least half of the sunniest window in direct sun on 20 March.":
+    "Uppvärmning: ett år vid 21 °C, per m² lägenhet (inom parentes: den enklare RC-modellen för samma lägenhet). Timmar över 26 °C: 1 maj – 30 september, upplevd (operativ) temperatur; med vädring öppnar de boende fönster över 24 °C inne. Upp till 25 timmar med vädring räknas som behagligt, över 100 timmar som ofta för varmt. Kyla: vad en ideal kylare skulle föra bort för att hålla 26 °C med stängda fönster. Sol: timmar då minst halva det soligaste fönstret har direkt sol den 20 mars.",
+  "Loading Step 3's results…": "Hämtar resultaten från steg 3…",
+  "Foton (GPU, checked against Radiance)": "Foton (GPU, kontrollerad mot Radiance)",
+  "Sun hours, solar radiation and daylight": "Soltimmar, solinstrålning och dagsljus",
+  "Homes reaching 1 % daylight factor over half the floor": "Bostäder med 1 % dagsljusfaktor över halva golvet",
+  "Daytime with at least 300 lux, average": "Dagtid med minst 300 lux, medel",
+  "Hours of direct sun a year, median home": "Timmar direkt sol per år, medianbostad",
+  "Solar energy on the floor, kWh/m²·yr": "Solenergi på golvet, kWh/m²·år",
+  "Homes below Boverket's daylight level": "Bostäder under Boverkets dagsljusnivå",
+  "Not simulated for the current design: {l}. Open Step 3, pick the floor and press \"Simulate this floor\" (about 15 seconds per option) to add it.":
+    "Inte simulerat för den aktuella designen: {l}. Öppna steg 3, välj planet och tryck ”Simulera det här planet” (ungefär 15 sekunder per alternativ) för att lägga till det.",
+  "Daylight factor: light indoors as a share of the light outdoors under an overcast sky; Boverket asks for at least 1 % over at least half of each home's floor. Daytime with 300 lux: the share of daytime hours (8-18) of a typical Gothenburg year in which a spot has enough light to read by. Sun hours: direct sun at 0.8 m above the floor, typical-year weather. Solar energy: the sun's energy that comes through the windows and reaches the floor.":
+    "Dagsljusfaktor: ljuset inne som andel av ljuset ute under mulen himmel; Boverket kräver minst 1 % över minst halva golvet i varje bostad. Dagtid med 300 lux: andelen dagtimmar (8–18) under ett normalår i Göteborg då en punkt har ljus nog att läsa i. Soltimmar: direkt sol 0,8 m över golvet, normalårets väder. Solenergi: solens energi som kommer in genom fönstren och når golvet.",
+  "Energy classes:": "Energiklasser:",
+  "Safest on cost whatever energy prices do: {name} (smallest worst miss against the cheapest option).":
+    "Säkrast på kostnad oavsett energipriser: {name} (minst sämsta utfall mot det billigaste alternativet).",
+  "Summer heat, all apartments: apartments with more than 100 hours above 26 °C even with airing - {l}.":
+    "Sommarvärme, alla lägenheter: lägenheter med mer än 100 timmar över 26 °C även med vädring – {l}.",
+  "Daylight on the floors simulated: homes reaching Boverket's 1 % over half the floor - {l}.":
+    "Dagsljus på de simulerade planen: bostäder som når Boverkets 1 % över halva golvet – {l}.",
+  "Energy use and the energy rules: EPSM RC model (ISO 13790 5R1C), hourly for a typical weather year{w}.":
+    "Energianvändning och energikrav: EPSM RC-modell (ISO 13790 5R1C), timme för timme för ett normalår{w}.",
+  "Heated floor area (Atemp) of {n}: the rooms in the design model{a}.": "Uppvärmd area (Atemp) för {n}: rummen i designmodellen{a}.",
+  ", attic rooms included": ", vindsrummen medräknade",
+  ", attic not heated": ", vinden ouppvärmd",
+  "Heated floor area (Atemp) of {n}: estimated as {p} % of gross floor area (no room model).":
+    "Uppvärmd area (Atemp) för {n}: uppskattad till {p} % av bruttoarean (ingen rumsmodell).",
+  "Apartment by apartment: EnergyPlus, one zone per apartment with its real windows; balconies, the other houses, surrounding buildings and trees shade them. Walls and floors between apartments pass no heat. Swedish user values (Sveby). Heating: a year at 21 °C. Summer, 1 May - 30 September: windows closed; with airing (windows opened above 24 °C indoors, about 3 air changes an hour); and with ideal cooling to 26 °C. 26 °C is the Public Health Agency's guide value. Weather: {w}.":
+    "Lägenhet för lägenhet: EnergyPlus, en zon per lägenhet med dess verkliga fönster; balkonger, de andra husen, omgivande byggnader och träd skuggar. Väggar och bjälklag mellan lägenheter för ingen värme. Svenska brukarindata (Sveby). Uppvärmning: ett år vid 21 °C. Sommar, 1 maj – 30 september: stängda fönster; med vädring (fönster öppnas över 24 °C inne, ungefär 3 luftomsättningar i timmen); och med ideal kyla till 26 °C. 26 °C är Folkhälsomyndighetens riktvärde. Klimatdata: {w}.",
+  "Sun hours, solar radiation and daylight: Foton (GPU ray tracing, checked against Radiance), measuring points every 0.5 m at 0.8 m above the floor in each home. Daylight factor under an overcast sky - Boverket's rule: at least 1 % over at least half of each home's floor. Daylit share: daytime hours (8-18) with at least 300 lux in a typical Gothenburg year. Glass light transmission from the window U-value and solar heat through glass are typical values (provisional); trees are not included in the daylight model.":
+    "Soltimmar, solinstrålning och dagsljus: Foton (GPU-strålföljning, kontrollerad mot Radiance), mätpunkter var 0,5 m på 0,8 m över golvet i varje bostad. Dagsljusfaktor under mulen himmel – Boverkets regel: minst 1 % över minst halva golvet i varje bostad. Dagsljusandel: dagtimmar (8–18) med minst 300 lux under ett normalår i Göteborg. Glasets ljustransmission från fönstrets U-värde och solvärme genom glas är typvärden (preliminära); träd ingår inte i dagsljusmodellen.",
+  "Solar panels: PVGIS hourly yield for each roof slope's own tilt and direction; {kwp} kWp per {a} m² module. Cost {c1} SEK/kWp (above 100 kWp {c2}), {s}.":
+    "Solceller: PVGIS timproduktion för varje takfalls egen lutning och riktning; {kwp} kWp per modul på {a} m². Kostnad {c1} kr/kWp (över 100 kWp {c2}), {s}.",
+  "Layer build-ups: {s}.": "Skiktuppbyggnader: {s}.",
+  "Cost: walls, roof and ground slab from the Step 2 layers at Wikells prices × their areas, plus the heating plant and the energy over {n} years. Windows, the frame, floors and inner walls are not priced yet. Energy-price futures as in the renovation planner: half, today's and double today's prices.":
+    "Kostnad: väggar, tak och grundplatta från skikten i steg 2 till Wikells priser × deras areor, plus värmeanläggningen och energin under {n} år. Fönster, stomme, bjälklag och innerväggar är inte prissatta ännu. Energiprisframtider som i renoveringsplaneraren: halva, dagens och dubbla dagens priser.",
 };
 
 Object.assign(SV, FRAMTIDEN_SV);

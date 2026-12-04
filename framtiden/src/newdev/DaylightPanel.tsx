@@ -14,7 +14,7 @@ import type { DesignInterior, DesignZone } from "@planner/api/client";
 import type { NewDevBuilding } from "@planner/utils/newDevCalc";
 import type { NewDevState } from "@planner/store/wizard";
 import { useSurroundings } from "./surroundings";
-import { buildUnitsPayload, daylightOptionInputs } from "./unitsPayload";
+import { buildDaylightPayload, floorInterior } from "./unitsPayload";
 import { forwardVariants } from "./energyRules";
 import { Notice, fmt } from "./shared";
 import { PlanInterior, Segmented } from "./UnitsPanel";
@@ -113,17 +113,11 @@ export function LightAnalysis({ nd, update, cityId, tab, building, floor, focus 
   const b = building, fl = floor;
   const pl = b.model?.source ? nd.placements?.[b.model.source] : undefined;
   const lat = pl?.lat ?? 57.72, lon = pl?.lon ?? 11.9, rot = pl?.rotation ?? 0;
-  const inside: DesignInterior[] = useMemo(() => (b.model?.interior ?? [])
-    .filter((it) => it.floor === fl || (it.floor == null && !it.attic && ["lift", "liftcar", "shaft"].includes(it.k))), [b, fl]);
+  const inside: DesignInterior[] = useMemo(() => floorInterior(b, fl), [b, fl]);
 
-  const payload = useMemo(() => {
-    if (surround.status === "loading" || !variants.length) return null;
-    const base = buildUnitsPayload(nd.buildings, variants, nd.placements, surround.data, "");
-    if (!base) return null;
-    return { buildings: base.buildings, context: base.context, north_deg: base.north_deg,
-      target: { building_id: b.id, floor: fl }, interior: inside,
-      options: variants.map((v) => daylightOptionInputs(nd.buildings, v)) };
-  }, [b.id, fl, surround.status, surround.data, variants, nd.buildings, nd.placements, inside]);
+  const payload = useMemo(() => (surround.status === "loading" ? null
+    : buildDaylightPayload(nd.buildings, variants, nd.placements, surround.data, b, fl, inside)),
+  [b, fl, surround.status, surround.data, variants, nd.buildings, nd.placements, inside]);
   const sig = payload ? JSON.stringify(payload) : "";
 
   const [job, setJob] = useState<{ id: string; state: Job } | null>(null);

@@ -51,9 +51,18 @@ export default function UnitsPanel({ nd, update, cityId, embedded }: {
     []);
   const mb = unitBuildings(buildings);
   const surround = useSurroundings(buildings, (nd.demolished ?? []).map((d) => d.key), cityId);
-  const [weather, setWeather] = useState<string>("");
+  // The weather file is kept in the project so the report fetches the same results (2026-12-04).
+  const [typical, setTypical] = useState<string>("");
+  const weather = nd.unitsWeather || typical;
+  const setWeather = (w: string) => update({ unitsWeather: w === typical ? undefined : w });
   const [files, setFiles] = useState<{ file: string; typical: boolean; future: boolean }[]>([]);
-  useEffect(() => { api.newDevUnitsWeather().then((r) => { setFiles(r.files); setWeather((w) => w || r.typical); }).catch(() => {}); }, []);
+  useEffect(() => { api.newDevUnitsWeather().then((r) => { setFiles(r.files); setTypical(r.typical); }).catch(() => {}); }, []);
+  /** Remember an apartment that has results, for the report. */
+  const noteApartment = (buildingId: string, zoneIndex: number) => {
+    const runs = nd.apartmentRuns ?? [];
+    if (runs.some((r) => r.buildingId === buildingId && r.zoneIndex === zoneIndex)) return;
+    update({ apartmentRuns: [...runs, { buildingId, zoneIndex }].slice(-80) });
+  };
 
   const payload = useMemo(() => (weather && surround.status !== "loading"
     ? buildUnitsPayload(buildings, variants, nd.placements, surround.data, weather) : null),
@@ -101,9 +110,9 @@ export default function UnitsPanel({ nd, update, cityId, embedded }: {
   const [floorState, setFloor] = useState<number | null>(null);
   const floor = embedded?.floor ?? floorState;
   const fl = floor != null && floors.includes(floor) ? floor : floors[0] ?? null;
+  // In the analysis card the plans are always coloured by heating (2026-12-04, user): a single
+  // apartment's run gives every measure at once in its table, so a measure picker only confused.
   const [measure, setMeasure] = useState<Measure>(embedded ? "heating" : "airing");
-  // In the analysis card, sun and solar have their own tabs (with the daylight simulation).
-  const measures = embedded ? MEASURES.filter((m) => m.id !== "sun" && m.id !== "radiation") : MEASURES;
   const M = MEASURES.find((m) => m.id === measure)!;
   const [selState, setSelState] = useState<string | null>(null);   // "<room name>#<n>"
   const sel = embedded?.onSelect ? embedded.selected ?? null : selState;
@@ -133,7 +142,7 @@ export default function UnitsPanel({ nd, update, cityId, embedded }: {
     if (!bNow || idxNow == null || !payload) return;
     const key = `${bNow.id}|${idxNow}|${sig}`;
     const p = aptPayload(bNow.id, idxNow, true);
-    if (p) api.newDevUnitsApartment(p).then((r) => { if (r.status !== "none") followApt(key, r.job); }).catch(() => {});
+    if (p) api.newDevUnitsApartment(p).then((r) => { if (r.status !== "none") { followApt(key, r.job); noteApartment(bNow.id, idxNow); } }).catch(() => {});
     return () => window.clearTimeout(aptPoll.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bNow?.id, idxNow, sig]);
@@ -142,6 +151,7 @@ export default function UnitsPanel({ nd, update, cityId, embedded }: {
     const p = aptPayload(bNow.id, idxNow);
     if (!p) return;
     setErr(null);
+    noteApartment(bNow.id, idxNow);
     api.newDevUnitsApartment(p).then((r) => followApt(`${bNow.id}|${idxNow}|${sig}`, r.job)).catch((e) => setErr(e instanceof Error ? e.message : String(e)));
   };
 
@@ -189,12 +199,6 @@ export default function UnitsPanel({ nd, update, cityId, embedded }: {
       <div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end", marginBottom: 10 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11.5, color: "var(--muted)" }}>
-            {t("Show")}
-            <select value={measure} onChange={(e) => setMeasure(e.target.value as Measure)} style={{ ...inputStyle, padding: "6px 8px", width: 270 }}>
-              {measures.map((m) => <option key={m.id} value={m.id}>{t(m.label)}</option>)}
-            </select>
-          </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11.5, color: "var(--muted)" }}>
             {t("Weather")}
             <select value={weather} onChange={(e) => setWeather(e.target.value)} style={{ ...inputStyle, padding: "6px 8px", width: 300 }}>
               {files.filter((f) => /goteborg|gothenburg/i.test(f.file)).map((f) => (
@@ -216,7 +220,7 @@ export default function UnitsPanel({ nd, update, cityId, embedded }: {
         {err && <Notice tone="error">{err}</Notice>}
         <div style={{ fontSize: 12, color: "var(--muted)", display: "flex", gap: 6, alignItems: "flex-start", marginBottom: 8 }}>
           <Info size={13} style={{ marginTop: 2, flexShrink: 0 }} />
-          <span>{t(M.note)} {t("Click an apartment to simulate it on its own - every option in EnergyPlus and the RC model, in about 20 seconds.")}</span>
+          <span>{t("Click an apartment and run it: every option is simulated for heating, summer heat and cooling at once (about 20 seconds), and all results appear in the table below the plans. \"Colour all apartments\" runs every apartment in the building (about 15 minutes) and colours the plans by heating per m².")}</span>
         </div>
         <PlanGrid items={variants.map((v) => ({
           id: v.id,
@@ -331,7 +335,7 @@ export default function UnitsPanel({ nd, update, cityId, embedded }: {
 }
 
 /** "…Landvetter.AP_EC-Earth3_ssp245_2080.epw" → "Future climate 2080 · SSP2-4.5 (EC-Earth3, Landvetter)". */
-function weatherLabel(f: { file: string; typical: boolean; future: boolean }, t: (s: string, v?: Record<string, string | number>) => string): string {
+export function weatherLabel(f: { file: string; typical: boolean; future: boolean }, t: (s: string, v?: Record<string, string | number>) => string): string {
   if (f.typical) return t("Gothenburg, typical year (2009-2023)");
   const m = f.file.match(/_([A-Za-z0-9-]+)_ssp(\d)(\d)(\d)_(\d{4})/i);
   if (m) return t("Future climate {y} · SSP{a}-{b}.{c} ({model}, Landvetter)", { y: m[5]!, a: m[2]!, b: m[3]!, c: m[4]!, model: m[1]! });
@@ -507,16 +511,23 @@ function ApartmentCard({ name, variants, ep, rc, weeks, running, progress, onRun
     );
   }
   type Row = { label: string; v: (z: UnitZoneResult) => number | null; unit: string; d?: number;
-               r?: (x: UnitRcResult) => number | null; rcNote?: string };
+               r?: (x: UnitRcResult) => number | null; rcNote?: string; how: string };
   const rows: Row[] = [
-    { label: "Heating", v: (z) => z.heating_kwh_m2, unit: "kWh/m²·yr", d: 1, r: (x) => x.heating_kwh_m2 },
+    { label: "Heating", v: (z) => z.heating_kwh_m2, unit: "kWh/m²·yr", d: 1, r: (x) => x.heating_kwh_m2,
+      how: "A full year with the chosen weather file. The apartment is kept at 21 °C (stairwells 18 °C) and the heat it needs is added up hour by hour, then divided by the apartment's floor area. It counts heat lost through walls, windows, roof, ground, air leakage and ventilation (after heat recovery), minus the free heat from sun, people and appliances (Swedish standard values, Sveby). Neighbouring apartments are assumed to be at the same temperature, so no heat flows between them. Hot water is not included." },
     { label: "Hours above 26 °C, with airing", v: (z) => z.hours_over_26_airing, unit: "h",
-      rcNote: "RC opens windows only hour by hour and overstates these hours - not shown" },
-    { label: "Hours above 26 °C, windows closed", v: (z) => z.hours_over_26_closed, unit: "h", r: (x) => x.hours_over_26_closed },
-    { label: "Warmest, with airing", v: (z) => z.max_c_airing, unit: "°C", d: 1 },
-    { label: "Cooling to keep 26 °C", v: (z) => z.cooling_kwh_m2, unit: "kWh/m²", d: 1, r: (x) => x.cooling_kwh_m2 },
-    { label: "Sun on the spring equinox", v: (z) => z.sun_hours_equinox, unit: "h" },
-    { label: "Solar on the windows", v: (z) => z.window_radiation_kwh_m2, unit: "kWh/m²·yr" },
+      rcNote: "RC opens windows only hour by hour and overstates these hours - not shown",
+      how: "1 May to 30 September with the chosen weather file, no heating or cooling. Residents open the windows when it is above 24 °C inside and warmer inside than out (about 3 air changes an hour). Counts the hours when the felt indoor temperature (air and surfaces together) is above 26 °C, the Public Health Agency's guide value. Heat recovery is bypassed in summer, as real units do." },
+    { label: "Hours above 26 °C, windows closed", v: (z) => z.hours_over_26_closed, unit: "h", r: (x) => x.hours_over_26_closed,
+      how: "The same summer as above, but the windows stay shut and only the ventilation runs: the worst case. The gap to the airing figure shows how much the apartment relies on residents opening windows." },
+    { label: "Warmest, with airing", v: (z) => z.max_c_airing, unit: "°C", d: 1,
+      how: "The highest felt indoor temperature (air and surfaces together) in any hour of the summer with airing." },
+    { label: "Cooling to keep 26 °C", v: (z) => z.cooling_kwh_m2, unit: "kWh/m²", d: 1, r: (x) => x.cooling_kwh_m2,
+      how: "1 May to 30 September with the windows closed and an ideal cooler that never lets the apartment go above 26 °C. The heat it has to remove is added up and divided by the floor area. Pick a future-climate weather file to see how cooling needs grow." },
+    { label: "Sun on the spring equinox", v: (z) => z.sun_hours_equinox, unit: "h",
+      how: "On 20 March, the hours when at least half of a window is in direct sun, with balconies, the other houses, the surroundings and trees casting shade. The apartment's sunniest window is shown." },
+    { label: "Solar on the windows", v: (z) => z.window_radiation_kwh_m2, unit: "kWh/m²·yr",
+      how: "The sunlight (direct and diffuse) falling on the outside of the apartment's windows over a year, per m² of window, averaged over its windows, with the same shading as above." },
   ];
   /** RC and EnergyPlus heating disagree by more than 20 % (and 3 kWh/m²): worth a look at the inputs. */
   const differs = (oid: string) => {
@@ -553,7 +564,7 @@ function ApartmentCard({ name, variants, ep, rc, weeks, running, progress, onRun
             {rows.map((r) => (
               <tr key={r.label} style={{ borderTop: "1px solid var(--line)" }}>
                 <td style={{ padding: "5px 6px", color: "var(--ink-2)" }}>
-                  {t(r.label)} <span style={{ color: "var(--muted)" }}>({r.unit})</span>
+                  {t(r.label)} <span style={{ color: "var(--muted)" }}>({r.unit})</span> <InfoTip text={t(r.how)} />
                   {anyRc && r.r && <div style={{ fontSize: 11, color: "var(--muted)" }}>{t("RC model")}</div>}
                   {anyRc && r.rcNote && <div style={{ fontSize: 11, color: "var(--muted)" }}>{t(r.rcNote)}</div>}
                 </td>
@@ -610,6 +621,25 @@ function ApartmentCard({ name, variants, ep, rc, weeks, running, progress, onRun
         </div>
       </div>
     </div>
+  );
+}
+
+/* An ⓘ that explains how a figure is calculated, on hover, focus or tap. */
+function InfoTip({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span style={{ position: "relative", display: "inline-flex", verticalAlign: "-2px" }}
+      onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button type="button" aria-label={text} onClick={() => setOpen((o) => !o)} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+        style={{ border: 0, background: "none", padding: 0, cursor: "help", color: "var(--muted)", display: "inline-flex" }}>
+        <Info size={13} />
+      </button>
+      {open && (
+        <span role="tooltip" style={{ position: "absolute", left: 0, top: 18, zIndex: 30, width: 300, background: "#fff", color: "var(--ink-2)",
+          border: "1px solid var(--line-strong)", padding: "8px 10px", fontSize: 12, lineHeight: 1.5, fontWeight: 400,
+          boxShadow: "0 4px 14px rgba(0,0,0,0.12)", whiteSpace: "normal" }}>{text}</span>
+      )}
+    </span>
   );
 }
 
