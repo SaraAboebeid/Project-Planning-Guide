@@ -1,6 +1,7 @@
 /* Page frame: header (brand, navigation, language) and footer. */
 import type { ReactNode } from "react";
 import { NavLink, Link } from "react-router-dom";
+import { Home } from "lucide-react";
 import { useT, useLang, setLang } from "@planner/i18n";
 
 /** Framtiden builds in Gothenburg only: every project is pinned to it (no city choice). */
@@ -30,7 +31,14 @@ export default function Shell({ children }: { children: ReactNode }) {
             <NavLink to="/new/1" className={({ isActive }) => (isActive ? "is-active" : "")}>{t("New development")}</NavLink>
             {PLANNER_URL && <a href={PLANNER_URL} target="_blank" rel="noopener noreferrer">{t("Renovation")} ↗</a>}
           </nav>
-          <div className="ft-lang" role="group" aria-label="Language">
+          {/* Back to the main planner's home page (its landing page), same tab (2026-12-04). */}
+          {PLANNER_URL && (
+            <a href={PLANNER_URL} className="ft-btn" style={{ marginLeft: "auto", padding: "6px 12px", fontSize: 13, textDecoration: "none" }}
+              title={t("Open the main planner's home page")}>
+              <Home size={15} /> {t("Main planner")}
+            </a>
+          )}
+          <div className="ft-lang" role="group" aria-label="Language" style={PLANNER_URL ? { marginLeft: 0 } : undefined}>
             <button className={lang === "en" ? "is-active" : ""} onClick={() => setLang("en")}>EN</button>
             <button className={lang === "sv" ? "is-active" : ""} onClick={() => setLang("sv")}>SV</button>
           </div>

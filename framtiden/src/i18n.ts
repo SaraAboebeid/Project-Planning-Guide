@@ -277,6 +277,8 @@ const FRAMTIDEN_SV: Record<string, string> = {
   "Untitled project": "Namnlöst projekt",
   "Step {n}": "Steg {n}",
 
+  "Main planner": "Huvudplaneraren",
+  "Open the main planner's home page": "Öppna huvudplanerarens startsida",
   // Step 5 report, everything in it (2026-12-04)
   "Everything that was compared and how each design option performs: energy rules, energy use, comfort and daylight in the apartments, solar panels, carbon and cost - with the method and sources behind every figure.":
     "Allt som jämförts och hur varje designalternativ presterar: energikrav, energianvändning, komfort och dagsljus i lägenheterna, solceller, klimatpåverkan och kostnad – med metod och källor bakom varje siffra.",
