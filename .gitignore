@@ -20,6 +20,8 @@ parts/
 sdist/
 var/
 wheels/
+# ...but keep the EPSM wheels the backend Docker image installs (not on PyPI; MIT)
+!vendor/wheels/
 *.egg-info/
 .installed.cfg
 *.egg

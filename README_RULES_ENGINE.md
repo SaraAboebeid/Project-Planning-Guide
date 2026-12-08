@@ -354,12 +354,6 @@ See [CHANGELOG.md](CHANGELOG.md) for details.
 
 ---
 
-## 📄 License
-
-Proprietary and confidential — © 2026 Project Planning Guide, all rights reserved. See [LICENSE](LICENSE).
-
----
-
 ## 🆘 Getting Help
 
 **Using the dashboard?** → [QUICK_START.md](QUICK_START.md)

@@ -51,7 +51,6 @@
 | [README.md](README.md) | Original project documentation | 15 min |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute | 10 min |
 | [CHANGELOG.md](CHANGELOG.md) | Version history | 5 min |
-| [LICENSE](LICENSE) | MIT License | 2 min |
 
 ---
 

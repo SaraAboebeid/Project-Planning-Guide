@@ -30,7 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Color-coded risk level indicators
 - Expandable sections for additional details
 - Comprehensive documentation (README, QUICK_START, CONTRIBUTING)
-- MIT License
 - Requirements.txt with pinned dependencies
 - .gitignore for Python projects
 - Streamlit configuration file
