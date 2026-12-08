@@ -224,3 +224,46 @@ body.org-ab .leaflet-tooltip { border-radius: 0; font-family: inherit; }
 .ft-pf-dotb { box-shadow: 0 0 0 2px #fff; }
 .ft-pf-legend .ft-pf-ring, .ft-pf-legend .ft-pf-dotb { margin-right: 5px; vertical-align: -1px; }
 .ft-pf-tip { position: fixed; z-index: 4000; background: #fff; border: 1px solid var(--line-strong); padding: 6px 9px; font-size: 12px; pointer-events: none; box-shadow: 0 2px 8px rgba(0,0,0,.12); max-width: 320px; }
+/* Climate goal: numbered steps and option cards */
+.ft-pf-step { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--brand); margin-top: 8px; }
+.ft-pf-step > span { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; background: var(--brand); color: #fff; font-size: 14px; box-shadow: inset 0 -3px 0 var(--magenta); }
+.ft-pf-step em { font-style: normal; font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--muted); }
+.ft-pf-kpis4 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ft-pf-found { list-style: none; margin: 6px 0 0; padding: 0; border: 1px solid var(--line); }
+.ft-pf-found li { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.ft-pf-found li > span { flex: 1; min-width: 0; }
+.ft-pf-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.ft-pf-optcard {
+  text-align: left; font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line-strong); border-top: 4px solid var(--brand);
+  padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 8px;
+}
+.ft-pf-optcard:hover { border-color: var(--brand); }
+.ft-pf-optcard.on { border-color: var(--magenta); border-top-color: var(--magenta); box-shadow: 0 0 0 1px var(--magenta); }
+.ft-pf-optcard h3 { margin: 0; font-size: 14.5px; }
+.ft-pf-optcard p { margin: 0; font-size: 11.5px; color: var(--muted); min-height: 46px; }
+.ft-pf-optcard .goal { font-size: 13px; font-weight: 600; display: flex; flex-direction: column; gap: 4px; }
+.ft-pf-optcard dl { display: grid; grid-template-columns: 1fr auto; margin: 0; border-top: 1px solid var(--line); }
+.ft-pf-optcard dt, .ft-pf-optcard dd { margin: 0; padding: 4px 0; border-bottom: 1px solid #eee; font-size: 12px; }
+.ft-pf-optcard dt { color: var(--muted); padding-right: 8px; }
+.ft-pf-optcard dd { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ft-pf-optcard .what { font-size: 11.5px; background: #f6f7f9; padding: 5px 7px; }
+.ft-pf-details summary { cursor: pointer; }
+.ft-pf-lead { font-size: 13.5px; margin: 10px 0; }
+/* climate goal: weather, flags, cooling (2026-12-08) */
+.ft-pf-weather .ft-pf-classbar > span:first-child { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.ft-pf-chip.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+.ft-pf-group { margin: 6px 0 6px; font-size: 13px; font-weight: 700; color: var(--brand); }
+.ft-pf-flag { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: #fff; background: var(--bad); padding: 3px 7px; }
+.ft-pf-flag.soft { background: #fbeaea; color: var(--bad); }
+.ft-pf-warn { color: var(--warn); font-weight: 700; }
+.ft-pf-warn svg, .ft-pf-neg svg { vertical-align: -2px; }
+.ft-pf-alert { display: flex; gap: 8px; align-items: flex-start; background: #fff4e0; border-left: 4px solid var(--warn); padding: 8px 10px; font-size: 13px; margin: 6px 0 10px; }
+.ft-pf-alert svg { color: var(--warn); flex: none; margin-top: 2px; }
+/* climate goal: rent (2026-12-08) */
+.ft-pf-units > td { background: #f6f7f9; padding: 6px 8px 10px !important; }
+.ft-pf-units .ft-pf-table { font-size: 12px; background: #fff; }
+.ft-pf-legend .ft-pf-pos, .ft-pf-legend .ft-pf-warn, .ft-pf-legend .ft-pf-neg { font-weight: 600; margin-left: 10px; }
+/* portfolio map: choosing by clicking or drawing (2026-12-08) */
+.ft-pf-drawbar { position: absolute; z-index: 1000; left: 50%; transform: translateX(-50%); top: 14px; display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--brand); box-shadow: 0 2px 8px rgba(0,0,0,.18); padding: 6px 8px 6px 12px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.ft-pf-drawing .leaflet-container { cursor: crosshair; }
+.ft-pf-classbar .ft-pf-chip svg { vertical-align: -2px; }

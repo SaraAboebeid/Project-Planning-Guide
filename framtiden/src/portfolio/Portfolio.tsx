@@ -119,19 +119,6 @@ export default function Portfolio() {
 
   return (
     <div className="ft-pf">
-      <div className="ft-pf-top">
-        <div>
-          <div className="ft-eyebrow">{t("Framtiden AB")}</div>
-          <h1 className="ft-hero-title" style={{ margin: 0 }}>{t("Portfolio")}</h1>
-        </div>
-      </div>
-
-      <nav className="ft-pf-views" role="tablist">
-        {VIEWS.map((v) => (
-          <button key={v} role="tab" aria-selected={view === v} className={view === v ? "on" : undefined} onClick={() => setView(v)}>{viewName[v]}</button>
-        ))}
-      </nav>
-
       <div className="ft-pf-tabs" role="tablist">
         {COMPANIES.map((c) => (
           <button key={c.id} role="tab" aria-selected={company === c.id} disabled={!c.data}
@@ -141,6 +128,12 @@ export default function Portfolio() {
           </button>
         ))}
       </div>
+
+      <nav className="ft-pf-views" role="tablist">
+        {VIEWS.map((v) => (
+          <button key={v} role="tab" aria-selected={view === v} className={view === v ? "on" : undefined} onClick={() => setView(v)}>{viewName[v]}</button>
+        ))}
+      </nav>
 
       {!pf || !stats ? (
         <div className="ft-card" style={{ display: "flex", gap: 8, alignItems: "center", color: "var(--muted)" }}>

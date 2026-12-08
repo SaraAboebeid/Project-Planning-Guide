@@ -100,8 +100,8 @@ def declared(ids):
     return out
 
 
-def main() -> None:
-    reg = json.load(open(REGISTER, encoding="utf-8"))
+def collect(reg: dict):
+    """Declarations → the planner building bodies they cover (one body per outline, first declaration wins)."""
     decls, bodies, lm_only = {}, [], defaultdict(float)
     for p in reg["properties"]:
         here = {d["id"]: d for d in p["declarations"]}
@@ -126,8 +126,18 @@ def main() -> None:
     for b in bodies:
         if b["id"] not in seen:
             seen.add(b["id"]); uniq.append(b)
+    return decls, uniq, lm_only
+
+
+def _summary(decls, uniq):
     print(f"{len(decls)} declarations, {len(uniq)} building bodies to model, "
           f"{sum(1 for f in decls if not decls[f]['bodies'])} declarations with no planner outline")
+
+
+def main() -> None:
+    reg = json.load(open(REGISTER, encoding="utf-8"))
+    decls, uniq, lm_only = collect(reg)
+    _summary(decls, uniq)
 
     from backend import reno_stock as rs
     res: dict = {}
