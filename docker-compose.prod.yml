@@ -37,6 +37,7 @@ services:
       dockerfile: docker/Dockerfile.backend
     image: ppg-backend:${BACKEND_VERSION:-prod}
     container_name: renovation-planner-backend
+    restart: unless-stopped             # start again after a reboot or a crash
     working_dir: /app
     # Make sure the optional EPC register is unpacked/fetched before serving.
     command: sh -lc "python scripts/fetch_epc_db.py; uvicorn backend.main:app --host 0.0.0.0 --port 8000"
@@ -70,6 +71,7 @@ services:
       dockerfile: docker/Dockerfile.web
     image: ppg-web:${FRONTEND_VERSION:-prod}
     container_name: renovation-planner-web
+    restart: unless-stopped
     ports:
       - "8080:8080"                     # the single public port for the whole tool
     volumes:
@@ -78,6 +80,8 @@ services:
       - ./frontend/public/dtcc_vegetation.json:/usr/share/nginx/html/dtcc_vegetation.json:ro
       # Mounted (not baked) so the daily Boplats refresh shows up live — no rebuild.
       - ./frontend/public/boplats_data.json:/usr/share/nginx/html/boplats_data.json:ro
+      # The home screen's 3D background - live, so a git pull updates it without an image rebuild.
+      - ./frontend/public/city_bg.html:/usr/share/nginx/html/city_bg.html:ro
       # ── Viewer assets are LIVE-MOUNTED so viewer changes reach Docker immediately
       # ── after `python build.py --se --skip-pipeline` — no image rebuild needed.
       # ── Mount specific files/dirs only so the baked SPA (index.html) stays intact.

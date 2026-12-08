@@ -331,6 +331,23 @@ def health():
 
 
 # ── Viewer config ───────────────────────────────────────────────────────────
+def _env_now(name: str) -> str:
+    """A key from the process environment, else read fresh from the project's .env -
+    so a key added to .env on the server works without restarting the backend
+    (Docker passes .env to the container only when it is created)."""
+    v = os.environ.get(name, "").strip().strip("\"'")
+    if v:
+        return v
+    try:   # plain KEY=value lines; no python-dotenv needed (the Docker image has none)
+        for line in (PROJECT_ROOT / ".env").read_text(encoding="utf-8").splitlines():
+            k, sep, val = line.strip().partition("=")
+            if sep and k.strip().removeprefix("export ").strip() == name:
+                return val.split(" #", 1)[0].strip().strip("\"'")
+    except OSError:   # no .env: just no key
+        pass
+    return ""
+
+
 # CARTO's basemaps.cartocdn.com needs an API key. Without one it still answers
 # 200, but stamps "API KEY REQUIRED" across every tile - so the viewer's map
 # (and the landing-page hero, which iframes the viewer) degraded silently.
@@ -341,7 +358,7 @@ def health():
 # light/dark are omitted and the viewer keeps its keyless Esri canvases.
 @app.get("/api/viewer-config")
 def viewer_config():
-    key = os.environ.get("CARTO_API", "").strip().strip("\"'")
+    key = _env_now("CARTO_API")
     basemaps: dict[str, dict] = {}
     if key:
         credit = "© OpenStreetMap contributors © CARTO"
@@ -354,7 +371,7 @@ def viewer_config():
     # Tiles in the home page's 3D background (frontend/public/city_bg.html). That
     # page only looked in the browser's localStorage, so wherever nobody had typed
     # a token into the 3D viewer it fell back to a flat dark map.
-    ion = os.environ.get("CESIUM_ION_TOKEN", "").strip().strip("\"'")
+    ion = _env_now("CESIUM_ION_TOKEN")
     return {"basemaps": basemaps, "basemap_provider": "carto" if key else "esri",
             **({"ion_token": ion} if ion else {})}
 

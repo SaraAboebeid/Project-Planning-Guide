@@ -1,4 +1,4 @@
-hat is the difference between energy performance number"""
+"""
 EPSM's Swedish archetypes (epsm_data 0.7.0) as inputs for our energy models.
 
 The table is built by tools/epsm/build_archetypes.py → tools/idf/epsm_archetypes_se.json.
