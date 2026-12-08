@@ -14,6 +14,7 @@ files and seven envelopes:
             (BBR 9:92: windows 1.2, walls 0.18, roof 0.13, ground floor 0.15 - never worse than
             today); heat-recovery ventilation (75 %); all of these together.
 
+Also stored: each weather file's hourly outdoor temperature (the hourly heat-demand chart).
 Stored per declaration and weather: space heating (kWh), cooling need (kWh to keep indoors at
 most 25 °C - Poseidon's homes have no cooling, so this is the overheating the residents feel)
 and peak heating (kW), for each envelope. The browser (framtiden/src/portfolio/climate.ts) uses
@@ -114,12 +115,18 @@ def main() -> None:
         out[fid] = {"m2": round(m2), **{k: {v: [round(sum(r[k][v][i] for r in rs), 1 if i == 2 else 0) for i in range(3)]
                                            for v in VARIANTS} for k, _, _ in CLIMATES}}
     errors = sum(1 for v in cache.values() if "error" in v)
+    # each weather file's hourly outdoor temperature (°C) - the portfolio's hourly heat-demand chart
+    t_out = {}
+    for k, _, f in CLIMATES:
+        lines = (REPO / "data" / "epw" / f).read_text(encoding="utf-8", errors="replace").splitlines()[8:]
+        t_out[k] = [round(float(x.split(",")[6]), 1) for x in lines if x.count(",") > 6][:8760]
     OUT.write_text(json.dumps({
         "built": "tools/framtiden/build_portfolio_climate.py", "date": "2026-12-08",
         "engine": "EPSM RC (epsm_rc 5R1C), backend/rc_engine.py",
         "climates": [{"key": k, "label": l, "file": f} for k, l, f in CLIMATES],
         "variants": VARIANTS, "renovation_u": BBR, "ftx_eff": FTX_EFF,
         "fields": "per declaration, weather and envelope: [space heating kWh, cooling need kWh, peak heating kW]; m2 = modelled floor area",
+        "t_out": t_out,
         "declarations": out,
     }, separators=(",", ":")), encoding="utf-8")
     print(f"{len(out)} declarations, {errors} body errors → {OUT} {OUT.stat().st_size // 1024} kB")

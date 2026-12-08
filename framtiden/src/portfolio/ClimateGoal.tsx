@@ -11,15 +11,14 @@ import { useLayerPrices, useWikellsProducts } from "../newdev/layerPrices";
 import { CLASSES, NO_CLASS, type Declaration, type MapBuilding, type Portfolio, type Property } from "./portfolioData";
 import PortfolioMap, { boundsOf, insideRing, type ChooseMode } from "./PortfolioMap";
 import ClassBadge from "./ClassBadge";
-import PeakChart, { type PeakRow } from "./PeakChart";
+import HeatCurve, { type CurveBuilding } from "./HeatCurve";
 import RentPanel from "./RentPanel";
 import {
-  DEFAULTS, OPTIONS, SOURCES, allOptions, coolRises, evaluate, pet, toBm, total, typicalClimate, weatherOf,
-  type Assumptions, type Bm, type ClimDecl, type ClimateFile, type OptionId, type RawModel, type Result,
+  DEFAULTS, OPTIONS, SOURCES, allOptions, coolRises, evaluate, goalCands, groupToGoal, pet, toBm, total, typicalClimate, weatherOf,
+  type Assumptions, type Bm, type Cand, type ClimDecl, type ClimateFile, type OptionId, type RawModel, type Result,
 } from "./climate";
+import { useSavedPart } from "./assumptionStore";
 
-const STORE = "ft-portfolio-assumptions";
-const loadA = (): Assumptions => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) ?? "{}") }; } catch { return DEFAULTS; } };
 
 let modelsP: Promise<RawModel[]> | null = null;
 const loadModels = () => (modelsP ??= import("./portfolioModels.json").then((m) => ((m.default ?? m) as unknown as { declarations: RawModel[] }).declarations));
@@ -31,7 +30,7 @@ const ST = { meets: "#3f7d00", reaches: "#2a78d6", misses: "#c0392b", none: NO_C
 
 const PART_NAME: Record<string, string> = { Walls: "Walls", Windows: "Windows", Roof: "Roof", Floor: "Ground floor" };
 
-type BuildingRow = { b: Bm; d: Declaration; p: Property; cd: ClimDecl | null; pet0: number; res: Record<OptionId, Result> };
+type BuildingRow = { b: Bm; d: Declaration; p: Property; cd: ClimDecl | null; pet0: number; res: Record<OptionId, Result>; cands: Cand[] };
 type SortKey = "designation" | "cls" | "petBefore" | "petAfter" | "invest" | "savedKwh" | "savedSek" | "payback" | "embodied" | "carbonPayback" | "npv" | "peakCut" | "cool";
 
 export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number | null | undefined) => string }) {
@@ -41,7 +40,7 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
   const [raw, setRaw] = useState<RawModel[] | null>(null);
   const [cf, setCf] = useState<ClimateFile | null>(null);
   const [clim, setClim] = useState("today");
-  const [a, setA] = useState<Assumptions>(loadA);
+  const [a, setA] = useSavedPart("a", "Climate goal page");
   const [showA, setShowA] = useState(false);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [active, setActive] = useState<OptionId>("goal");
@@ -54,7 +53,6 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
   const [sort, setSort] = useState<{ k: SortKey; up: boolean }>({ k: "petBefore", up: false });
 
   useEffect(() => { void loadModels().then(setRaw); void loadClimate().then(setCf).catch(() => setCf(null)); }, []);
-  useEffect(() => { localStorage.setItem(STORE, JSON.stringify(a)); }, [a]);
 
   const declOf = useMemo(() => {
     const m = new Map<number, { d: Declaration; p: Property }>();
@@ -73,16 +71,21 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
       const b = toBm(r), x = declOf.get(r.id);
       if (!b || !x) continue;
       const cd = cf ? cf.declarations[String(r.id)] ?? typical : null;
-      out.push({ b, d: x.d, p: x.p, cd, pet0: pet(b, a), res: allOptions(b, a, kit, cd ? weatherOf(cd, clim) : null) });
+      const cands = goalCands(b, a, kit);
+      out.push({ b, d: x.d, p: x.p, cd, pet0: pet(b, a), cands, res: allOptions(b, a, kit, cd ? weatherOf(cd, clim) : null, cands) });
     }
     return out;
   }, [raw, a, kitReady, products, prices, declOf, cf, typical, clim]);
 
-  // start with the whole portfolio
-  useEffect(() => { if (rows && sel.size === 0) setSel(new Set(rows.map((r) => r.b.id))); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [rows]);
 
   const byId = useMemo(() => new Map((rows ?? []).map((r) => [r.b.id, r])), [rows]);
-  const chosen = useMemo(() => (rows ?? []).filter((r) => sel.has(r.b.id)), [rows, sel]);
+  // several buildings: "cheapest to the goal" brings the group to the goal together (area-weighted), not each building on its own
+  const chosen = useMemo(() => {
+    const c = (rows ?? []).filter((r) => sel.has(r.b.id));
+    if (c.length < 2) return c;
+    const pick = groupToGoal(c.map((r) => ({ id: r.b.id, atemp: r.b.atemp, cands: r.cands })), a.goal);
+    return c.map((r) => ({ ...r, res: { ...r.res, goal: evaluate(r.b, pick.get(r.b.id)!, a, r.cd ? weatherOf(r.cd, clim) : null) } }));
+  }, [rows, sel, a, clim]);
   const cityAreas = useMemo(() => [...new Set(pf.properties.map((p) => p.city_area).filter(Boolean) as string[])].sort(), [pf]);
   const totals = useMemo(() => OPTIONS.map((o) => ({ o, s: total(chosen.map((r) => ({ b: r.b, r: r.res[o.id] })), a) })), [chosen, a]);
   // the chosen way in every weather: the same parts, tested with each weather file
@@ -163,12 +166,11 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
     );
   }
   const selArea = chosen.reduce((s, r) => s + r.b.atemp, 0);
-  const peakRows: PeakRow[] = chosen.flatMap((r) => {
+  const curve: CurveBuilding[] = chosen.flatMap((r) => {
     const x = r.res[active];
-    return x.peakBefore != null && x.peakAfter != null
-      ? [{ key: r.b.id, label: r.p.designation, sub: r.d.addresses.slice(0, 3).join(", "), before: x.peakBefore, after: x.peakAfter, area: r.b.atemp, onPick: () => pick(r) }]
-      : [];
+    return x.peakBefore != null && x.peakAfter != null ? [{ peakBefore: x.peakBefore, peakAfter: x.peakAfter, dhwKwh: r.b.dhDhw + r.b.elDhw }] : [];
   });
+  const ready = chosen.length > 0 && !mode;     // steps 2-4 once buildings are chosen (not while picking or drawing)
   const meetsNow = chosen.filter((r) => r.pet0 <= a.goal).length;
   const activeName = t(OPTIONS.find((o) => o.id === active)!.name);
   const climLabel = t(cf?.climates.find((c) => c.key === clim)?.label ?? "Today");
@@ -181,6 +183,8 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
   const found = q.trim().length >= 2 ? (rows ?? []).filter((r) => [r.p.designation, r.p.address, ...r.d.addresses].some((x) => x?.toLowerCase().includes(q.trim().toLowerCase()))).slice(0, 6) : [];
   const todayFill = (m: MapBuilding) => { const r = m.decl ? byId.get(m.decl.id) : undefined; return !r ? ST.none : r.pet0 <= a.goal ? ST.meets : ST.misses; };
   const one = chosen.length === 1 ? chosen[0] : null;
+  // how far a primary energy number has come towards the goal (1 = there)
+  const toGoal = (before: number, after: number) => after <= a.goal + 1e-9 || before <= a.goal ? 1 : Math.max(0, Math.min(1, (before - after) / (before - a.goal)));
   const best = byClass.filter((x) => x.sekPerKwh != null).sort((x, y) => x.sekPerKwh! - y.sekPerKwh!);
 
   return (
@@ -199,9 +203,9 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
               <option value="">{t("A city area…")}</option>
               {cityAreas.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
-            <button className="ft-pf-chip" onClick={() => setSel(new Set())}><X size={12} /> {t("Clear")}</button>
             <button className={`ft-pf-chip${mode === "pick" ? " on" : ""}`} onClick={() => { setSel(new Set()); setMode("pick"); }} title={t("Start empty and click buildings on the map")}><MousePointerClick size={12} /> {t("Pick on the map")}</button>
             <button className={`ft-pf-chip${mode === "draw" ? " on" : ""}`} onClick={() => setMode("draw")} title={t("Outline a group of buildings on the map")}><PenLine size={12} /> {t("Draw an area")}</button>
+            <button className="ft-pf-chip" style={{ marginLeft: "auto" }} onClick={() => { setSel(new Set()); setMode(null); setArea(""); }} disabled={!sel.size && !mode}><X size={12} /> {t("Clear")}</button>
           </div>
           <div className="ft-pf-classbar" style={{ marginTop: 8 }}>
             <span>{t("An energy class")}</span>
@@ -224,11 +228,13 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
               ))}
             </ul>
           )}
-          <div className="ft-pf-kpis ft-pf-kpis4" style={{ marginTop: 14 }}>
+          <div className="ft-pf-kpis ft-pf-kpis4 compact" style={{ marginTop: 10 }}>
             {[
               [t("Buildings chosen"), n0(chosen.length), one ? `${one.p.designation} · ${one.d.addresses[0] ?? ""}` : t("{m} m² heated area", { m: n0(selArea) })],
-              [t("Meet the goal today"), `${n0(meetsNow)} / ${n0(chosen.length)}`, t("primary energy number at most {g} kWh/m²", { g: n0(a.goal) })],
-              [t("Primary energy number today"), `${n0(avgPet)} kWh/m²`, chosen.length > 1 ? t("average, weighted by area") : t("recalculated with today's rules")],
+              chosen.length > 1
+                ? [t("Meet the goal today, together"), avgPet <= a.goal ? t("Yes") : t("No"), t("primary energy number at most {g} kWh/m², weighted by area", { g: n0(a.goal) })]
+                : [t("Meet the goal today"), chosen.length ? (meetsNow ? t("Yes") : t("No")) : "–", t("primary energy number at most {g} kWh/m²", { g: n0(a.goal) })],
+              [t("Primary energy number today"), chosen.length ? `${n0(avgPet)} kWh/m²` : "–", chosen.length > 1 ? t("average, weighted by area") : t("recalculated with today's rules")],
             ].map(([k, v, x]) => (
               <div key={k} className="ft-pf-kpi"><div className="k">{k}</div><div className="v">{v}</div><div className="s">{x}</div></div>
             ))}
@@ -236,7 +242,7 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
         </div>
         <PortfolioMap buildings={pf.buildings} focus={focus} selected={selected}
           onSelect={(p) => { setSelected(p); toggle(p.declarations.map((d) => d.id).filter((i) => byId.has(i))); }}
-          fill={todayFill} dim={(m) => !(m.decl && sel.has(m.decl.id))}
+          fill={todayFill} dim={(m) => sel.size > 0 && !(m.decl && sel.has(m.decl.id))}
           mode={mode} chosenCount={chosen.length}
           onDone={(ring) => {
             if (ring) {
@@ -268,6 +274,7 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <h2 className="ft-h2">{t("Assumptions")}</h2>
             <button className="ft-btn" style={{ marginLeft: "auto" }} onClick={() => setA(DEFAULTS)}><RotateCcw size={13} /> {t("Back to the defaults")}</button>
+            <button className="ft-btn" onClick={() => setShowA(false)} title={t("Close")}><X size={13} /> {t("Close")}</button>
           </div>
           <table className="ft-pf-table" style={{ marginTop: 8 }}>
             <thead><tr><th>{t("Assumption")}</th><th className="num">{t("Value")}</th><th>{t("Unit")}</th><th>{t("Source")}</th></tr></thead>
@@ -307,11 +314,13 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
         </div>
       )}
 
-      {/* 2. which parts to renew */}
+      {/* 2. which parts to renew - once buildings are chosen */}
+      {ready && (
       <div className="ft-pf-step"><span>2</span>{t("Which parts to renew to reach the climate goal")}
-        <em>{chosen.length === 0 ? t("Choose at least one building above.") : chosen.length === 1 ? t("For the building chosen. Click a card to see its details.") : t("For the {n} buildings chosen. Click a card to see it building by building.", { n: chosen.length })}</em>
+        <em>{chosen.length === 1 ? t("For the building chosen. Click a card to see its details.") : t("For the {n} buildings chosen. Click a card to see it building by building.", { n: chosen.length })}</em>
       </div>
-      {cf && (
+      )}
+      {ready && cf && (
         <div className="ft-card ft-pf-panel ft-pf-weather">
           <div className="ft-pf-classbar">
             <span><Thermometer size={14} /> {t("Weather")}</span>
@@ -324,7 +333,7 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
           </p>
         </div>
       )}
-      {chosen.length > 0 && (["one", "more"] as const).map((g) => (
+      {ready && (["one", "more"] as const).map((g) => (
         <div key={g}>
           <h3 className="ft-pf-group">{g === "one" ? t("One part at a time") : t("Parts together")}</h3>
           <div className="ft-pf-cards">
@@ -335,7 +344,7 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
               return (
                 <button key={o.id} className={`ft-pf-optcard${active === o.id ? " on" : ""}`} onClick={() => setActive(o.id)}>
                   <h3>{t(o.name)}</h3>
-                  <p>{t(o.what)}{s.n > 1 && s.changed < s.n ? " " + t("Needed in {a} of the {n} buildings.", { a: n0(s.changed), n: n0(s.n) }) : ""}</p>
+                  <p>{o.id === "goal" && s.n > 1 ? t("The parts that bring the buildings to the goal together for the least investment - the measures that save the most energy per krona first, in whichever building they are.") : t(o.what)}{s.n > 1 && s.changed < s.n ? " " + t("Needed in {a} of the {n} buildings.", { a: n0(s.changed), n: n0(s.n) }) : ""}</p>
                   {s.invest > a.bigSek && (
                     <div className="ft-pf-flag"><AlertTriangle size={13} /> {t("Above {v} million SEK in total", { v: n0(a.bigSek / 1e6) })}</div>
                   )}
@@ -343,10 +352,10 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
                     <div className="ft-pf-flag soft"><AlertTriangle size={13} /> {s.big === 1 ? t("1 building above {v} million SEK", { v: n0(a.bigSek / 1e6) }) : t("{n} buildings above {v} million SEK each", { n: n0(s.big), v: n0(a.bigSek / 1e6) })}</div>
                   )}
                   <div className="goal">
-                    <div className="ft-pf-bar"><span style={{ width: `${s.n ? (s.meetsAfter / s.n) * 100 : 0}%`, background: "#3f7d00" }} /></div>
+                    <div className="ft-pf-bar"><span style={{ width: `${toGoal(s.petBefore, s.petAfter) * 100}%`, background: s.petAfter <= a.goal + 1e-9 ? "#3f7d00" : "#d97706" }} /></div>
                     {one
                       ? (r1!.meets ? t("Reaches the goal: {a} → {b} kWh/m²", { a: n0(r1!.petBefore), b: n0(r1!.petAfter) }) : t("Does not reach the goal: {a} → {b} kWh/m²", { a: n0(r1!.petBefore), b: n0(r1!.petAfter) }))
-                      : t("{a} of {n} buildings reach the goal", { a: n0(s.meetsAfter), n: n0(s.n) })}
+                      : (s.petAfter <= a.goal + 1e-9 ? t("Together they reach the goal: {a} → {b} kWh/m²", { a: n0(s.petBefore), b: n0(s.petAfter) }) : t("Together they do not reach the goal: {a} → {b} kWh/m²", { a: n0(s.petBefore), b: n0(s.petAfter) }))}
                   </div>
                   <dl>
                     <dt>{t("Investment (materials and installation)")}</dt><dd className={s.invest > a.bigSek ? "ft-pf-neg" : undefined}>{money(s.invest)}</dd>
@@ -374,7 +383,7 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
       ))}
 
       {/* 3. the chosen way in detail */}
-      {chosen.length > 0 && <>
+      {ready && <>
       <div className="ft-pf-step"><span>3</span>{t("{o}, in detail", { o: activeName })}</div>
       {cf && byWeather.length > 0 && (() => {
         const today = byWeather.find((x) => x.c.key === "today")!.s;
@@ -390,7 +399,7 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
             </p>
             <table className="ft-pf-table">
               <thead><tr>
-                <th>{t("Weather")}</th><th className="num">{t("Space heating after, MWh a year")}</th><th className="num">{t("Buildings reaching the goal")}</th>
+                <th>{t("Weather")}</th><th className="num">{t("Space heating after, MWh a year")}</th><th>{t("Reaches the goal")}</th>
                 <th className="num">{t("Primary energy number after, kWh/m²")}</th><th className="num">{t("Peak heating after, kW")}</th>
                 <th className="num">{t("Cooling need before renovation, kWh/m²")}</th><th className="num">{t("Cooling need after renovation, kWh/m²")}</th>
               </tr></thead>
@@ -401,7 +410,7 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
                     <tr key={c.key} className={c.key === clim ? "sel" : undefined} onClick={() => setClim(c.key)} style={{ cursor: "pointer" }}>
                       <td>{t(c.label)}</td>
                       <td className="num">{mwh(s.heatAfter)}</td>
-                      <td className="num">{n0(s.meetsAfter)} / {n0(s.n)}</td>
+                      <td className={s.petAfter <= a.goal + 1e-9 ? "ft-pf-pos" : "ft-pf-neg"}>{s.petAfter <= a.goal + 1e-9 ? (s.n > 1 ? t("Yes, together") : t("Yes")) : (s.n > 1 ? t("No, together") : t("No"))}</td>
                       <td className="num">{n0(s.petAfter)}</td>
                       <td className="num">{n0(s.peakAfter)}</td>
                       <td className={`num${up(s.coolBefore) ? " ft-pf-warn" : ""}`}>{up(s.coolBefore) && <AlertTriangle size={12} />} {(s.coolBefore / s.area).toFixed(1)}</td>
@@ -412,11 +421,11 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
               </tbody>
             </table>
             <p className="ft-pf-note">{t("Cooling need = the heat that would have to be removed to keep indoors at most 25 °C. Marked when it is a quarter or more above today's weather before renovation (and at least 2 kWh/m² more). Weather: a typical year at Gothenburg-Landvetter today (2011-2025) and climate-model years for 2050 and 2080 with moderate (SSP2-4.5) and high (SSP5-8.5) emissions. Click a row to show that weather above.")}{" "}
-              {t("Each weather file is one year from one climate model, not an average: the 2050 files have winters about as cold as today's, with colder cold spells, so heating and the peak can come out higher than today. A building renovated to just reach the goal has no margin for a colder year - compare the buildings reaching the goal across the rows.")}</p>
+              {t("Each weather file is one year from one climate model, not an average: the 2050 files have winters about as cold as today's, with colder cold spells, so heating and the peak can come out higher than today. A building renovated to just reach the goal has no margin for a colder year - compare across the rows whether it still reaches the goal.")}</p>
           </div>
         );
       })()}
-      <PeakChart rows={peakRows} n0={n0} optionName={activeName} />
+      {cf?.t_out?.[clim] && <HeatCurve buildings={curve} tOut={cf.t_out[clim]} optionName={activeName} weatherName={climLabel} n0={n0} />}
       {/* per building */}
       <div className="ft-card ft-pf-panel">
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8, flexWrap: "wrap" }}>
@@ -428,7 +437,7 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
           </label>
         </div>
         <div className="ft-pf-scroll">
-          <table className="ft-pf-table">
+          <table className="ft-pf-table ft-pf-compact">
             <thead><tr>
               <th />{head("designation", t("Property"), false)}<th>{t("Addresses")}</th>{head("cls", t("Class"), false)}
               {head("petBefore", t("Primary energy number today"))}{head("petAfter", t("After"))}
@@ -447,7 +456,7 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
                   <tr key={r.b.id} className={selected === r.p ? "sel" : undefined} onClick={() => pick(r)}>
                     <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(r.b.id)} onChange={() => toggle([r.b.id])} /></td>
                     <td>{r.p.designation}{r.b.source === "typical" && <span className="ft-pf-also" title={t("No building outline in the planner: a typical envelope for its decade")}>*</span>}</td>
-                    <td>{r.d.addresses.length > 2 ? `${r.d.addresses.slice(0, 2).join(", ")} ${t("and {n} more", { n: r.d.addresses.length - 2 })}` : r.d.addresses.join(", ")}</td>
+                    <td className="ft-pf-clip" title={r.d.addresses.join(", ")}>{r.d.addresses[0] ?? ""}{r.d.addresses.length > 1 ? ` +${r.d.addresses.length - 1}` : ""}</td>
                     <td><ClassBadge c={r.d.class} /></td>
                     <td className="num">{n0(x.petBefore)}{r.b.declaredPet == null ? "" : ""}</td>
                     <td className={`num ${x.meets ? "ft-pf-pos" : "ft-pf-neg"}`}>{n0(x.petAfter)} {x.meets ? "✓" : "✗"}</td>
@@ -503,11 +512,6 @@ export default function ClimateGoal({ pf, n0 }: { pf: Portfolio; n0: (v: number 
         onPick={(r) => { setSelected(r.p); setFocus(boundsOf(pf.buildings.filter((m) => m.decl?.id === r.d.id).map((m) => m.ring))); }} />
       </>}
 
-      <p className="ft-pf-foot">
-        {t("How it is calculated: each building's energy today is its energy declaration; its primary energy number is recalculated with today's rules, so declarations made before 2019 become comparable. The envelope (areas and U-values) comes from the EPSM RC model of the building, and the heat-loss model is calibrated to the declared space heating. Measures are priced with the Wikells material register (walls, roof, ground floor) and Wikells Sektionsdata (windows), with embodied carbon from Boverket's climate database (A1-A3) and replacements within the study period from IVL's service lives. Heat-recovery ventilation has a provisional cost and no embodied-carbon figure yet. Payback is investment divided by the yearly saving at today's prices; carbon payback is embodied carbon divided by the carbon saved a year. * = no building outline in the planner, a typical envelope for its decade is used.")}{" "}
-        {t("All heat is district heating: the heat saved is priced and counted as district heating. Future weather comes from the EPSM RC model of each building run with climate-model weather files; space heating, its saving and the peak change with the model, and the cooling need is the model's own figure.")}{" "}
-        {t("This is a screening of the whole portfolio: before a decision, take the buildings it points to through the renovation planner (Renovation tab) for their condition, real constructions and a full energy simulation.")}
-      </p>
     </>
   );
 }

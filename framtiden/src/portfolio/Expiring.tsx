@@ -98,39 +98,9 @@ export default function Expiring({ pf, n0 }: { pf: Portfolio; n0: (v: number | n
     setSelected(r.p);
     setFocus(boundsOf(pf.buildings.filter((b) => b.decl?.id === r.d.id).map((b) => b.ring)) ?? boundsOf(r.p.buildings.map((b) => b.ring)));
   };
-  const old = all.filter((r) => r.d.measure === "specific").length;
-  const next = all.find((r) => r.months >= 0);
 
   return (
     <>
-      <div className="ft-pf-kpis">
-        {[
-          [t("Already run out"), n0(counts.expired), t("declarations")],
-          [t("Within 12 months"), n0(counts["12"]), t("declarations")],
-          [t("In 12 to 24 months"), n0(counts["24"]), t("declarations")],
-          [t("In 2 to 5 years"), n0(counts["60"]), t("declarations")],
-          [t("Next to run out"), next?.until ?? "–", next ? `${next.p.designation} · ${next.d.addresses[0] ?? ""}` : ""],
-          [t("Made under the older rules"), n0(old), t("of {n} - renewed under the 2019 rules", { n: all.length })],
-        ].map(([k, v, s]) => (
-          <div key={k} className="ft-pf-kpi"><div className="k">{k}</div><div className="v">{v}</div><div className="s">{s}</div></div>
-        ))}
-      </div>
-
-      <div className="ft-card ft-pf-panel">
-        <h2 className="ft-h2">{t("Declarations running out per quarter")}</h2>
-        <p className="ft-pf-note">{t("A declaration is valid for 10 years from the day it was approved. Click a quarter to list its declarations.")}</p>
-        <div className="ft-pf-quarters">
-          {quarters.map((x) => (
-            <button key={x.k} className={`ft-pf-qbar${quarter === x.k ? " on" : ""}`} onClick={() => setQuarter((s) => (s === x.k ? null : x.k))}
-              disabled={!x.n} title={`${x.k}: ${t("{n} declarations", { n: x.n })}`}>
-              <em>{x.n || ""}</em>
-              <span style={{ height: `${(x.n / maxQ) * 100}%`, background: BANDS.find((b) => b.id === x.band)!.color }} />
-              <small>{x.k.endsWith("Q1") ? x.k.slice(0, 4) : ""}</small>
-            </button>
-          ))}
-        </div>
-      </div>
-
       <div className="ft-pf-classbar">
         <span>{t("Show")}</span>
         <button className={`ft-pf-chip${horizon === "all" ? " on" : ""}`} onClick={() => setHorizon("all")}>{t("All")}</button>
@@ -184,6 +154,21 @@ export default function Expiring({ pf, n0 }: { pf: Portfolio; n0: (v: number | n
               : <div>{t("No energy declaration found for this building")}</div>;
           }}
           legend={[...BANDS.map((b) => ({ color: b.color, label: bandLabel[b.id] })), { color: NO_CLASS, label: t("No declaration") }]} />
+      </div>
+
+      <div className="ft-card ft-pf-panel">
+        <h2 className="ft-h2">{t("Declarations running out per quarter")}</h2>
+        <p className="ft-pf-note">{t("A declaration is valid for 10 years from the day it was approved. Click a quarter to list its declarations.")}</p>
+        <div className="ft-pf-quarters">
+          {quarters.map((x) => (
+            <button key={x.k} className={`ft-pf-qbar${quarter === x.k ? " on" : ""}`} onClick={() => setQuarter((s) => (s === x.k ? null : x.k))}
+              disabled={!x.n} title={`${x.k}: ${t("{n} declarations", { n: x.n })}`}>
+              <em>{x.n || ""}</em>
+              <span style={{ height: `${(x.n / maxQ) * 100}%`, background: BANDS.find((b) => b.id === x.band)!.color }} />
+              <small>{x.k.endsWith("Q1") ? x.k.slice(0, 4) : ""}</small>
+            </button>
+          ))}
+        </div>
       </div>
 
       <p className="ft-pf-foot">

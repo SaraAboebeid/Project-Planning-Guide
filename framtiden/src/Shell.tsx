@@ -43,10 +43,12 @@ export default function Shell({ children }: { children: ReactNode }) {
             </span>
           </Link>
           <nav className="ft-nav">
-            <NavLink to={ORG_HOME[org]} end className={({ isActive }) => (isActive ? "is-active" : "")}>{t("Projects")}</NavLink>
+            {/* Framtiden AB (2026-12-08): the portfolio is "Renovation", one building's wizard is "Project" */}
+            <NavLink to={ORG_HOME[org]} end className={({ isActive }) => (isActive ? "is-active" : "")}>{org === "ab" ? t("Renovation") : t("Projects")}</NavLink>
             {org === "byggutveckling"
               ? <NavLink to="/new/1" className={() => (location.pathname.startsWith("/new") ? "is-active" : "")}>{t("New development")}</NavLink>
-              : <NavLink to="/renovate/1" className={() => (location.pathname.startsWith("/renovate") ? "is-active" : "")}>{t("Renovation")}</NavLink>}
+              : <NavLink to="/renovate/1" className={() => (location.pathname.startsWith("/renovate") ? "is-active" : "")}>{t("Project")}</NavLink>}
+            {org === "ab" && <NavLink to="/ab/methods" className={({ isActive }) => (isActive ? "is-active" : "")}>{t("Methods and data")}</NavLink>}
           </nav>
           {/* Back to the main planner's home page (its landing page), same tab (2026-12-04). */}
           {PLANNER_URL && (

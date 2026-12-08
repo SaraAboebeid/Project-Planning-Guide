@@ -9,6 +9,7 @@ import Shell from "./Shell";
 import Home from "./Home";
 import NewDevWizard from "./NewDevWizard";
 import RenovationWizard from "./RenovationWizard";
+import Methods from "./portfolio/Methods";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -17,6 +18,7 @@ createRoot(document.getElementById("root")!).render(
         <Routes>
           <Route path="/" element={<Home org="byggutveckling" />} />
           <Route path="/ab" element={<Home key="ab" org="ab" />} />
+          <Route path="/ab/methods" element={<Methods />} />
           <Route path="/new/:n" element={<NewDevWizard />} />
           <Route path="/renovate/:n" element={<RenovationWizard />} />
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -180,7 +180,7 @@ export function partMeasure(b: Bm, part: Part, a: Assumptions, kit: Kit): PartMe
 export type Variant = "base" | "win" | "wall" | "roof" | "floor" | "ftx" | "all";
 export type Triple = [number, number, number];          // space heating kWh, cooling need kWh, peak heating kW
 export type ClimDecl = { m2: number } & Record<string, Record<Variant, Triple> | number>;
-export interface ClimateFile { climates: { key: string; label: string; file: string }[]; declarations: Record<string, ClimDecl> }
+export interface ClimateFile { climates: { key: string; label: string; file: string }[]; declarations: Record<string, ClimDecl>; t_out?: Record<string, number[]> }
 const VKEY: Record<Part, Variant> = { Windows: "win", Walls: "wall", Roof: "roof", Floor: "floor" };
 
 /** Median per-m² figures of the modelled buildings - used for a building with no model of its own. */
@@ -329,24 +329,75 @@ function pkgOf(b: Bm, s: Sel, a: Assumptions, kit: Kit): Pkg {
   return { parts, ftx: s.ftx && b.vent !== "FTX" };
 }
 
-/** The cheapest set of parts to the goal - judged with today's weather (the plan), as the goal is. */
-function cheapestToGoal(b: Bm, a: Assumptions, kit: Kit): Pkg {
+/** Every set of parts (and heat recovery) one building can get, judged with today's weather (the plan), as the goal is. */
+export type Cand = { pkg: Pkg; invest: number; npv: number; petBefore: number; petAfter: number; meets: boolean };
+export function goalCands(b: Bm, a: Assumptions, kit: Kit): Cand[] {
   const avail = PARTS.filter((p) => partMeasure(b, p, a, kit));
   const ftxOk = b.vent !== "FTX";
-  let goal: Result | null = null, closest: Result | null = null;
+  const out: Cand[] = [];
   for (let mask = 0; mask < 1 << (avail.length + 1); mask++) {
     if (!ftxOk && mask & (1 << avail.length)) continue;
     const r = evaluate(b, pkgOf(b, { parts: avail.filter((_, i) => mask & (1 << i)), ftx: !!(mask & (1 << avail.length)) }, a, kit), a);
+    out.push({ pkg: r.pkg, invest: r.invest, npv: r.npv, petBefore: r.petBefore, petAfter: r.petAfter, meets: r.meets });
+  }
+  return out;
+}
+
+/** The cheapest set of parts that brings one building to the goal; where nothing does, the set that gets closest. */
+function cheapestToGoal(cands: Cand[]): Pkg {
+  let goal: Cand | null = null, closest: Cand | null = null;
+  for (const r of cands) {
     if (r.meets && (!goal || r.invest < goal.invest - 1 || (Math.abs(r.invest - goal.invest) <= 1 && r.npv > goal.npv))) goal = r;
     if (!closest || r.petAfter < closest.petAfter - 1e-9 || (Math.abs(r.petAfter - closest.petAfter) < 1e-9 && r.invest < closest.invest)) closest = r;
   }
   return (goal ?? closest!).pkg;
 }
 
+/** A group of buildings reaching the goal TOGETHER: the area-weighted primary energy number at most the goal, for the
+ *  least investment. Greedy over each building's efficient sets (most kWh/m² × m² saved per SEK first) - the standard
+ *  way to solve this choose-one-per-building budget problem near-optimally. Where even every part is not enough, each
+ *  building gets the set that brings it lowest. */
+export function groupToGoal(items: { id: number; atemp: number; cands: Cand[] }[], goal: number): Map<number, Pkg> {
+  const pick = new Map<number, Pkg>();
+  let need = 0;
+  type Step = { id: number; slope: number; gain: number; pkg: Pkg };
+  const steps: Step[] = [];
+  for (const { id, atemp, cands } of items) {
+    const none = cands[0];                      // mask 0 = nothing done
+    pick.set(id, none.pkg);
+    need += atemp * (none.petBefore - goal);
+    // efficient frontier: investment up, area × primary energy saved up, concave
+    const pts = cands.map((c) => ({ x: c.invest, y: atemp * (none.petBefore - c.petAfter), pkg: c.pkg }))
+      .filter((p) => p.y > 1e-9).sort((p, q) => p.x - q.x || q.y - p.y);
+    const hull = [{ x: 0, y: 0, pkg: none.pkg }];
+    for (const p of pts) {
+      if (p.y <= hull[hull.length - 1].y) continue;
+      while (hull.length >= 2) {
+        const h1 = hull[hull.length - 2], h2 = hull[hull.length - 1];
+        if ((h2.y - h1.y) * (p.x - h2.x) <= (p.y - h2.y) * (h2.x - h1.x)) hull.pop(); else break;
+      }
+      hull.push(p);
+    }
+    for (let i = 1; i < hull.length; i++) {
+      const dx = hull[i].x - hull[i - 1].x, dy = hull[i].y - hull[i - 1].y;
+      steps.push({ id, slope: dx > 0 ? dy / dx : Infinity, gain: dy, pkg: hull[i].pkg });
+    }
+  }
+  if (need <= 0) return pick;
+  steps.sort((p, q) => q.slope - p.slope);       // concave per building, so each building's steps stay in order
+  let got = 0;
+  for (const s of steps) {
+    if (got >= need) break;
+    pick.set(s.id, s.pkg);
+    got += s.gain;
+  }
+  return pick;
+}
+
 /** Every option for one building: the parts are chosen with today's weather and the result is shown for weather `w`. */
-export function allOptions(b: Bm, a: Assumptions, kit: Kit, w: Weather | null): Record<OptionId, Result> {
+export function allOptions(b: Bm, a: Assumptions, kit: Kit, w: Weather | null, cands: Cand[] = goalCands(b, a, kit)): Record<OptionId, Result> {
   const out = {} as Record<OptionId, Result>;
-  for (const o of OPTIONS) out[o.id] = evaluate(b, o.sel ? pkgOf(b, o.sel, a, kit) : cheapestToGoal(b, a, kit), a, w);
+  for (const o of OPTIONS) out[o.id] = evaluate(b, o.sel ? pkgOf(b, o.sel, a, kit) : cheapestToGoal(cands), a, w);
   return out;
 }
 

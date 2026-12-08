@@ -2,15 +2,14 @@
    after the renovation and in a future year, the rent increase each building would need to pay its
    renovation back, and the rent against the neighbourhood's income. Method and sources: rent.ts. */
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, ExternalLink, RotateCcw, Search, Settings2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, RotateCcw, Search, Settings2, X } from "lucide-react";
 import { useT } from "@planner/i18n";
 import type { Assumptions, Bm, Result } from "./climate";
 import type { Declaration, Property } from "./portfolioData";
 import ClassBadge from "./ClassBadge";
+import { useSavedPart } from "./assumptionStore";
 import { RENT_DEFAULTS, RENT_SOURCES, THIS_YEAR, rentOf, type RentAssumptions, type RentData, type RentResult, type SocialData } from "./rent";
 
-const STORE = "ft-portfolio-rent";
-const loadRa = (): RentAssumptions => { try { return { ...RENT_DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) ?? "{}") }; } catch { return RENT_DEFAULTS; } };
 let rentsP: Promise<RentData> | null = null, socialP: Promise<SocialData> | null = null;
 const loadRents = () => (rentsP ??= import("./portfolioRents.json").then((m) => (m.default ?? m) as unknown as RentData));
 const loadSocial = () => (socialP ??= import("./portfolioSocial.json").then((m) => (m.default ?? m) as unknown as SocialData));
@@ -27,13 +26,12 @@ export default function RentPanel({ rows, a, n0, optionName, onPick }: {
   const t = useT();
   const [rents, setRents] = useState<RentData | null>(null);
   const [social, setSocial] = useState<SocialData | null>(null);
-  const [ra, setRa] = useState<RentAssumptions>(loadRa);
+  const [ra, setRa] = useSavedPart("ra", "Climate goal page, rent");
   const [showA, setShowA] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ k: SortKey; up: boolean }>({ k: "breakEven", up: true });
   useEffect(() => { void loadRents().then(setRents); void loadSocial().then(setSocial); }, []);
-  useEffect(() => { localStorage.setItem(STORE, JSON.stringify(ra)); }, [ra]);
 
   const list = useMemo(() => rows.map((r) => ({ ...r, rr: rentOf(r.d.id, r.b.atemp, r.d.apartments, r.x, a, ra, rents, social) })), [rows, a, ra, rents, social]);
   const s = useMemo(() => {
@@ -102,9 +100,9 @@ export default function RentPanel({ rows, a, n0, optionName, onPick }: {
                 ? t("This renovation pays back over {y} years with the energy saved and the rent increase assumed.", { y: a.years })
                 : t("This renovation does not pay back over {y} years from the energy saved. The rent would have to rise by {p} to break even.", { y: a.years, p: pct(one.rr.breakEven) }))
               : t("{k} of {n} buildings pay back this renovation over {y} years from the energy saved and the rent increase assumed. To break even, the median building would need its rent to rise by {p}.", { k: n0(s.profitable), n: n0(s.changed), y: a.years, p: pct(s.beMedian) })}{" "}
-          {t("Energy measures on their own normally don't allow a rent increase in Sweden - rents include heating, so the saving is already the landlord's. A renovation that also raises the standard (kitchens, bathrooms, pipes) typically raises the rent by 13-53 %.")}
+          {t("Energy measures alone normally allow no rent increase (rents include heating).")}
         </p>
-        <div className="ft-pf-kpis ft-pf-kpis4">
+        <div className="ft-pf-kpis ft-pf-kpis4 compact">
           {[
             [t("Rent today"), t("{v} million SEK a year", { v: msek(s.rent) }), t("{a} of {n} buildings with apartments advertised on Boplats ({u} apartments)", { a: n0(s.advertised), n: n0(list.length), u: n0(s.units) })],
             [t("Rent after the renovation"), t("{v} million SEK a year", { v: msek(s.after) }), s.rent ? t("+{p} with the rent increases assumed", { p: pct(s.after / s.rent - 1) }) : ""],
@@ -121,6 +119,7 @@ export default function RentPanel({ rows, a, n0, optionName, onPick }: {
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <h2 className="ft-h2">{t("Rent assumptions")}</h2>
             <button className="ft-btn" style={{ marginLeft: "auto" }} onClick={() => setRa(RENT_DEFAULTS)}><RotateCcw size={13} /> {t("Back to the defaults")}</button>
+            <button className="ft-btn" onClick={() => setShowA(false)} title={t("Close")}><X size={13} /> {t("Close")}</button>
           </div>
           <table className="ft-pf-table" style={{ marginTop: 8 }}>
             <thead><tr><th>{t("Assumption")}</th><th className="num">{t("Value")}</th><th>{t("Unit")}</th><th>{t("Source")}</th></tr></thead>
@@ -164,7 +163,7 @@ export default function RentPanel({ rows, a, n0, optionName, onPick }: {
           {(["pos", "warn", "neg"] as const).map((k) => <span key={k} className={`ft-pf-${k}`}>■ {beWord[k]}</span>)}
         </div>
         <div className="ft-pf-scroll">
-          <table className="ft-pf-table">
+          <table className="ft-pf-table ft-pf-compact">
             <thead><tr>
               <th />{head("designation", t("Property"), false)}<th>{t("Addresses")}</th><th>{t("Class")}</th>
               {head("units", t("Apartments advertised"))}{head("rentM2", t("Rent today, SEK/m² a year"))}{head("rentYear", t("Rent today, thousand SEK a year"))}
@@ -181,7 +180,7 @@ export default function RentPanel({ rows, a, n0, optionName, onPick }: {
                     <tr className={isOpen ? "sel" : undefined} onClick={() => { setOpen(isOpen ? null : r.d.id); onPick(r); }} style={{ cursor: "pointer" }}>
                       <td>{rr.units.length ? (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />) : null}</td>
                       <td>{r.p.designation}</td>
-                      <td>{r.d.addresses.length > 2 ? `${r.d.addresses.slice(0, 2).join(", ")} ${t("and {n} more", { n: r.d.addresses.length - 2 })}` : r.d.addresses.join(", ")}</td>
+                      <td className="ft-pf-clip" title={r.d.addresses.join(", ")}>{r.d.addresses[0] ?? ""}{r.d.addresses.length > 1 ? ` +${r.d.addresses.length - 1}` : ""}</td>
                       <td><ClassBadge c={r.d.class} /></td>
                       <td className="num">{rr.units.length || "–"}</td>
                       <td className="num" title={rr.source === "average" ? t("No apartment advertised: Poseidon's average") : undefined}>{n0(rr.rentM2)}{rr.source === "average" ? "*" : ""}</td>
