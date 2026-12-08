@@ -11,6 +11,15 @@
 #   Stop          :  docker compose -f docker-compose.prod.yml down
 #   Rebuild after code changes (SPA/viewer/backend deps):  add --build
 #
+# Image versions: the images are tagged ppg-backend:${BACKEND_VERSION} and
+# ppg-web:${FRONTEND_VERSION}, read from .env (see .env.example; "prod" if unset).
+# To release a new version without touching the running one:
+#   1. set the new BACKEND_VERSION / FRONTEND_VERSION in .env
+#   2. docker compose -f docker-compose.prod.yml build      (running containers keep going)
+#   3. docker compose -f docker-compose.prod.yml up -d      (switches to the new images)
+# To roll back, put the old versions back in .env and run step 3 again - the old
+# images are still there because a new version never overwrites them.
+#
 # What is baked into the images vs. mounted:
 #   - Baked   : Python deps, the built SPA, viewer HTML/CSS/JS, app code.
 #   - Mounted : the big data files (buildings.json, dtcc_vegetation.json) and the
@@ -26,7 +35,8 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.backend
-    image: ppg-backend:prod
+    image: ppg-backend:${BACKEND_VERSION:-prod}
+    container_name: renovation-planner-backend
     working_dir: /app
     # Make sure the optional EPC register is unpacked/fetched before serving.
     command: sh -lc "python scripts/fetch_epc_db.py; uvicorn backend.main:app --host 0.0.0.0 --port 8000"
@@ -58,7 +68,8 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.web
-    image: ppg-web:prod
+    image: ppg-web:${FRONTEND_VERSION:-prod}
+    container_name: renovation-planner-web
     ports:
       - "8080:8080"                     # the single public port for the whole tool
     volumes:
