@@ -2,18 +2,18 @@
    planner, until those steps are rebuilt here), and reopen saved projects. */
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, Building2, Hammer, FolderOpen, Loader2 } from "lucide-react";
+import { ArrowRight, Building2, FolderOpen, Loader2 } from "lucide-react";
 import { useT, useLang } from "@planner/i18n";
 import { useWizardStore } from "@planner/store/wizard";
 import { projectsBackend } from "@planner/utils/projectStore";
 import { openProject } from "@planner/utils/projectSave";
 import type { ProjectMeta } from "@planner/api/accounts";
-import { FRAMTIDEN_CITY } from "./Shell";
+import { FRAMTIDEN_CITY, ORG_NAME, type Org } from "./Shell";
 import { ensurePilots } from "./pilots";
 import { routeForProject } from "./renovation/route";
-import { newRenovationProject } from "./renovation/jattesten";
+import Portfolio from "./portfolio/Portfolio";
 
-export default function Home() {
+export default function Home({ org = "byggutveckling" }: { org?: Org }) {
   const t = useT();
   const lang = useLang();
   const navigate = useNavigate();
@@ -35,13 +35,6 @@ export default function Home() {
     navigate("/new/1");
   };
 
-  /** A new renovation project: buildings are chosen on the map in Step 1 (saved ones, such
-   *  as Jättesten with its area model, open from the list below). */
-  const startRenovation = async () => {
-    reset();
-    setProject(newRenovationProject());
-    navigate("/renovate/1");
-  };
 
   const open = async (p: ProjectMeta) => {
     setOpening(p.id); setNote(null);
@@ -55,28 +48,25 @@ export default function Home() {
   const date = (iso: string) => new Date(iso).toLocaleDateString(lang === "sv" ? "sv-SE" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
 
   return (
+    // Framtiden AB's home is the portfolio; renovations start from the Renovation tab, where
+    // saved projects open from the picker in Step 1
+    org === "ab" ? <Portfolio /> :
     <div style={{ display: "flex", flexDirection: "column", gap: 40 }}>
       <section className="ft-hero">
         <div>
-          <div className="ft-eyebrow">Framtiden Byggutveckling</div>
-          <h1 className="ft-hero-title">{t("Plan new homes and renovations on real data")}</h1>
+          <div className="ft-eyebrow">{ORG_NAME[org]}</div>
+          <h1 className="ft-hero-title">{t("Plan new homes on real data")}</h1>
           <p className="ft-lead">
             {t("Draw or upload the buildings, remove what they replace, and compare ways to build them by energy, carbon and cost - with Gothenburg's buildings, energy declarations, weather and Boverket's climate data behind every figure.")}
           </p>
         </div>
-        <div className="ft-start">
-          <button className="ft-start-card" onClick={startNew}>
-            <Building2 size={26} color="var(--accent)" strokeWidth={1.6} />
-            <h3>{t("Add a planned project")}</h3>
-            <p>{t("Upload the architect's model (Rhino, IFC or DXF) or draw the buildings, then compare ways to build them: Wikells constructions and ventilation, energy against the building regulations, carbon and cost over 50 years, and a report.")}</p>
-            <span className="ft-go">{t("Start")} <ArrowRight size={15} /></span>
-          </button>
-          <button className="ft-start-card" onClick={() => void startRenovation()}>
-            <Hammer size={26} color="var(--accent)" strokeWidth={1.6} />
-            <h3>{t("Plan a renovation")}</h3>
-            <p>{t("Existing buildings anywhere in Gothenburg: building data and condition, the energy baseline, renovation measures and packages with Wikells prices, a 10-year staged plan and a report.")}</p>
-            <span className="ft-go">{t("Start")} <ArrowRight size={15} /></span>
-          </button>
+        <div className="ft-start" style={{ gridTemplateColumns: "1fr" }}>
+            <button className="ft-start-card" onClick={startNew}>
+              <Building2 size={26} color="var(--accent)" strokeWidth={1.6} />
+              <h3>{t("Add a planned project")}</h3>
+              <p>{t("Upload the architect's model (Rhino, IFC or DXF) or draw the buildings, then compare ways to build them: Wikells constructions and ventilation, energy against the building regulations, carbon and cost over 50 years, and a report.")}</p>
+              <span className="ft-go">{t("Start")} <ArrowRight size={15} /></span>
+            </button>
         </div>
       </section>
 

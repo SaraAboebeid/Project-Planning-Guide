@@ -38,7 +38,7 @@ export const MILESTONE_INFO: Record<string, { label: string; source: string }> =
 };
 
 /* ── one part's measure select: suggested / best value / dearer / misses BBR / no better ── */
-function MeasureSelect({ c, u0, value, onChange }: { c: MeasureComponent; u0: number | null; value: string; onChange: (code: string) => void }) {
+export function MeasureSelect({ c, u0, value, onChange }: { c: MeasureComponent; u0: number | null; value: string; onChange: (code: string) => void }) {
   const t = useT();
   const g = measureOptions(c, u0, recommendedMeasure(c)?.code);
   const opt = (m: Measure, prefix = "", disabled = false) =>
@@ -89,6 +89,8 @@ export function useMeasures(m: ReturnType<typeof useRenovation>, active: boolean
   const packageOf = (rowId: string): Package => ({
     envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, chosen(rowId, c)]).filter(([, v]) => v)) as Envelope,
     heating: chosen(rowId, "Heating") || BASE_SYSTEM,
+    // heat-recovery ventilation chosen in Step 3 (2026-12-07)
+    ...(plan.ventilation?.[rowId] === "FTX" ? { ventilation: "FTX" as const } : {}),
   });
 
   /* optimiser fronts, per building (computed on demand) */
@@ -124,8 +126,9 @@ export function useMeasures(m: ReturnType<typeof useRenovation>, active: boolean
     if (!active) return;
     const bodies: RcBody[] = [];
     for (const r of measureRows) {
-      const u: Record<string, number> = {};
+      const u: Record<string, number | string> = {};
       for (const c of MEASURE_COMPONENTS) { const ms = MEASURE_BY_CODE.get(chosen(r.id, c)); if (ms) u[U_FIELD[c]] = ms.u; }
+      if (plan.ventilation?.[r.id] === "FTX") u.ventilation = "FTX";
       if (!Object.keys(u).length) continue;
       const b = bodyOf(r);
       bodies.push({ ...b, edits: { ...b.edits, ...u } });
@@ -157,6 +160,7 @@ export function useMeasures(m: ReturnType<typeof useRenovation>, active: boolean
     const climate = bm && ev ? climateCheck(bm, ev) : null;
     const sys = HEATING_SYSTEMS.find((s) => s.id === pkg.heating);
     if (ev && sys && sys.id !== BASE_SYSTEM) parts.push({ component: "Heating system", measure: sys.name, uBefore: null, uAfter: null, areaM2: 0, cost: ev.investHeating });
+    if (ev && ev.investVent > 0) parts.push({ component: "Ventilation", measure: "Balanced ventilation with heat recovery (FTX) - provisional cost", uBefore: null, uAfter: null, areaM2: Math.round(bm!.areaM2), cost: ev.investVent });
     const cost = parts.reduce((s, p) => s + p.cost, 0);
     const annual = ev && base ? base.opCostYr - ev.opCostYr : 0;
     return { r, bm, parts, cost, before, after: afterKwh, estimate: parts.length > 0 && afterKwh == null, payback: annual > 0 && cost > 0 ? cost / annual : null, annual, ev, base, climate, pkg };
@@ -375,7 +379,7 @@ export default function RenoMeasures() {
           <Pill key={k} active={tab === k} onClick={() => setTab(k)}>{t(l)}</Pill>
         ))}
       </div>
-      {!x.measureRows.length && tab !== "catalogue" && <Notice tone="warn">{m.rowsLoading || m.rcBusy ? t("Loading the buildings and their energy model…") : t("No buildings to plan: tick buildings under \"Plan\" in Step 2's ranking.")}</Notice>}
+      {!x.measureRows.length && tab !== "catalogue" && <Notice tone="warn">{m.rowsLoading || m.rcBusy ? t("Loading the buildings and their energy model…") : t("No buildings to plan: tick buildings under \"Plan\" in Step 3's ranking.")}</Notice>}
 
       {tab === "measures" && x.measureRows.length > 0 && (<>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12 }}>
@@ -623,7 +627,7 @@ function Staged({ m, x }: { m: ReturnType<typeof useRenovation>; x: ReturnType<t
   </>);
 }
 
-function Catalogue({ m }: { m: ReturnType<typeof useRenovation> }) {
+export function Catalogue({ m }: { m: ReturnType<typeof useRenovation> }) {
   const t = useT();
   const [part, setPart] = useState<MeasureComponent>("Walls");
   const [q, setQ] = useState("");

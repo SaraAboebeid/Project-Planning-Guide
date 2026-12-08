@@ -55,7 +55,9 @@ export function rankRows(rows: Row[], weights: CriterionWeights, eSuffix: string
       footprint_m2: Number(r.v.footprint_m2) || null,
       // An outline that cannot be this building gives a meaningless kWh/m²: no E
       // (the planner's "no energy data" path) rather than a false top rank.
-      energy_kwh_m2: r.rc && !r.rc.error && r.rc.geometry !== "outline_mismatch" ? r.rc.heating_kwh_m2_yr ?? null : null,
+      // per m² HEATED area (declaration / the user's), like the declaration's own figure (Framtiden 2026-12-07)
+      energy_kwh_m2: r.rc && !r.rc.error && r.rc.geometry !== "outline_mismatch" && r.rc.heating_kwh != null
+        ? r.rc.heating_kwh / (r.b.atemp || r.rc.floor_area_m2 || 1) : null,
       epc_class: r.b.eclass ?? null,
     };
     // How far to trust the modelled heating: an outline that can't be this

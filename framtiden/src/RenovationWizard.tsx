@@ -12,7 +12,7 @@ import { useT } from "@planner/i18n";
 import { useWizardStore } from "@planner/store/wizard";
 import { saveProject, useProjectAutosave } from "@planner/utils/projectSave";
 import RenoArea from "./renovation/RenoArea";
-import RenoData from "./renovation/RenoData";
+import RenoScenarios from "./renovation/RenoScenarios";
 import RenoEnergy from "./renovation/RenoEnergy";
 import RenoMeasures from "./renovation/RenoMeasures";
 import RenoReport from "./renovation/RenoReport";
@@ -21,8 +21,8 @@ import { newRenovationProject } from "./renovation/jattesten";
 
 export const RENOVATION_STEPS = [
   { number: 1, label: "Area & buildings" },
-  { number: 2, label: "Data & prioritisation" },
-  { number: 3, label: "Energy baseline" },
+  { number: 2, label: "Energy baseline" },
+  { number: 3, label: "Materials & scenarios" },
   { number: 4, label: "Measures & staged plan" },
   { number: 5, label: "Report" },
 ];
@@ -81,11 +81,11 @@ export default function RenovationWizard() {
         })}
       </nav>
 
-      {area ? (step === 1 ? <RenoArea key={pageKey} /> : step === 2 ? <RenoData key={pageKey} /> : step === 3 ? <RenoEnergy key={pageKey} /> : step === 4 ? <RenoMeasures key={pageKey} /> : <RenoReport key={pageKey} />) : null}
+      {area ? (step === 1 ? <RenoArea key={pageKey} /> : step === 2 ? <RenoEnergy key={pageKey} /> : step === 3 ? <RenoScenarios key={pageKey} /> : step === 4 ? <RenoMeasures key={pageKey} /> : <RenoReport key={pageKey} />) : null}
 
       <div className="ft-wizbar">
         <div className="ft-wizbar-in">
-          <button className="ft-btn" onClick={() => (step > 1 ? navigate(`/renovate/${step - 1}`) : navigate("/"))}>
+          <button className="ft-btn" onClick={() => (step > 1 ? navigate(`/renovate/${step - 1}`) : navigate("/ab"))}>
             <ArrowLeft size={16} /> {t("Back")}
           </button>
           <div className={`ft-wizbar-msg${saveError || nextError ? " is-error" : ""}`}>

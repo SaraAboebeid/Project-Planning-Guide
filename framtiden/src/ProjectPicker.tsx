@@ -12,12 +12,14 @@ import type { ProjectMeta } from "@planner/api/accounts";
 import { FRAMTIDEN_CITY } from "./Shell";
 import { ensurePilots } from "./pilots";
 import { routeForProject } from "./renovation/route";
+import { newRenovationProject } from "./renovation/jattesten";
 
 /** The wizard re-mounts its step page on this event, so no half-done upload
  *  or selection from the previous project lingers. */
 export const PROJECT_SWITCHED = "ft-project-switched";
 
-export default function ProjectPicker() {
+/** kind: which wizard "+ New project" starts (new development or renovation). */
+export default function ProjectPicker({ kind = "new" }: { kind?: "new" | "renovation" }) {
   const t = useT();
   const lang = useLang();
   const navigate = useNavigate();
@@ -59,9 +61,10 @@ export default function ProjectPicker() {
       await keepCurrent();
       const s = useWizardStore.getState();
       s.reset();
-      s.setProject({ country: "Sweden", city: FRAMTIDEN_CITY, projectType: "Renovation Planning", buildingDevelopmentType: "new" });
+      if (kind === "renovation") s.setProject(newRenovationProject());
+      else s.setProject({ country: "Sweden", city: FRAMTIDEN_CITY, projectType: "Renovation Planning", buildingDevelopmentType: "new" });
       switched();
-      navigate("/new/1");
+      navigate(kind === "renovation" ? "/renovate/1" : "/new/1");
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally { setBusy(false); }

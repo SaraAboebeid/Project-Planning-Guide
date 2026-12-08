@@ -9,7 +9,7 @@ import { useT } from "@planner/i18n";
 import { useWizardStore } from "@planner/store/wizard";
 import { makeBuildingKeys } from "@planner/utils/retrofitPriority";
 import { usePlanData } from "./planData";
-import { rcCached, rcRun, type RcRes } from "./engine/rc";
+import { rcCached, rcRun, type RcRes, type RowEdits } from "./engine/rc";
 import { bodyOf, type Row } from "./engine/row";
 import { DEFAULT_WEIGHT_SETTINGS, rankRows, weightsFrom, type WeightSettings } from "./engine/ranking";
 import { recommendComponents, type RecBuilding, type RecLevel } from "./engine/planner/renovationRecommendations";
@@ -17,7 +17,9 @@ import type { BuildingHistory, FacadeDefectSummary } from "./engine/planner/type
 import { buildingModel, type BuildingModel, type Prices, type StageSettings } from "./engine/analysis";
 import { loadHvac, price as hvacPrice, useHvacVersion } from "./engine/hvacStore";
 import { loadCatalogueState, useCatalogueVersion } from "./engine/catalogueStore";
-import type { MeasureComponent } from "./engine/catalogue";
+import { registerMeasures, type MeasureComponent } from "./engine/catalogue";
+import type { LayerMeasure } from "./layers";
+import type { OwnScenario } from "./scenarios";
 
 /* ── EPSM RC results: one store for every step, cached on the server ────────── */
 type RcState = { res: Record<string, RcRes>; busy: { done: number; total: number } | null; error: string | null };
@@ -75,6 +77,17 @@ export interface RenoPlan {
   choices?: Record<string, Partial<Record<ChoiceKey, string>>>;
   stage?: Partial<StageState>;
   alpha?: number;
+  /** Step 3 (2026-12-07): the user's own scenario (applied to the buildings in scope), the scenario
+   *  chosen for each building, heat-recovery ventilation per building and its cost (SEK/m²). */
+  own?: { envelope: Partial<Record<MeasureComponent, string>>; heating: string; ventilation?: "FTX" };
+  /** The scenario each building's plan came from: "a0", "passive" or an own scenario's id. */
+  scenarioByRow?: Record<string, string>;
+  /** Step 3's own scenarios (build-ups of Wikells layers, windows, heating, ventilation). */
+  ownScenarios?: OwnScenario[];
+  /** The layer build-ups in the plan's choices, as measures (so Steps 4-5 find them after a reload). */
+  layerMeasures?: Record<string, LayerMeasure>;
+  ventilation?: Record<string, "FTX">;
+  ftxCost?: number;
 }
 export const DEFAULT_MILESTONES: Milestone[] = [
   { id: "epbd2030", year: 2030, kind: "portfolio", value: 16, enabled: true },
@@ -88,7 +101,9 @@ export const DEFAULT_STAGE: StageState = {
 };
 
 let loadedShared = false;
-export function useRenovation() {
+/** `run`: start energy-model runs for buildings without a result (Step 1 only reads cached ones, so typing
+ *  corrections does not start a run per keystroke). */
+export function useRenovation({ run = true }: { run?: boolean } = {}) {
   const t = useT();
   // Shared assumptions: energy prices / heating systems and catalogue edits (backend, once).
   useEffect(() => { if (!loadedShared) { loadedShared = true; void loadHvac(); void loadCatalogueState(); } }, []);
@@ -101,13 +116,16 @@ export function useRenovation() {
   const history = (useWizardStore((s) => s.project.buildingHistory) ?? {}) as Record<string, BuildingHistory>;
   const facade = (useWizardStore((s) => s.project.facadeDefects) ?? {}) as Record<string, FacadeDefectSummary>;
   const plan = (useWizardStore((s) => s.project.renovationPlan) ?? {}) as RenoPlan;
+  // The plan's own layer build-ups are measures too: known before anything is evaluated.
+  if (plan.layerMeasures) registerMeasures(Object.values(plan.layerMeasures));
+  const allEdits = (useWizardStore((s) => s.project.buildingEdits) ?? {}) as Record<string, RowEdits>;
   const setProject = useWizardStore((s) => s.setProject);
   const setPlan = (p: Partial<RenoPlan>) => setProject({ renovationPlan: { ...((useWizardStore.getState().project.renovationPlan ?? {}) as RenoPlan), ...p } });
   const { res, busy, error } = useRc();
 
   /** Engine rows: the included buildings, keyed like the planner (history, facade, RC cache). */
   const base = useMemo(() => {
-    if (!pd.rows) return [] as Omit<Row, "rc" | "history" | "facade">[];
+    if (!pd.rows) return [] as Omit<Row, "rc" | "history" | "facade" | "edits">[];
     return pd.buildings.filter((b) => pd.included.has(b.id)).map((b) => {
       const r = pd.rows![b.id];
       const id = r ? makeBuildingKeys([r])[0]! : b.id;
@@ -121,10 +139,21 @@ export function useRenovation() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pd.rows, pd.buildings, pd.area.included]);
-  const rows: Row[] = useMemo(() => base.map((r) => ({ ...r, rc: res[r.id] ?? null, history: history[r.id], facade: facade[r.id] })), [base, res, history, facade]);
+  const rows: Row[] = useMemo(() => base.map((r) => {
+    const edits = allEdits[r.id] ?? {};
+    const num = (k: keyof RowEdits, v: number | null) => (edits[k] != null && edits[k] !== "" ? Number(edits[k]) : v);
+    return { ...r, edits, b: { ...r.b, atemp: num("atemp", r.b.atemp) },
+      v: { floors: num("floors", r.v.floors), height_m: num("height_m", r.v.height_m), footprint_m2: num("footprint_m2", r.v.footprint_m2) },
+      rc: res[r.id] ?? null, history: history[r.id], facade: facade[r.id] };
+  }), [base, res, history, facade, allEdits]);
   // The energy model for every building (recorded renovations' U-values go in; a new one re-runs).
   const bodiesSig = JSON.stringify(rows.map(bodyOf));
-  useEffect(() => { if (rows.length) ensureRc(rows); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [bodiesSig]);
+  useEffect(() => {
+    if (!rows.length) return;
+    if (run) ensureRc(rows);
+    else void rcCached(rows.map(bodyOf)).then((c) => setRc({ res: { ...rc.res, ...c.results } })).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bodiesSig, run]);
 
   const weightSettings = plan.weights ?? DEFAULT_WEIGHT_SETTINGS;
   const { weights, ahp } = useMemo(() => weightsFrom(weightSettings), [weightSettings]);
@@ -151,7 +180,7 @@ export function useRenovation() {
 
   const models = useMemo(() => {
     const m = new Map<string, BuildingModel>();
-    for (const r of rows) { const bm = buildingModel(r.id, r.b.addr ?? r.id, r.rc); if (bm) m.set(r.id, bm); }
+    for (const r of rows) { const bm = buildingModel(r.id, r.b.addr ?? r.id, r.rc, r.b.atemp); if (bm) m.set(r.id, bm); }
     return m;
   }, [rows]);
 
@@ -166,6 +195,7 @@ export function useRenovation() {
     ...pd, rows, rcBusy: busy, rcError: error, rowsLoading: !pd.rows,
     plan, setPlan, prices, hvacVer, catVer, weightSettings, weights, ahp, ranked, recs, models, flagged, stage,
     rerunRc: () => ensureRc(rows, true),
+    runRc: () => ensureRc(rows),
   };
 }
 

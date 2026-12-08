@@ -32,6 +32,11 @@ export interface AssemblyEditorProps {
   onReset: () => void;
   /** Edits not yet saved to the option. */
   dirty: boolean;
+  /** Renovation (2026-12-07): the layers are ADDED to an existing construction with this U-value
+   *  today - shown as a locked row, and the U-value is 1 / (1/U today + the added layers). */
+  existing?: { u: number; label: string };
+  /** The note under the U-value (default: what the option's energy level asks). */
+  targetLabel?: string;
 }
 
 export default function AssemblyEditor(p: AssemblyEditorProps) {
@@ -42,6 +47,9 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
   const [about, setAbout] = useState<number | null>(null);   // the layer whose material is explained
   const opts = { climateConcrete: p.climateConcrete, groundBPrime: p.groundBPrime };
   const fig = assemblyFigures(p.layers, p.part, opts);
+  // Renovation: today's construction + the added layers (those outside a ventilated gap don't count).
+  const rAdded = fig.layers.reduce((a, x) => a + (x.ignored ? 0 : x.r), 0);
+  if (p.existing) fig.u = 1 / (1 / p.existing.u + rAdded);
   const goal = target ?? p.targetU;
   const set = (i: number, patch: Partial<AssemblyLayerSpec>) => p.onChange(p.layers.map((l, k) => (k === i ? { ...l, ...patch } : l)));
   const move = (i: number, d: number) => {
@@ -110,13 +118,13 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <Section layers={p.layers} part={p.part} hover={hover} setHover={setHover} outside={outsideLabel} inside={insideLabel} />
+      <Section layers={p.existing ? [...p.layers, { materialId: "existing", thicknessMm: p.part === "wall" ? 200 : 220 }] : p.layers} part={p.part} hover={hover} setHover={setHover} outside={outsideLabel} inside={insideLabel} />
 
       {/* Totals */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6 }}>
         <Stat label={t("U-value")} value={fig.u != null ? fig.u.toFixed(3) : "—"} unit="W/m²K"
-          tone={uOk ? "good" : "warn"} sub={t("level asks {u}", { u: p.targetU.toFixed(2) })} />
-        <Stat label={t("Thickness")} value={fmt(fig.thicknessMm)} unit="mm" />
+          tone={uOk ? "good" : "warn"} sub={p.targetLabel ?? t("level asks {u}", { u: p.targetU.toFixed(2) })} />
+        <Stat label={p.existing ? t("Added thickness") : t("Thickness")} value={fmt(fig.thicknessMm)} unit="mm" />
         <Stat label={t("Embodied carbon")} value={fmt(fig.co2M2, 1)} unit="kg CO₂e/m²" sub="A1–A5" />
         <Stat label={t("Cost")} value={wk?.available && priced ? fmt(costM2) : "—"} unit="SEK/m²"
           sub={!wk?.available ? t("prices not installed") : priced < used ? t("{p} of {n} layers priced", { p: priced, n: used }) : "Wikells"} />
@@ -131,12 +139,17 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
           <div style={{ marginBottom: 5 }}><b>{t("Conducts")}</b> — {t("how easily heat flows through the material itself, whatever its thickness. Lower is a better insulator: mineral wool about 0.036, timber 0.13, concrete 1.7. (Thermal conductivity λ, W/m·K.)")}</div>
           <div style={{ marginBottom: 5 }}><b>{t("Insulates")}</b> — {t("how much this layer, at its thickness, holds heat back: thickness in metres ÷ conducts. Thicker layers insulate more; the % is its share of the whole build-up. (Thermal resistance R, m²K/W.)")}</div>
           <div><b>{t("U-value")}</b> — {t("the whole wall, roof or slab together: 1 ÷ (all the layers' insulates + the air films on both surfaces). It is how much heat leaks through; lower is better.")}</div>
-          {fig.u != null && p.part !== "floor" && (
+          {fig.u != null && p.existing && (
+            <div style={{ marginTop: 6, color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>
+              {t("Here: 1 ÷ (1 ÷ U today {u0} + the added layers {r}) = U {u}", { u0: p.existing.u.toFixed(2), r: fmt(rAdded, 2), u: fig.u.toFixed(3) })}
+            </div>
+          )}
+          {fig.u != null && p.part !== "floor" && !p.existing && (
             <div style={{ marginTop: 6, color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>
               {t("Here: 1 ÷ {sum} = U {u}", { sum: fmt(1 / fig.u, 2), u: fig.u.toFixed(3) })}
             </div>
           )}
-          {p.part === "floor" && (
+          {p.part === "floor" && !p.existing && (
             <div style={{ marginTop: 6, color: "var(--muted)" }}>{t("For a slab on the ground, the ground under it insulates too, so the U-value also counts the soil.")}</div>
           )}
         </div>
@@ -227,16 +240,27 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
               <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
                 <IconBtn title={t("Move out")} onClick={() => move(i, -1)} disabled={i === 0}><ArrowUp size={13} /></IconBtn>
                 <IconBtn title={t("Move in")} onClick={() => move(i, 1)} disabled={i === p.layers.length - 1}><ArrowDown size={13} /></IconBtn>
-                <IconBtn title={t("Remove layer")} onClick={() => p.onChange(p.layers.filter((_, k) => k !== i))} disabled={p.layers.length <= 1}><Trash2 size={13} /></IconBtn>
+                <IconBtn title={t("Remove layer")} onClick={() => p.onChange(p.layers.filter((_, k) => k !== i))} disabled={p.layers.length <= 1 && !p.existing}><Trash2 size={13} /></IconBtn>
               </div>
             </div>
           );
         })}
+        {p.existing && (
+          <div style={{ display: "grid", gridTemplateColumns: "12px 1fr auto", gap: 8, alignItems: "center", padding: "6px 9px", borderTop: "1px solid var(--line)",
+            background: "repeating-linear-gradient(135deg, rgba(22,33,31,0.035) 0 6px, transparent 6px 12px)" }}>
+            <span style={{ width: 12, height: 26, borderRadius: 2, background: "#c9c5ba", border: "1px solid rgba(0,0,0,0.15)" }} />
+            <div style={{ fontSize: 12.5 }}>
+              <b>{p.existing.label}</b>
+              <div style={{ fontSize: 11, color: "var(--muted)" }}>{t("kept as it is · U today {u} W/m²K (the energy model's)", { u: p.existing.u.toFixed(2) })}</div>
+            </div>
+            <span style={{ fontSize: 11, color: "var(--muted)" }}>{t("existing")}</span>
+          </div>
+        )}
         <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: "var(--muted)", padding: "5px 9px", background: "rgba(22,33,31,0.03)", borderTop: "1px solid var(--line)" }}>
           ↓ {insideLabel}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 9px", borderTop: "1px solid var(--line)", fontSize: 12 }}>
-          <b>{t("Total thickness {mm} mm", { mm: fmt(p.layers.reduce((a, l) => a + Math.max(0, l.thicknessMm), 0)) })}</b>
+          <b>{t(p.existing ? "Added {mm} mm" : "Total thickness {mm} mm", { mm: fmt(p.layers.reduce((a, l) => a + Math.max(0, l.thicknessMm), 0)) })}</b>
           <span style={{ color: "var(--muted)" }}>{t("{n} layers", { n: p.layers.length })}</span>
           {prod?.available && convertible && (
             <button className="ft-btn" onClick={switchAll} style={{ marginLeft: "auto", padding: "3px 9px", fontSize: 11.5 }}
@@ -275,7 +299,7 @@ export default function AssemblyEditor(p: AssemblyEditorProps) {
         <div><button className="ft-btn" style={{ padding: "4px 10px", fontSize: 12 }} onClick={p.onReset}
           title={t("Back to the frame's typical build-up and the option's U-value")}><RotateCcw size={13} /> {t("Typical build-up")}</button></div>
       )}
-      {fig.notes.filter((n) => !n.startsWith("Includes the ground")).map((n, i) => <div key={i} style={{ fontSize: 11.5, color: "var(--muted)" }}>{t(n)}</div>)}
+      {fig.notes.filter((n) => !n.startsWith("Includes the ground") && !(p.existing && n === "No insulation layer.")).map((n, i) => <div key={i} style={{ fontSize: 11.5, color: "var(--muted)" }}>{t(n)}</div>)}
     </div>
   );
 }

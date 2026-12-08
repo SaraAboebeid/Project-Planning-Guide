@@ -19,7 +19,9 @@ const FRAMTIDEN_URL: string | null =
   (import.meta.env.VITE_FRAMTIDEN_URL as string | undefined) || (import.meta.env.DEV ? "http://localhost:5176" : null);
 const ORG_INTERFACES: { id: string; name: string; url: string | null; color: string; logo?: string; comingSoon?: boolean }[] = [
   { id: "poseidon", name: "Poseidon", url: POSEIDON_URL, color: "#00505A", logo: "/orgs/poseidon-logo-white.png" },
-  { id: "framtiden", name: "Framtiden", url: FRAMTIDEN_URL, color: "#1F5C4B" },
+  { id: "framtiden", name: "Framtiden Byggutveckling", url: FRAMTIDEN_URL, color: "#1F5C4B" },
+  /* Framtiden AB (2026-12-08): the same app's renovation section, at /ab. */
+  { id: "framtiden-ab", name: "Framtiden AB", url: FRAMTIDEN_URL ? `${FRAMTIDEN_URL.replace(/\/$/, "")}/ab` : null, color: "#1F5C4B" },
   { id: "hsb", name: "HSB", url: null, color: "", comingSoon: true },
 ];
 

@@ -148,7 +148,7 @@ function scoreFacade(summary: FacadeDefectSummary | undefined): SubScore {
   return { value: 0, confidence: 0, note: "not inspected — add façade photos", available: false };
 }
 
-const ageScoreOf = (y: number) => (y < 1945 ? 85 : y < 1976 ? 78 : y < 1991 ? 55 : y < 2006 ? 32 : 15);
+export const ageScoreOf = (y: number) => (y < 1945 ? 85 : y < 1976 ? 78 : y < 1991 ? 55 : y < 2006 ? 32 : 15);
 
 /** C — older + larger buildings score higher (more impact / more likely dated). */
 function scoreBuilding(b: BuildingRecord, sizePct: number | null): SubScore {

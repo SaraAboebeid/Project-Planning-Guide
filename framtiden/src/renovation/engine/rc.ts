@@ -3,7 +3,9 @@
    are unchanged), plus the table edits that feed the model. */
 
 /** Table fields the RC model reads (backend/poseidon_stock.py MODEL_FIELDS). */
-export type ModelField = "floors" | "height_m" | "building_use" | "footprint_m2" | "u_wall" | "u_window" | "u_roof" | "u_floor";
+export type ModelField = "floors" | "height_m" | "building_use" | "footprint_m2" | "u_wall" | "u_window" | "u_roof" | "u_floor"
+  // the main planner's Step 3 model inputs (backend reno_stock MODEL_FIELDS)
+  | "atemp" | "ventilation";
 export type RowEdits = Partial<Record<ModelField, number | string>>;
 
 export type UPart = "wall" | "roof" | "win" | "floor";
@@ -23,6 +25,8 @@ export interface RcRes {
   geometry?: Geometry; atemp?: number | null;
   /** Envelope areas the model used (m²) — what measures are costed on. */
   wall_area_m2?: number; window_area_m2?: number; roof_area_m2?: number;
+  /** The declared ventilation the model used (FTX / FT / F / S). */
+  ventilation?: string | null;
   computed_at?: string; cached?: boolean; error?: string;
 }
 

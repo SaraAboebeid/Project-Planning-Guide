@@ -111,11 +111,18 @@ function build(): Measure[] {
 
 // Live bindings: importers always see the current list.
 export let CATALOGUE: Measure[] = build();
+/** Measures built outside the catalogue (Framtiden 2026-12-07): a building's own build-up of Wikells
+ *  material-register layers added to its existing wall, roof or floor (renovation/layers.ts). Looked up
+ *  by code like any measure, but never offered to other buildings (they are not in CATALOGUE). */
+const EXTRA = new Map<string, Measure>();
 export let MEASURE_BY_CODE = new Map(CATALOGUE.map((m) => [m.code, m]));
 subscribeCatalogue(() => {
   CATALOGUE = build();
-  MEASURE_BY_CODE = new Map(CATALOGUE.map((m) => [m.code, m]));
+  MEASURE_BY_CODE = new Map([...CATALOGUE, ...EXTRA.values()].map((m) => [m.code, m]));
 });
+export function registerMeasures(ms: Measure[]) {
+  for (const m of ms) { EXTRA.set(m.code, m); MEASURE_BY_CODE.set(m.code, m); }
+}
 
 /** The suggestion for a part: the cheapest catalogue item that meets the BBR
  *  renovation target; if none does, the one with the lowest U-value. */

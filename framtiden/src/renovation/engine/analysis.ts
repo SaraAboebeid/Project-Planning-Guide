@@ -81,14 +81,20 @@ export const scaled = (p: Prices, m: Prices): Prices =>
 const PART_KEY: Record<MeasureComponent, "wall" | "win" | "roof" | "floor"> = { Walls: "wall", Windows: "win", Roof: "roof", Floor: "floor" };
 export interface BuildingModel {
   id: string; address: string;
-  areaM2: number;                                    // heated floor area the RC model used
+  /** Heated floor area every per-m² figure is divided by (Framtiden 2026-12-07): the energy
+   *  declaration's Atemp, or the user's value, else the model's footprint × floors. */
+  areaM2: number;
+  /** The model's own floor area (footprint × floors) - what the heat-loss geometry is built on. */
+  modelAreaM2: number;
+  /** Ventilation today (energy declaration / the user's): FTX, FT, F or S. */
+  ventNow: string | null;
   heat0: number;                                     // RC space heat today, kWh/yr
   dhw: number;                                       // RC hot water, kWh/yr
   partArea: Record<MeasureComponent, number>;        // m² each measure is costed on
   u0: Record<MeasureComponent, number | null>;       // U today (what RC used)
   k: number;                                         // degree-day scaling so the curve passes through RC
 }
-export function buildingModel(id: string, address: string, rc: RcRes | null): BuildingModel | null {
+export function buildingModel(id: string, address: string, rc: RcRes | null, heatedAreaM2?: number | null): BuildingModel | null {
   if (!rc || rc.error || !rc.heating_kwh || !rc.floor_area_m2) return null;
   const partArea: Record<MeasureComponent, number> = {
     Walls: rc.wall_area_m2 ?? 0, Windows: rc.window_area_m2 ?? 0, Roof: rc.roof_area_m2 ?? 0, Floor: rc.roof_area_m2 ?? 0,
@@ -98,7 +104,11 @@ export function buildingModel(id: string, address: string, rc: RcRes | null): Bu
   // that "change nothing" reproduces RC's simulated heating exactly.
   const trans0 = MEASURE_COMPONENTS.reduce((s, c) => s + partArea[c] * (u0[c] ?? 0), 0) * F_DH;
   const k = trans0 > rc.heating_kwh ? rc.heating_kwh / trans0 : 1;
-  return { id, address, areaM2: rc.floor_area_m2, heat0: rc.heating_kwh, dhw: rc.dhw_kwh ?? 0, partArea, u0, k };
+  // Hot water (Framtiden 2026-12-07): the model takes kWh/m² (the declaration's, else Sveby's 21) per HEATED
+  // area but multiplies it by its own footprint × floors - scale the total back to the heated area.
+  const heated = heatedAreaM2 && heatedAreaM2 > 0 ? heatedAreaM2 : rc.floor_area_m2;
+  const dhw = (rc.dhw_kwh ?? 0) * (heated / rc.floor_area_m2);
+  return { id, address, areaM2: heated, modelAreaM2: rc.floor_area_m2, ventNow: rc.ventilation ?? null, heat0: rc.heating_kwh, dhw, partArea, u0, k };
 }
 
 /** Space heat after giving some parts new U-values (degree-day, anchored on RC). */
@@ -113,7 +123,19 @@ export function ddHeat(bm: BuildingModel, u: Partial<Record<MeasureComponent, nu
 
 /* ── one package ── */
 export type Envelope = Partial<Record<MeasureComponent, string>>;   // part → measure code ("" / missing = keep)
-export interface Package { envelope: Envelope; heating: string }
+export interface Package { envelope: Envelope; heating: string;
+  /** Framtiden (2026-12-07): "FTX" = new balanced ventilation with heat recovery; absent = keep today's. */
+  ventilation?: "FTX" }
+
+/* ── ventilation with heat recovery (FTX) as a measure (Framtiden 2026-12-07) ──
+   Its effect on the heat demand comes from the energy model (EPSM run with ventilation = FTX);
+   here: its cost, its replacement and its fans' electricity. The COST IS PROVISIONAL - Wikells
+   Sektionsdata has no ventilation units - and editable in Step 3 (setFtxCost). */
+export const FTX = { costSekPerM2: 1200, lifeYr: 25, sfp: 1.5, source: "Provisional estimate for retrofitting balanced ventilation with heat recovery in an apartment building, SEK per m² heated area incl. ducts and installation - replace with a quote" };
+export function setFtxCost(v: number) { FTX.costSekPerM2 = v; }
+/** Specific fan power (kW per m³/s) of a ventilation system; 0.35 l/s·m² outdoor air (Boverket's standard use, homes). */
+export const SFP: Record<string, number> = { FTX: 1.5, FT: 1.5, F: 0.6, S: 0 };
+export const fanKwh = (vent: string | null | undefined, areaM2: number) => (SFP[vent ?? "F"] ?? 0.6) * (0.35 * areaM2 / 1000) * 8760;
 
 /** Cost and carbon of one measure on one building: initial + replacements (B4). */
 function measureLife(m: Measure, area: number) {
@@ -138,6 +160,8 @@ export interface PackageEval {
   heatKwh: number; heatSource: "rc" | "estimate";
   deliveredKwh: number; carrier: CarrierKey; system: HvacSystem; designKw: number;
   investEnvelope: number; investHeating: number; invest: number;
+  /** Ventilation with heat recovery: investment and extra fan electricity (kWh/yr). */
+  investVent: number; ventElYr: number;
   replacementsPV: number; omYr: number;
   embodiedKg: number; embodiedComplete: boolean;     // false: a measure has no carbon figure
   opCostYr: number; opCarbonYr: number;
@@ -166,14 +190,23 @@ export function evaluate(bm: BuildingModel, pkg: Package, prices: Prices = DEFAU
   const p = plant(sys, heatKwh);
   const opCostYr = delivered * prices[carrier];
   const opCarbonYr = delivered * CARBON[carrier];
-  const invest = investEnvelope + p.capex;
-  const lcc = invest + replEnv + p.replPV + AF * (opCostYr + p.om);
+  // Ventilation with heat recovery: investment, replacements and the extra fan electricity.
+  let investVent = 0, replVent = 0, ventElYr = 0;
+  if (pkg.ventilation === "FTX" && bm.ventNow !== "FTX") {
+    investVent = FTX.costSekPerM2 * bm.areaM2;
+    replVent = replacementsWithin(N, FTX.lifeYr).reduce((s, y) => s + pv(investVent, y), 0);
+    ventElYr = Math.max(0, fanKwh("FTX", bm.areaM2) - fanKwh(bm.ventNow, bm.areaM2));
+  }
+  const opCostYr2 = opCostYr + ventElYr * prices.electricity;
+  const opCarbonYr2 = opCarbonYr + ventElYr * CARBON.electricity;
+  const invest = investEnvelope + p.capex + investVent;
+  const lcc = invest + replEnv + replVent + p.replPV + AF * (opCostYr2 + p.om);
   return {
     heatKwh, heatSource: rcHeat != null || !hasEnvelope ? "rc" : "estimate",
     deliveredKwh: delivered, carrier, system: sys, designKw: p.designKw,
-    investEnvelope, investHeating: p.capex, invest, replacementsPV: replEnv + p.replPV, omYr: p.om,
+    investEnvelope, investHeating: p.capex, investVent, ventElYr, invest, replacementsPV: replEnv + replVent + p.replPV, omYr: p.om,
     embodiedKg: embodied, embodiedComplete: complete,
-    opCostYr, opCarbonYr, lcc, lifeCarbonKg: embodied + opCarbonYr * N,
+    opCostYr: opCostYr2, opCarbonYr: opCarbonYr2, lcc, lifeCarbonKg: embodied + opCarbonYr2 * N,
     energyKwhM2: delivered / bm.areaM2,
     petKwhM2: (delivered * ASSUMPTIONS.petWeights.value[carrier]) / bm.areaM2,
   };
@@ -342,10 +375,10 @@ export type OptRule = "lcc" | "carbon" | "goal";
 
 /** Per part: "keep" + the catalogue measures that improve on today's U and are
  *  not dominated on (price, U, carbon) — the rest can never be in an optimum. */
-function candidates(bm: BuildingModel, c: MeasureComponent, cap = 8): (Measure | null)[] {
+function candidates(bm: BuildingModel, c: MeasureComponent, cap = 8, pool: Measure[] = CATALOGUE): (Measure | null)[] {
   const u0 = bm.u0[c];
   if (u0 == null || bm.partArea[c] <= 0) return [null];
-  const opts = CATALOGUE.filter((m) => m.component === c && m.u < u0);
+  const opts = pool.filter((m) => m.component === c && m.u < u0);
   const co2 = (m: Measure) => m.co2PerM2 ?? Infinity;
   const nd = opts.filter((a) => !opts.some((b) => b !== a && b.costPerM2 <= a.costPerM2 && b.u <= a.u && co2(b) <= co2(a)
     && (b.costPerM2 < a.costPerM2 || b.u < a.u || co2(b) < co2(a))));
@@ -356,8 +389,10 @@ function candidates(bm: BuildingModel, c: MeasureComponent, cap = 8): (Measure |
 }
 
 /** Pareto front over (LCC, life-cycle carbon, delivered energy) for one building. */
-export function optimise(bm: BuildingModel, prices: Prices = DEFAULT_PRICES): OptPoint[] {
-  const lists = MEASURE_COMPONENTS.map((c) => candidates(bm, c));
+export function optimise(bm: BuildingModel, prices: Prices = DEFAULT_PRICES, pool?: Measure[]): OptPoint[] {
+  /* pool (Framtiden): the measures to choose from instead of the catalogue - e.g. the building's
+     own Wikells layer build-ups for walls, roof and floor plus the catalogue's windows. */
+  const lists = MEASURE_COMPONENTS.map((c) => candidates(bm, c, 8, pool));
   const points: OptPoint[] = [];
   const idx = lists.map(() => 0);
   for (;;) {

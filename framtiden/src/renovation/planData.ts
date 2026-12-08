@@ -16,7 +16,7 @@ export function usePlanData() {
   const isPilot = area.pilot === "jattesten";
   const buildings = useMemo(() => planBuildings(area), [area]);
   const included = new Set(area.included);
-  const { rows, error } = useRows(buildings);
+  const { rows, error, loading: rowsFetching } = useRows(buildings);
   const rowOf = (b: PlanBuilding): BuildingRecord | undefined => rows?.[b.id];
   const energyOf = (b: PlanBuilding) => rowOf(b)?.energy_kwh_m2 ?? b.planner?.energy_kwh_m2 ?? null;
   const atempOf = (b: PlanBuilding) => rowOf(b)?.atemp ?? b.planner?.heated_m2 ?? null;
@@ -37,6 +37,6 @@ export function usePlanData() {
     const a = useWizardStore.getState().project.renovationArea!;
     writeArea({ buildings: (a.buildings ?? []).filter((b) => b.id !== id), included: a.included.filter((x) => x !== id) });
   };
-  return { project, setProject, area, isPilot, buildings, included, rows, error, heating, rowOf, energyOf, atempOf, addressOf, heightOf,
+  return { project, setProject, area, isPilot, buildings, included, rows, error, rowsFetching, heating, rowOf, energyOf, atempOf, addressOf, heightOf,
     e0, e1, colorOf, writeArea, toggle, setAll, removeBuilding };
 }

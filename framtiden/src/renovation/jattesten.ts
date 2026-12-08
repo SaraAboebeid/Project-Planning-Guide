@@ -83,9 +83,16 @@ export function loadRows(buildings: PlanBuilding[]): Promise<Record<string, Buil
       const b = bboxOf(buildings.map((x) => x.outline));
       const rows = await api.buildingsBboxList(b.north, b.south, b.east, b.west, undefined, "Sweden");
       const out: Record<string, BuildingRecord> = {};
+      const notOut = (r: BuildingRecord) => r.lat != null && r.lon != null && r.building_use !== "komplement";
+      const dist = (r: BuildingRecord, c: [number, number]) =>
+        Math.hypot((r.lon - c[0]) * 111_320 * Math.cos((c[1] * Math.PI) / 180), (r.lat - c[1]) * 110_540);
       for (const ab of buildings) {
         const hits = rows.filter((r) => r.lat != null && r.lon != null && inside(r.lon, r.lat, ab.outline));
-        const best = hits.sort((x, y) => (y.footprint_m2 ?? 0) - (x.footprint_m2 ?? 0))[0];
+        let best = hits.sort((x, y) => (y.footprint_m2 ?? 0) - (x.footprint_m2 ?? 0))[0];
+        // An L- or U-shaped building's point can fall outside its own outline (2026-12-07): then the
+        // record with the outline's address, else the nearest one within 30 m (no outbuildings).
+        if (!best) best = rows.filter((r) => notOut(r) && r.address && r.address === ab.name).sort((x, y) => dist(x, ab.centroid) - dist(y, ab.centroid))[0];
+        if (!best) best = rows.filter((r) => notOut(r) && dist(r, ab.centroid) < 30).sort((x, y) => dist(x, ab.centroid) - dist(y, ab.centroid))[0];
         if (best) out[ab.id] = best;
       }
       return out;
@@ -96,18 +103,21 @@ export function loadRows(buildings: PlanBuilding[]): Promise<Record<string, Buil
   return p;
 }
 
-export function useRows(buildings: PlanBuilding[]): { rows: Record<string, BuildingRecord> | null; error: string | null } {
+export function useRows(buildings: PlanBuilding[]): { rows: Record<string, BuildingRecord> | null; error: string | null; loading: boolean } {
   const [rows, setRows] = useState<Record<string, BuildingRecord> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** A fetch is running - also for a later change of the buildings, while the old rows stay shown. */
+  const [loading, setLoading] = useState(true);
   const sig = buildings.map((b) => b.id).join("|");
   useEffect(() => {
     let alive = true;
-    setError(null);
-    loadRows(buildings).then((r) => { if (alive) setRows(r); }).catch((e) => { if (alive) setError(e instanceof Error ? e.message : String(e)); });
+    setError(null); setLoading(true);
+    loadRows(buildings).then((r) => { if (alive) setRows(r); }).catch((e) => { if (alive) setError(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sig]);
-  return { rows, error };
+  return { rows, error, loading };
 }
 
 export interface HeatingInfo { system: string | null; issued?: string | null; expires?: string | null }

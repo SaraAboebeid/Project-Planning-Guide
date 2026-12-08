@@ -183,7 +183,7 @@ export interface Surroundings {
 }
 const GHOST = { color: "#ffffff", opacity: 0.5 };
 
-function buildSurroundings(s: Surroundings, lat0: number, lon0: number): THREE.Group {
+export function buildSurroundings(s: Surroundings, lat0: number, lon0: number): THREE.Group {
   const group = new THREE.Group();
   const mx = 111_320 * Math.cos((lat0 * Math.PI) / 180), my = 110_540;
   const geoms: THREE.BufferGeometry[] = [];

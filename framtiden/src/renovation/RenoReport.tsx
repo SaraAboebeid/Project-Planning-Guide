@@ -71,7 +71,7 @@ export default function RenoReport() {
               return (
                 <tr key={r.id}>
                   <td style={tdNum}>{i + 1}</td><td style={{ ...td, fontWeight: 600 }}>{r.b.addr}</td><td style={tdNum}>{r.b.year ?? "—"}</td><td style={td}>{r.b.eclass ?? "—"}</td>
-                  <td style={tdNum}>{r.rc?.heating_kwh_m2_yr != null ? fmtN(r.rc.heating_kwh_m2_yr) : "—"}</td><td style={tdNum}>{b ? fmtN(b.petKwhM2) : "—"}</td>
+                  <td style={tdNum}>{r.rc?.heating_kwh != null && bm ? fmtN(r.rc.heating_kwh / bm.areaM2) : "—"}</td><td style={tdNum}>{b ? fmtN(b.petKwhM2) : "—"}</td>
                   <td style={{ ...tdNum, fontWeight: 700 }}>{Math.round(p.P)}</td>
                   <td style={td}>{ASSESSED_COMPONENTS.map((c) => { const lv: RecLevel = recs.get(r.id)?.[c]?.level ?? "unknown"; return lv === "needed" || lv === "consider"
                     ? <span key={c} style={{ color: LEVEL_COLOR[lv], marginRight: 6, fontWeight: lv === "needed" ? 700 : 500 }}>{t(PART_SHORT[c] ?? c)}</span> : null; })}</td>
@@ -144,7 +144,7 @@ export default function RenoReport() {
         <H2>{t("Method, assumptions and sources")}</H2>
         <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7, fontSize: 12.5, color: "var(--ink-2)" }}>
           <li>{t("Energy: EPSM resistance-capacitance model per building (Gothenburg typical weather year), with recorded renovations' U-values; heat after renovation from the same model. Hot water included; property electricity not.")}</li>
-          <li>{t("Priority: energy need, facade defects (ML detector + vision model on Street View or uploaded photos) and building age and size, weighted as set in Step 2. Parts: age against IVL service lives, defects, recorded renovations and Boverket's renovation U-values (BBR 9:92).")}</li>
+          <li>{t("Priority: energy need, facade defects (ML detector + vision model on Street View or uploaded photos) and building age and size, weighted as set in Step 3. Parts: age against IVL service lives, defects, recorded renovations and Boverket's renovation U-values (BBR 9:92).")}</li>
           <li>{t("Measures: Wikells Sektionsdata prices (complete part, new-build, incl. overheads) and kg CO₂e (A1–A3), costed on the modelled envelope areas; heating systems from the planner's catalogue, heat pumps sized after the envelope work.")}</li>
           <li>{t("Life-cycle: {n} years, discount rate {r} % (EU cost-optimal framework); replacements within the period from IVL service lives.", { n: ASSUMPTIONS.studyPeriodYr.value, r: ASSUMPTIONS.discountRate.value * 100 })}</li>
           <li>{t("Prices: district heating {dh} SEK/kWh, electricity {el} SEK/kWh; CO₂ {cdh} / {cel} kg/kWh; energy-price futures ×0.5, ×1, ×2 and electricity ×2.", { dh: prices.district_heating, el: prices.electricity, cdh: CARBON.district_heating, cel: CARBON.electricity })}</li>
