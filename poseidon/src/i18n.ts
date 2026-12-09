@@ -120,7 +120,7 @@ const SV: Record<string, string> = {
   // Poseidon map
   "Poseidon Map": "Beståndskarta",
   "Poseidon\nMap": "Bestånds-\nkarta",
-  "Poseidon (found in Boplats plans)": "Poseidon (funnen i Boplats planritningar)",
+  "Poseidon": "Poseidon",
   "Poseidon (added by you)": "Poseidon (tillagd av dig)",
   "Not Poseidon (removed by you)": "Inte Poseidon (borttagen av dig)",
   "Other apartment blocks": "Andra flerbostadshus",
@@ -634,6 +634,38 @@ const SV: Record<string, string> = {
   "Poseidon addresses from Boplats with no building outline:": "Poseidon-adresser från Boplats utan byggnadskontur:",
   "Poseidon buildings": "Poseidon-byggnader",
   "from Boplats": "från Boplats",
+  "from the register or Boplats": "från registret eller Boplats",
+  "estimated, no energy declaration": "uppskattat, ingen energideklaration",
+  "Found in": "Finns i",
+  "Taken off the list by you (it is on the register)": "Borttagen från listan av dig (finns i registret)",
+  "from the property register": "från fastighetsregistret",
+  "Ranked by energy need {e}%, façade condition {f}% and building characteristics {c}%. Buildings without a façade inspection are ranked on the other two.": "Rangordnat efter energibehov {e} %, fasadens skick {f} % och byggnadens egenskaper {c} %. Byggnader utan fasadinspektion rangordnas på de andra två.",
+  "Property (register)": "Fastighet (registret)",
+  "{n} buildings picked on the Poseidon Map": "{n} byggnader valda på beståndskartan",
+  "The buildings you picked on the Poseidon Map: {n}.": "Byggnaderna du valde på beståndskartan: {n}.",
+  "All Poseidon buildings. To work on some of them, pick them on the Poseidon Map and press Continue.": "Alla Poseidons byggnader. Vill du arbeta med några av dem, välj dem på beståndskartan och tryck Fortsätt.",
+  "Open the Renovation Wizard with only the selected buildings": "Öppna renoveringsguiden med bara de valda byggnaderna",
+  "Selected": "Vald",
+  "Click Poseidon buildings to select them, or draw an area around them, then press Continue.": "Klicka på Poseidons byggnader för att välja dem, eller rita ett område runt dem, och tryck sedan Fortsätt.",
+  "Selected for the table": "Vald för tabellen",
+  "Not selected - click it to select": "Inte vald – klicka för att välja",
+  "Click Poseidon buildings to select them for the table, or draw an area around them.": "Klicka på Poseidons byggnader för att välja dem till tabellen, eller rita ett område runt dem.",
+  "Click corners on the map; double-click or press Enter to select the Poseidon buildings inside": "Klicka hörnen på kartan; dubbelklicka eller tryck Enter för att välja Poseidons byggnader innanför",
+  "Finish area": "Avsluta område",
+  "Draw area": "Rita område",
+  "Clear selection": "Rensa urval",
+  "Continue": "Fortsätt",
+  "Open the Building Table with only the selected buildings": "Öppna byggnadstabellen med bara de valda byggnaderna",
+  "Click the corners of the area. Double-click or press Enter to finish, Esc to cancel.": "Klicka områdets hörn. Dubbelklicka eller tryck Enter för att avsluta, Esc för att avbryta.",
+  "selected": "valda",
+  "Showing only the buildings you selected on the Poseidon Map: {r} rows.": "Visar bara byggnaderna du valde på beståndskartan: {r} rader.",
+  "◀ Back to map": "◀ Tillbaka till kartan",
+  "Show all Poseidon buildings": "Visa alla Poseidons byggnader",
+  "taken off": "borttagna",
+  "Poseidon property register": "Poseidons fastighetsregister",
+  "Poseidon property register, 2025": "Poseidons fastighetsregister, 2025",
+  "Property": "Fastighet",
+  "Also in": "Även i",
   "added by you": "tillagda av dig",
   "removed": "borttagna",
   "Data": "Data",
@@ -641,6 +673,8 @@ const SV: Record<string, string> = {
   "Building Table": "Byggnadstabell",
   "Building\nTable": "Byggnads-\ntabell",
   "Table…": "Tabell…",
+  "3D view…": "3D-vy…",
+  "Open the Poseidon buildings in the 3D map of Gothenburg": "Öppna Poseidons byggnader i 3D-kartan över Göteborg",
   "Address": "Adress",
   "All entrances": "Alla entréer",
   "entrances": "entréer",
@@ -775,6 +809,7 @@ const SV: Record<string, string> = {
   "Matched by": "Matchad via",
   "address": "adress",
   "map location": "kartposition",
+  "address range": "adressintervall",
   "not found": "hittades inte",
   "buildings to Poseidon": "byggnader till Poseidon",
   "added.": "tillagda.",
@@ -855,9 +890,9 @@ const SV: Record<string, string> = {
   "Renovation priority from the Renovation Wizard (same weights), across the whole Poseidon stock.":
     "Renoveringsprioritet från Renoveringsguiden (samma vikter), för hela Poseidons bestånd.",
   "The viewer's own colours are shown.": "Kartans egna färger visas.",
-  "{n} buildings · {b} from Boplats · {a} added by you": "{n} byggnader · {b} från Boplats · {a} tillagda av dig",
+  "{n} buildings": "{n} byggnader",
   "Not on the Poseidon list": "Inte på Poseidons lista",
-  "Poseidon: found in Boplats floor plans": "Poseidon: funnen i Boplats planritningar",
+  "Poseidon: property register": "Poseidon: fastighetsregistret",
   "rank {r} of {n}": "plats {r} av {n}",
   "Only apartment blocks can be added to the Poseidon list, and this building isn't one in the open data. Add it on the Poseidon Map if it should be there.":
     "Bara flerbostadshus kan läggas till i Poseidons lista, och den här byggnaden är inte det enligt öppna data. Lägg till den på beståndskartan om den ska vara med.",
@@ -1041,6 +1076,42 @@ const SV: Record<string, string> = {
     "Byggnadsdata: energideklarationer (Boverket), EUBUCCO-byggnadsregister, Lantmäteriet.",
   "Calculations: the same engine as Project Planning Guide.": "Beräkningar: samma motor som Project Planning Guide.",
   "Gothenburg 3D map": "3D-karta Göteborg",
+  // Building Table: session / database edits, added rows and columns (2026-12-09)
+  "Typed in the table (not on the map)": "Inskriven i tabellen (inte på kartan)",
+  "Column added in this table": "Kolumn tillagd i den här tabellen",
+  "Enter a number, or leave the cell empty to use the open-data value.": "Skriv ett tal, eller lämna cellen tom för att använda värdet från öppna data.",
+  "Save to database": "Spara i databasen",
+  "Overwrite the database with the {n} changes from this session? Everyone using the Poseidon planner will see them.": "Skriva över databasen med de {n} ändringarna från den här sessionen? Alla som använder Poseidon-planeraren ser dem.",
+  "Discard changes": "Släng ändringarna",
+  "Throw away the {n} changes made in this session? The table goes back to what is saved in the database.": "Slänga de {n} ändringarna i den här sessionen? Tabellen går tillbaka till det som är sparat i databasen.",
+  "Remove row": "Ta bort rad",
+  "Remove the row \"{c}\"?": "Ta bort raden \"{c}\"?",
+  "new row": "ny rad",
+  "Text": "Text",
+  "Number": "Tal",
+  "this column is calculated (EPSM RC results, counts) or opens its own window, so it can't be typed over. Change the inputs instead.": "den här kolumnen är beräknad (EPSM RC-resultat, antal) eller öppnar ett eget fönster, så den kan inte skrivas över. Ändra indata i stället.",
+  "Click any cell to change it; leave it empty to go back to the open data. Changes are kept for this session (orange) and used straight away - Use, Height, Floors, Footprint and the U-values re-run EPSM RC for that building. \"Save to database\" overwrites the database; \"Discard changes\" drops them.": "Klicka på en cell för att ändra den; lämna den tom för att gå tillbaka till öppna data. Ändringar sparas för den här sessionen (orange) och används direkt - Användning, Höjd, Våningar, Fotavtryck och U-värdena kör om EPSM RC för byggnaden. \"Spara i databasen\" skriver över databasen; \"Släng ändringarna\" tar bort dem.",
+  "yellow = your value, saved": "gult = ditt värde, sparat",
+  "orange = this session, not saved yet": "orange = den här sessionen, inte sparat än",
+  "Changed in this session - not saved to the database yet": "Ändrat i den här sessionen - inte sparat i databasen än",
+  "Your value, saved in the database. Empty the cell to go back to the open data.": "Ditt värde, sparat i databasen. Töm cellen för att gå tillbaka till öppna data.",
+  // Wikells material register measures (2026-12-09)
+  "Wikells material register": "Wikells materialregister",
+  "External insulation + render": "Utvändig tilläggsisolering + puts",
+  "External insulation + timber cladding": "Utvändig tilläggsisolering + träpanel",
+  "Attic floor, blown insulation": "Vindsbjälklag, lösull",
+  "Attic floor, insulation boards": "Vindsbjälklag, isolerskivor",
+  "From the crawl space": "Från krypgrunden",
+  "No measures could be built from the register.": "Inga åtgärder kunde byggas från registret.",
+  "What the Renovation Wizard adds to walls, roof and ground floor, material by material: each layer is one row of the Wikells material register 2026 at a thickness Wikells sells (thick insulation as two or three boards). Price = the rows' construction cost + Wikells' overheads (2.72 × labour, 10 % on subcontracted work), excl. VAT. The insulation is ADDED to the existing part, so the U-value after depends on the building; the column shows it for a typical existing part (U {u}). Windows still come from Sektionsdata.": "Det renoveringsguiden lägger till på väggar, tak och bottenbjälklag, material för material: varje skikt är en rad i Wikells materialregister 2026 i en tjocklek Wikells säljer (tjock isolering som två eller tre skivor). Pris = radernas byggkostnad + Wikells påslag (2,72 × arbete, 10 % på UE), exkl. moms. Isoleringen LÄGGS TILL befintlig byggdel, så U-värdet efteråt beror på byggnaden; kolumnen visar det för en typisk befintlig byggdel (U {u}). Fönster kommer fortfarande från Sektionsdata.",
+  "Measure": "Åtgärd",
+  "Layers (Wikells register rows)": "Skikt (rader i Wikells register)",
+  "Added R (m²K/W)": "Tillfört R (m²K/W)",
+  "U after, typical (W/m²K)": "U efter, typiskt (W/m²K)",
+  "SEK/m²": "kr/m²",
+  "kg CO₂e/m²": "kg CO₂e/m²",
+  "row": "rad",
+  "Walls, roof and ground floor: insulation added to the existing part, priced material by material from the Wikells material register 2026 (construction cost + Wikells' overheads, excl. VAT); the U-value after is worked out from each building's own U-value. Scaffolding, removing old render or cladding and moisture repairs are not included. Windows: Wikells Sektionsdata prices for new windows.": "Väggar, tak och bottenbjälklag: isolering som läggs till befintlig byggdel, prissatt material för material från Wikells materialregister 2026 (byggkostnad + Wikells påslag, exkl. moms); U-värdet efteråt räknas från varje byggnads eget U-värde. Ställning, rivning av gammal puts eller panel och fuktåtgärder ingår inte. Fönster: Wikells Sektionsdata-priser för nya fönster.",
 };
 
 export const README: Record<Lang, string> = {
@@ -1060,7 +1131,7 @@ GETTING STARTED
 2. Double-click a building to see its properties.
 3. Open the "Renovation Wizard" and choose which buildings
    are part of the project.
-4. "3D Map" shows the whole of Gothenburg in 3D.
+4. "3D view…" on the Poseidon Map opens the buildings in a 3D map of Gothenburg.
 
 UNDER CONSTRUCTION
 - Current state (energy calculation), renovation packages
@@ -1089,7 +1160,7 @@ SÅ HÄR KOMMER DU IGÅNG
 2. Dubbelklicka på en byggnad för att se dess egenskaper.
 3. Öppna "Renoveringsguiden" och välj vilka byggnader
    som ingår i projektet.
-4. "3D-karta" visar hela Göteborg i 3D.
+4. "3D-vy…" på Poseidon-kartan öppnar byggnaderna i en 3D-karta över Göteborg.
 
 UNDER UPPBYGGNAD
 - Nuläge (energiberäkning), åtgärdspaket och rapport.

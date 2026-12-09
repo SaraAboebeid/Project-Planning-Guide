@@ -28,7 +28,8 @@
 import { CARRIERS, GOTHENBURG_EFLH, type HvacSystem } from "./planner/hvacSystems";
 import { carbon as hvacCarbon, subscribeHvac, systems as hvacSystems } from "./hvacStore";
 import { measureLifeYears, replacementsWithin } from "./planner/serviceLifeSE";
-import { CATALOGUE, MEASURE_BY_CODE, MEASURE_COMPONENTS, type Measure, type MeasureComponent } from "./catalogue";
+import { CATALOGUE, MEASURE_BY_CODE, MEASURE_COMPONENTS, uAfter, type Measure, type MeasureComponent } from "./catalogue";
+import { BBR_RENOVATION_U } from "./planner/serviceLifeSE";
 import type { RcRes } from "./rc";
 
 /* ── assumptions (each with its source; the same values as the main planner) ── */
@@ -153,7 +154,7 @@ export function evaluate(bm: BuildingModel, pkg: Package, prices: Prices = DEFAU
   for (const c of MEASURE_COMPONENTS) {
     const m = pkg.envelope[c] ? MEASURE_BY_CODE.get(pkg.envelope[c]!) : undefined;
     if (!m) continue;
-    u[c] = m.u;
+    u[c] = uAfter(m, bm.u0[c]);
     const l = measureLife(m, bm.partArea[c]);
     investEnvelope += l.cost; replEnv += l.replCostPV; embodied += l.co2 + l.replCo2;
     if (!l.co2Known) complete = false;
@@ -228,7 +229,7 @@ export function stageItems(bm: BuildingModel, pkg: Package, prices: Prices, rcAf
   const dq: Record<string, number> = {};
   for (const c of parts) {
     const m = MEASURE_BY_CODE.get(pkg.envelope[c]!)!;
-    dq[c] = Math.max(0, bm.k * F_DH * bm.partArea[c] * (bm.u0[c]! - m.u));
+    dq[c] = Math.max(0, bm.k * F_DH * bm.partArea[c] * (bm.u0[c]! - uAfter(m, bm.u0[c])));
   }
   const sumDq = Object.values(dq).reduce((s, v) => s + v, 0);
   // Match EPSM RC's result for the whole package when it is known.
@@ -321,17 +322,20 @@ export function stageTimeline(buildings: StageBuilding[], schedule: Record<strin
 export interface OptionGroups { suggested: Measure | null; recommended: Measure[]; other: Measure[]; weak: Measure[]; worse: Measure[] }
 export function measureOptions(c: MeasureComponent, u0: number | null, suggestedCode?: string | null): OptionGroups {
   const all = CATALOGUE.filter((m) => m.component === c);
-  const better = (m: Measure) => u0 == null || m.u < u0;
-  const ok = all.filter((m) => better(m) && m.meetsBbr);
-  const dominated = (a: Measure) => ok.some((b) => b !== a && b.costPerM2 <= a.costPerM2 && b.u <= a.u && (b.costPerM2 < a.costPerM2 || b.u < a.u));
+  // U after on THIS building (added insulation depends on today's U)
+  const U = (m: Measure) => uAfter(m, u0);
+  const meets = (m: Measure) => U(m) <= (BBR_RENOVATION_U[c] ?? 0);
+  const better = (m: Measure) => u0 == null || U(m) < u0;
+  const ok = all.filter((m) => better(m) && meets(m));
+  const dominated = (a: Measure) => ok.some((b) => b !== a && b.costPerM2 <= a.costPerM2 && U(b) <= U(a) && (b.costPerM2 < a.costPerM2 || U(b) < U(a)));
   const suggested = suggestedCode ? all.find((m) => m.code === suggestedCode && better(m)) ?? null : null;
-  const byU = (a: Measure, b: Measure) => a.u - b.u || a.costPerM2 - b.costPerM2;
+  const byU = (a: Measure, b: Measure) => U(a) - U(b) || a.costPerM2 - b.costPerM2;
   const byCost = (a: Measure, b: Measure) => a.costPerM2 - b.costPerM2;
   return {
     suggested,
     recommended: ok.filter((m) => !dominated(m) && m !== suggested).sort(byU),
     other: ok.filter((m) => dominated(m) && m !== suggested).sort(byCost),
-    weak: all.filter((m) => better(m) && !m.meetsBbr).sort(byU),
+    weak: all.filter((m) => better(m) && !meets(m)).sort(byU),
     worse: all.filter((m) => !better(m)).sort(byU),
   };
 }
@@ -345,11 +349,12 @@ export type OptRule = "lcc" | "carbon" | "goal";
 function candidates(bm: BuildingModel, c: MeasureComponent, cap = 8): (Measure | null)[] {
   const u0 = bm.u0[c];
   if (u0 == null || bm.partArea[c] <= 0) return [null];
-  const opts = CATALOGUE.filter((m) => m.component === c && m.u < u0);
+  const U = (m: Measure) => uAfter(m, u0);
+  const opts = CATALOGUE.filter((m) => m.component === c && U(m) < u0);
   const co2 = (m: Measure) => m.co2PerM2 ?? Infinity;
-  const nd = opts.filter((a) => !opts.some((b) => b !== a && b.costPerM2 <= a.costPerM2 && b.u <= a.u && co2(b) <= co2(a)
-    && (b.costPerM2 < a.costPerM2 || b.u < a.u || co2(b) < co2(a))));
-  nd.sort((a, b) => a.u - b.u);
+  const nd = opts.filter((a) => !opts.some((b) => b !== a && b.costPerM2 <= a.costPerM2 && U(b) <= U(a) && co2(b) <= co2(a)
+    && (b.costPerM2 < a.costPerM2 || U(b) < U(a) || co2(b) < co2(a))));
+  nd.sort((a, b) => U(a) - U(b));
   // Keep the spread: thin evenly if there are too many.
   const pick = nd.length <= cap ? nd : Array.from({ length: cap }, (_, i) => nd[Math.round((i * (nd.length - 1)) / (cap - 1))]!);
   return [null, ...pick];

@@ -73,7 +73,7 @@
   /* ── colours ── */
   const C = () => ({
     boplats: Cesium.Color.fromCssColorString('#00707a'),
-    added: Cesium.Color.fromCssColorString('#f2b600'),
+    added: Cesium.Color.fromCssColorString('#00707a'),
     other: Cesium.Color.fromCssColorString('#d6d6d6'),
     unranked: Cesium.Color.fromCssColorString('#7fb3b8'),
   });
@@ -140,8 +140,7 @@
     const btn = (m, label) => '<button type="button" data-mode="' + m + '" class="' + (S.mode === m ? 'on' : '') + '">' + esc(label) + '</button>';
     let legend = '';
     if (S.mode === 'stock') {
-      legend = '<div><span class="pz-sw" style="background:#00707a"></span>' + esc(L('Poseidon (found in Boplats plans)')) + '</div>'
-        + '<div><span class="pz-sw" style="background:#f2b600"></span>' + esc(L('Poseidon (added by you)')) + '</div>'
+      legend = '<div><span class="pz-sw" style="background:#00707a"></span>' + esc(L('Poseidon')) + '</div>'
         + '<div><span class="pz-sw" style="background:#d6d6d6"></span>' + esc(L('Other buildings')) + '</div>';
     } else if (S.mode === 'priority') {
       legend = '<div class="pz-ramp"></div><div style="display:flex;justify-content:space-between"><span>0 · ' + esc(L('low')) + '</span><span>100 · ' + esc(L('high')) + '</span></div>'
@@ -156,7 +155,7 @@
       + '<div class="pz-sub">' + esc(L('Colour by')) + '</div>'
       + '<div class="pz-modes">' + btn('stock', L('Poseidon stock')) + btn('priority', L('Renovation priority')) + btn('off', L('Off')) + '</div>'
       + '<div class="pz-legend">' + legend + '</div>'
-      + '<div style="font-size:11px;margin-bottom:6px">' + esc(L('{n} buildings · {b} from Boplats · {a} added by you', { n: shown.size, b: nB, a: nA })) + '</div>'
+      + '<div style="font-size:11px;margin-bottom:6px">' + esc(L('{n} buildings', { n: shown.size })) + '</div>'
       + '<div class="pz-modes"><button type="button" class="pz-rank-btn' + (S.rankOpen ? ' on' : '') + '">' + esc(L('Ranked buildings (worst first)')) + '</button>'
       + '<button type="button" class="pz-zoom">' + esc(L('Zoom to Poseidon')) + '</button></div>';
     sec.querySelectorAll('.pz-modes button[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
@@ -233,7 +232,7 @@
     let status;
     if (!it) status = L('Not on the Poseidon list');
     else if (it.status === 'added') status = L('Poseidon: added by you');
-    else status = L('Poseidon: found in Boplats floor plans');
+    else status = L('Poseidon: property register');
     let prio = '';
     if (it && it.P != null) {
       const col = priorityColor(it.P).toCssColorString();

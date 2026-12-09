@@ -6,12 +6,13 @@
    edited prices / U-values reach the Wizard straight away (catalogue.ts). */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLang, locale } from "../i18n";
-import { MEASURE_BY_CODE, MEASURE_COMPONENTS, partOfGroup, recommendedMeasure } from "../catalogue";
+import { CATALOGUE, MEASURE_BY_CODE, MEASURE_COMPONENTS, U_TYPICAL, partOfGroup, recommendedMeasure, type MeasureComponent } from "../catalogue";
+import { registerInfo } from "../wikellsRegister";
 import { BBR_RENOVATION_U } from "../planner/serviceLifeSE";
 import { SEKTIONSDATA, indexItems, type SdChapter, type SdItem } from "../sektionsdata";
 import {
   addColumn, addRow, autoSyncStale, cellValue, deleteSource, EDITABLE, isEdited, loadCatalogueState, removeColumn, removeRow,
-  saveConnector, setCell, syncConnector, uploadCatalogue, useCatalogueState, type Connector, type Part, type Source,
+  saveConnector, setCell, syncConnector, uploadCatalogue, useCatalogueState, useCatalogueVersion, type Connector, type Part, type Source,
 } from "../catalogueStore";
 import { guessMapping, readTable, type Table } from "../readTable";
 import { CARRIERS, GOTHENBURG_EFLH } from "../planner/hvacSystems";
@@ -64,13 +65,13 @@ function chapterRows(chapters: SdChapter[], q: string, added: ReturnType<typeof 
 }
 
 /* ── window ─────────────────────────────────────────────────────────────── */
-type Section = "reno" | "new" | "heating" | "suppliers";
+type Section = "register" | "reno" | "new" | "heating" | "suppliers";
 type DialogKind = null | { kind: "row" } | { kind: "column" } | { kind: "upload" } | { kind: "connect"; source?: Source };
 
 export function CatalogueWindow() {
   const [, t] = useLang();
   const st = useCatalogueState();
-  const [section, setSection] = useState<Section>("reno");
+  const [section, setSection] = useState<Section>("register");
   const [edit, setEdit] = useState(false);
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [renoPick, setRenoPick] = useState("ch:7");
@@ -96,13 +97,14 @@ export function CatalogueWindow() {
         {st.error && <span className="small" style={{ color: "#a00000" }}>{st.error}</span>}
       </div>
       <div className="tabs" role="tablist" style={{ marginTop: 4 }}>
-        {([["reno", "Renovation planning"], ["new", "New buildings"], ["heating", "Heating systems"], ["suppliers", "Supplier catalogues"]] as [Section, string][]).map(([k, label]) => (
+        {([["register", "Wikells material register"], ["reno", "Renovation planning"], ["new", "New buildings"], ["heating", "Heating systems"], ["suppliers", "Supplier catalogues"]] as [Section, string][]).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={section === k} className={`tab${section === k ? " on" : ""}`} onClick={() => setSection(k)}>
             {t(label)}{k === "suppliers" && st.sources.length ? ` (${st.sources.length})` : ""}
           </button>
         ))}
       </div>
       <div className="tab-panel" style={{ padding: 4, display: "flex", flexDirection: "column", gap: 4 }}>
+        {section === "register" && <RegisterSection />}
         {section === "reno" && <SdSection chapters={RENO_CHAPTERS} pick={renoPick} setPick={setRenoPick} edit={edit} withGroups />}
         {section === "new" && <SdSection chapters={NEW_CHAPTERS} pick={newPick} setPick={setNewPick} edit={edit} withAll />}
         {section === "heating" && <HeatingSection />}
@@ -114,6 +116,53 @@ export function CatalogueWindow() {
       {dialog?.kind === "upload" && <UploadDialog onClose={(id) => { setDialog(null); if (id) { setSection("suppliers"); setSrcPick(id); } }} />}
       {dialog?.kind === "connect" && <ConnectDialog source={dialog.source} onClose={(id) => { setDialog(null); if (id) { setSection("suppliers"); setSrcPick(id); } }} />}
     </>
+  );
+}
+
+/** The Wizard's wall, roof and ground-floor measures: Wikells material register 2026, layer by layer. */
+function RegisterSection() {
+  const [, t] = useLang();
+  useCatalogueVersion();   // re-render when the register arrives
+  const all = CATALOGUE.filter((m) => m.layers);
+  const groups = [...new Set(all.map((m) => `${m.component}|${m.group}`))];
+  const [pick, setPick] = useState<string | null>(null);
+  const key = pick ?? groups[0] ?? null;
+  const rows = all.filter((m) => `${m.component}|${m.group}` === key).sort((a, b) => a.label.localeCompare(b.label, "sv", { numeric: true }));
+  const info = registerInfo();
+  const nf = (v: number, d = 0) => new Intl.NumberFormat(locale(), { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
+  if (!all.length) return <div className="hint">{info.loaded ? (info.error ?? t("No measures could be built from the register.")) : t("Loading…")}</div>;
+  return (
+    <div className="row grow" style={{ alignItems: "stretch", gap: 4, minHeight: 0 }}>
+      <PickList items={groups.map((g) => { const [c, name] = g.split("|"); return { key: g, label: `${t(c!)} · ${t(name!)}`, n: all.filter((m) => `${m.component}|${m.group}` === g).length }; })}
+        value={key} onPick={setPick} />
+      <div className="col grow" style={{ gap: 4, minWidth: 0 }}>
+        <div className="hint small">
+          {t("What the Renovation Wizard adds to walls, roof and ground floor, material by material: each layer is one row of the Wikells material register 2026 at a thickness Wikells sells (thick insulation as two or three boards). Price = the rows' construction cost + Wikells' overheads (2.72 × labour, 10 % on subcontracted work), excl. VAT. The insulation is ADDED to the existing part, so the U-value after depends on the building; the column shows it for a typical existing part (U {u}). Windows still come from Sektionsdata.", { u: key ? U_TYPICAL[key.split("|")[0] as MeasureComponent] : "" })}
+        </div>
+        <div className="sunken-panel grow" style={{ padding: 0, overflow: "auto" }}>
+          <table className="list sheet">
+            <thead><tr>
+              <th>{t("Measure")}</th><th>{t("Layers (Wikells register rows)")}</th>
+              <th className="num">{t("Added R (m²K/W)")}</th><th className="num">{t("U after, typical (W/m²K)")}</th>
+              <th className="num">{t("SEK/m²")}</th><th className="num">{t("kg CO₂e/m²")}</th>
+            </tr></thead>
+            <tbody>
+              {rows.map((m) => (
+                <tr key={m.code}>
+                  <td>{m.label}</td>
+                  <td className="small" style={{ whiteSpace: "normal", minWidth: 320 }}>{m.layers!.map((l, i) => <div key={i}>{l.name} <span className="muted">({t("row")} {l.row}, {nf(l.cost)} kr/m²)</span></div>)}</td>
+                  <td className="num">{nf(m.addR ?? 0, 2)}</td>
+                  <td className="num" style={m.meetsBbr ? { color: "var(--good)", fontWeight: "bold" } : undefined}>{nf(m.u, 3)}</td>
+                  <td className="num">{nf(m.costPerM2)}</td>
+                  <td className="num">{m.co2PerM2 == null ? "–" : nf(m.co2PerM2, 1)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="small muted">{info.source}</div>
+      </div>
+    </div>
   );
 }
 

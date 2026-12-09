@@ -51,11 +51,12 @@ export default function CsvImport() {
     setResult(res); setProgress(null);
   }
 
-  const matched = result?.filter((r) => r.building) ?? [];
-  const uniq = [...new Map(matched.map((r) => [r.building!.id, r.building!])).values()];
+  const matched = result?.filter((r) => r.buildings.length) ?? [];
+  // A range row ("9 A-C") or a bare number can stand for several buildings.
+  const uniq = [...new Map(matched.flatMap((r) => r.buildings).map((b) => [b.id, b])).values()];
   const already = uniq.filter((b) => { const s = statusOf(b, edits); return s === "boplats" || s === "added"; });
   const toAdd = uniq.filter((b) => !already.includes(b));
-  const notFound = result?.filter((r) => !r.building) ?? [];
+  const notFound = result?.filter((r) => !r.buildings.length) ?? [];
   const geocodedLeft = progress ? progress[1] - progress[0] : 0;
 
   function addAll() {
@@ -143,9 +144,10 @@ export default function CsvImport() {
                 {result.map((r, i) => (
                   <tr key={i}>
                     <td>{r.input}</td>
-                    <td>{r.building?.addr ?? "–"}</td>
+                    <td>{r.buildings.length ? r.buildings.map((b) => b.addr).join(", ") : "–"}</td>
                     <td style={{ color: r.how === "not found" ? "var(--bad)" : undefined }}>
-                      {r.how === "address" ? t("address") : r.how === "geocoded" ? t("map location") : t("not found")}
+                      {r.how === "address" ? t("address") : r.how === "address range" ? t("address range")
+                        : r.how === "geocoded" ? t("map location") : t("not found")}
                     </td>
                   </tr>
                 ))}

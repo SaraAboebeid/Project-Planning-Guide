@@ -15,14 +15,14 @@ import Viewer3D from "../apps/Viewer3D";
 import { ReportView, ReportsFolder } from "../apps/ReportsApps";
 import { CatalogueWindow } from "../apps/Catalogue";
 
-const DESKTOP_ICONS = ["stockmap", "stocktable", "wizard", "catalogue", "reports", "viewer", "readme"] as const;
+const DESKTOP_ICONS = ["stockmap", "stocktable", "wizard", "catalogue", "reports", "readme"] as const;
 
 function renderApp(win: Win): ReactNode {
   switch (win.app) {
     case "stockmap": return <div className="window-body flush"><StockMap /></div>;
     case "stocktable": return <div className="window-body flush"><StockTable win={win} /></div>;
     case "csvimport": return <CsvImport />;
-    case "wizard": return <Wizard />;
+    case "wizard": return <Wizard win={win} />;
     case "history": return <HistoryEditor win={win} />;
     case "facade": return <FacadeInspector win={win} />;
     case "report": return <ReportView win={win} />;
@@ -86,7 +86,6 @@ function StartMenu({ onClose }: { onClose: () => void }) {
         {item("stocktable")}
         {item("csvimport")}
         {item("wizard")}
-        {item("viewer", "3D Map")}
         {item("catalogue")}
         {item("reports")}
         <li className="sep" />

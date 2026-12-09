@@ -49,6 +49,8 @@ let state = { loaded: false, error: null as string | null, edits: EMPTY, sources
 const listeners = new Set<() => void>();
 const emit = () => { state = { ...state, version: state.version + 1 }; listeners.forEach((l) => l()); };
 const set = (p: Partial<typeof state>) => { state = { ...state, ...p }; emit(); };
+/** Rebuild the Wizard's measures and re-render (e.g. when the Wikells register arrives). */
+export const bumpCatalogue = () => emit();
 
 const API = "/api/poseidon/catalogue";
 async function call<T>(path: string, init?: RequestInit): Promise<T> {

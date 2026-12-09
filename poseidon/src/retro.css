@@ -347,3 +347,11 @@ table.sheet tr.sel .u-default, table.sheet tr.sel .u-epsm { color: var(--select-
   .task-item { width: 44px; }
   .task-item span { display: none; }
 }
+
+/* Building Table: changes kept for this session only (not saved to the database yet) */
+table.sheet td.pending { background: #ffd8a8; color: #7a2e00; font-weight: bold; }
+table.sheet tr.sel td.pending { background: #f4a259; color: #000; }
+.hint .pending { background: #ffd8a8; color: #7a2e00; font-weight: bold; }
+.col-x { margin-left: 4px; padding: 0 3px; font: inherit; font-size: 11px; line-height: 1; border: 1px solid transparent; background: transparent; cursor: pointer; color: inherit; }
+.col-x:hover { border-color: currentColor; background: rgba(0, 0, 0, 0.08); }
+.tb-sep { width: 1px; align-self: stretch; margin: 2px 4px; border-left: 1px solid #808080; border-right: 1px solid #fff; }

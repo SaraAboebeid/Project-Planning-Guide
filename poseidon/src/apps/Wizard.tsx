@@ -14,7 +14,9 @@
 
    Everything recomputes live: new history, photos, edits or weights. */
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { useWM } from "../desktop/wm";
+import { useWM, type Win } from "../desktop/wm";
+import { useSelection } from "../mapSelection";
+import StockTable, { type TableEmbed } from "./StockTable";
 import { useLang, buildingUse, locale } from "../i18n";
 import { PixelIcon } from "../icons/PixelIcon";
 import { EpcChip } from "../ui";
@@ -29,7 +31,7 @@ import {
   DEFAULT_WEIGHT_SETTINGS, EQUAL_WEIGHTS, E_HI, E_LO, hasDefaultU, migrateWeights, rankRows, weightsFrom, type WeightMode, type WeightSettings,
 } from "../ranking";
 import { rcRun, rowResult, type RcBody, type RcRes, type USource } from "../rc";
-import { MEASURE_BY_CODE, MEASURE_COMPONENTS, U_FIELD, recommendedMeasure, type Measure, type MeasureComponent } from "../catalogue";
+import { MEASURE_BY_CODE, MEASURE_COMPONENTS, U_FIELD, recommendedMeasure, uAfter, type Measure, type MeasureComponent } from "../catalogue";
 import { BBR_RENOVATION_U, COMPONENT_LIFE } from "../planner/serviceLifeSE";
 import { useCatalogueVersion } from "../catalogueStore";
 import { price as hvacPrice, setCarrier, useHvacVersion } from "../hvacStore";
@@ -43,14 +45,15 @@ import { openReport, reportsChanged } from "./ReportsApps";
 type ReportRows = "flagged" | "top20" | "all";
 
 const STEPS = [
-  { title: "Buildings & data", blurb: "Which of Poseidon's buildings to rank, and what we know about each. Filter by area, address, year or class; untick a building to leave it out. Adding past renovations or façade photos updates the ranking." },
-  { title: "Façades & weights", blurb: "How much energy, façade condition and building characteristics each count, and AI defect detection on façade photos (the façade criterion)." },
-  { title: "Ranking", blurb: "Which buildings to renovate first, why, and which parts of each. Flag the buildings to plan measures for." },
-  { title: "Measures", blurb: "Measures and heating system for each flagged building: pick them yourself or let the optimiser find the lowest life-cycle cost, the lowest carbon, or the cheapest package that meets the climate goal. The energy model (EPSM) recalculates the heating after renovation." },
-  { title: "Climate goal & robustness", blurb: "Do the plans meet Gothenburg's climate goal, and which plan holds up best if energy prices change (minimax regret)?" },
-  { title: "Staged plan", blurb: "Spread your plan over the years within a budget. Enter the number of years and the budget; the optimiser decides which measure is done in which year and recalculates the timeline." },
-  { title: "Report", blurb: "Save the ranking and measures as a report in the Reports folder, or print it." },
-];
+  { id: "data", title: "Buildings & data", blurb: "Which of Poseidon's buildings to rank, and what we know about each. Filter by area, address, year or class; untick a building to leave it out. Adding past renovations or façade photos updates the ranking." },
+  { id: "ranking", title: "Ranking", blurb: "Which buildings to renovate first, why, and which parts of each. Flag the buildings to plan measures for." },
+  { id: "measures", title: "Measures", blurb: "Measures and heating system for each flagged building: pick them yourself or let the optimiser find the lowest life-cycle cost, the lowest carbon, or the cheapest package that meets the climate goal. The energy model (EPSM) recalculates the heating after renovation." },
+  { id: "goal", title: "Climate goal & robustness", blurb: "Do the plans meet Gothenburg's climate goal, and which plan holds up best if energy prices change (minimax regret)?" },
+  { id: "staged", title: "Staged plan", blurb: "Spread your plan over the years within a budget. Enter the number of years and the budget; the optimiser decides which measure is done in which year and recalculates the timeline." },
+  { id: "report", title: "Report", blurb: "Save the ranking and measures as a report in the Reports folder, or print it." },
+] as const;
+type StepId = (typeof STEPS)[number]["id"];
+const STEP_AT = (id: StepId) => STEPS.findIndex((s) => s.id === id);
 
 const C_LABEL: Record<CriterionKey, string> = { E: "Energy (heating need, energy model)", F: "Façade condition", C: "Building characteristics" };
 const LEVEL_COLOR: Record<RecLevel, string> = { needed: "#c00000", consider: "#b45309", ok: "#2e7d32", unknown: "#808080" };
@@ -66,11 +69,25 @@ const DEFAULT_SCOPE: ScopeSettings = { q: "", area: "", yearFrom: "", yearTo: ""
 const toSaaty = (s: number) => (s >= 0 ? s + 1 : 1 / (1 - s));
 const fromSaaty = (v: number) => (v >= 1 ? Math.round(v - 1) : -Math.round(1 / v - 1));
 
-export default function Wizard() {
+export default function Wizard({ win }: { win?: Win }) {
   const wm = useWM();
   const [, t] = useLang();
   const { data, rows, allBodies, st } = useStock();
   const [step, setStep] = useState(0);
+  const cur: StepId = STEPS[step].id;
+
+  /* ── "Continue" on the Poseidon Map: only the buildings picked there (read live, so
+     going back to the map and adding or unselecting buildings updates the wizard);
+     opened from the desktop: the whole stock ── */
+  const picked = useSelection();
+  const [fromMap, setFromMap] = useState(win?.props?.scope === "selection");
+  const openedAt = win?.props?.at;
+  useEffect(() => {
+    if (openedAt == null) return;
+    setFromMap(win?.props?.scope === "selection");
+    if (win?.props?.scope === "selection") setStep(0);
+  }, [openedAt]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const stockRows = useMemo(() => fromMap ? rows.filter((r) => r.ids.some((id) => picked.has(id))) : rows, [fromMap, rows, picked]);
 
   /* ── scope: filters + buildings ticked off by hand (saved, shared) ── */
   const [sc, setSc] = useState<ScopeSettings>(DEFAULT_SCOPE);
@@ -83,7 +100,7 @@ export default function Wizard() {
   const classes = useMemo(() => new Set(sc.classes), [sc.classes]);
   const excluded = useMemo(() => new Set(sc.excluded), [sc.excluded]);
   /** Buildings matching the filters (before the hand-ticked exclusions). */
-  const filtered = useMemo(() => rows.filter((r) => {
+  const filtered = useMemo(() => stockRows.filter((r) => {
     const ql = sc.q.trim().toLowerCase();
     if (ql && !(`${r.b.addrs ?? r.b.addr ?? ""} ${r.epc.property ?? ""} ${r.b.area ?? ""}`.toLowerCase().includes(ql))) return false;
     if (sc.area && (r.b.area ?? "") !== sc.area) return false;
@@ -91,16 +108,20 @@ export default function Wizard() {
     if (sc.yearTo && (r.b.year ?? 9999) > Number(sc.yearTo)) return false;
     if (classes.size && !classes.has(r.b.eclass ?? "–")) return false;
     return true;
-  }), [rows, sc.q, sc.area, sc.yearFrom, sc.yearTo, classes]);
+  }), [stockRows, sc.q, sc.area, sc.yearFrom, sc.yearTo, classes]);
   const scoped = useMemo(() => filtered.filter((r) => !excluded.has(r.id)), [filtered, excluded]);
+  const tableEmbed = useMemo<TableEmbed>(() => {
+    const ids = new Set(filtered.map((r) => r.id));
+    return { only: (r) => ids.has(r.id), isOn: (id) => !excluded.has(id), setOn: (list, on) => toggleExcluded(list, on) };
+  }, [filtered, excluded]);  // eslint-disable-line react-hooks/exhaustive-deps
   /** Areas and streets in the stock, for the drop-downs. */
   const areas = useMemo(() => {
     const c = new Map<string, number>();
-    rows.forEach((r) => { if (r.b.area) c.set(r.b.area, (c.get(r.b.area) ?? 0) + 1); });
+    stockRows.forEach((r) => { if (r.b.area) c.set(r.b.area, (c.get(r.b.area) ?? 0) + 1); });
     return [...c].sort((a, b) => a[0].localeCompare(b[0], "sv"));
-  }, [rows]);
-  const streets = useMemo(() => [...new Set(rows.flatMap((r) => entrances(r.b).map((a) => a.replace(/\s+\d.*$/, ""))))]
-    .sort((a, b) => a.localeCompare(b, "sv")), [rows]);
+  }, [stockRows]);
+  const streets = useMemo(() => [...new Set(stockRows.flatMap((r) => entrances(r.b).map((a) => a.replace(/\s+\d.*$/, ""))))]
+    .sort((a, b) => a.localeCompare(b, "sv")), [stockRows]);
   const toggleExcluded = (ids: string[], include: boolean) => {
     const n = new Set(excluded);
     ids.forEach((id) => (include ? n.delete(id) : n.add(id)));
@@ -210,14 +231,24 @@ export default function Wizard() {
     [heatPrice, elPrice, hvacVer]);
   const measureRows = useMemo(() => ranked.filter(({ r }) => flagged.has(r.id)).map(({ r }) => r), [ranked, flagged]);
   const catVer = useCatalogueVersion();
-  /** The catalogue's suggestion (cheapest meeting BBR) for parts the ranking says need work; heating kept. */
+  /** A building's U-value today for a part (what EPSM RC used) - added insulation builds on it. */
+  const U_KEY: Record<MeasureComponent, "wall" | "win" | "roof" | "floor"> = { Walls: "wall", Windows: "win", Roof: "roof", Floor: "floor" };
+  const rowOf = useMemo(() => new Map(ranked.map(({ r }) => [r.id, r])), [ranked]);
+  const u0Of = (rowId: string, c: MeasureComponent): number | null => rowOf.get(rowId)?.rc?.u_used?.[U_KEY[c]] ?? null;
+  /** The catalogue's suggestion (cheapest meeting BBR on this building) for parts the ranking says need work; heating kept. */
   const suggested = (rowId: string, c: ChoiceKey): string => {
     if (c === "Heating") return BASE_SYSTEM;
     const level = recs.get(rowId)?.[c]?.level;
-    return level === "needed" || level === "consider" ? recommendedMeasure(c)?.code ?? "" : "";
+    return level === "needed" || level === "consider" ? recommendedMeasure(c, u0Of(rowId, c))?.code ?? "" : "";
   };
   /** The user's choice, else the suggestion. */
-  const chosen = (rowId: string, c: ChoiceKey): string => choices[rowId]?.[c] ?? suggested(rowId, c);
+  const chosen = (rowId: string, c: ChoiceKey): string => {
+    const v = choices[rowId]?.[c];
+    // a saved measure that is no longer in the catalogue (e.g. a Sektionsdata wall before the
+    // Wikells material register took over, 2026-12-09) falls back to the suggestion; "" = none, kept
+    if (v && c !== "Heating" && !MEASURE_BY_CODE.get(v)) return suggested(rowId, c);
+    return v ?? suggested(rowId, c);
+  };
   const saveChoices = (next: typeof choices) => { void putSetting("measures", next).catch(() => {}); return next; };
   const setChoice = (rowId: string, c: ChoiceKey, code: string) =>
     setChoices((s) => saveChoices({ ...s, [rowId]: { ...(s[rowId] ?? {}), [c]: code } }));
@@ -295,11 +326,11 @@ export default function Wizard() {
   // catVer: an edited price/U in the catalogue re-costs and re-simulates the measures.
   const runKey = JSON.stringify([catVer, measureRows.map((r) => [r.id, MEASURE_COMPONENTS.map((c) => chosen(r.id, c))])]);
   useEffect(() => {
-    if (step < 3) return;
+    if (step < STEP_AT("measures")) return;
     const bodies: RcBody[] = [];
     for (const r of measureRows) {
       const u: Partial<Record<string, number>> = {};
-      for (const c of MEASURE_COMPONENTS) { const m = MEASURE_BY_CODE.get(chosen(r.id, c)); if (m) u[U_FIELD[c]] = m.u; }
+      for (const c of MEASURE_COMPONENTS) { const m = MEASURE_BY_CODE.get(chosen(r.id, c)); if (m) u[U_FIELD[c]] = uAfter(m, u0Of(r.id, c)); }
       if (!Object.keys(u).length) continue;
       for (const b of allBodies.filter((x) => r.ids.includes(x.id))) bodies.push({ ...b, edits: { ...b.edits, ...u } });
     }
@@ -324,7 +355,7 @@ export default function Wizard() {
     const partKey: Record<MeasureComponent, "wall" | "win" | "roof" | "floor"> = { Walls: "wall", Windows: "win", Roof: "roof", Floor: "floor" };
     const parts: ReportMeasureRow["parts"] = MEASURE_COMPONENTS.flatMap((c) => {
       const m = MEASURE_BY_CODE.get(chosen(r.id, c));
-      return m ? [{ component: c, measure: `${m.code} ${m.label}`, uBefore: r.rc?.u_used?.[partKey[c]] ?? null, uAfter: m.u,
+      return m ? [{ component: c, measure: `${m.code} ${m.label}`, uBefore: r.rc?.u_used?.[partKey[c]] ?? null, uAfter: uAfter(m, r.rc?.u_used?.[partKey[c]]),
         areaM2: Math.round(area[c]), cost: area[c] * m.costPerM2 }] : [];
     });
     const before = r.rc?.heating_kwh ?? 0;
@@ -390,7 +421,7 @@ export default function Wizard() {
     ];
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [measureRows, models, fronts, choices, recs, catVer]);
-  useEffect(() => { if (step === 4) void ensureFronts(measureRows.map((r) => r.id)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [step, measureRows, fronts]);
+  useEffect(() => { if (cur === "goal") void ensureFronts(measureRows.map((r) => r.id)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [step, measureRows, fronts]);
 
   const decision = useMemo(() => {
     const af = annuityFactor();
@@ -616,7 +647,7 @@ export default function Wizard() {
       .filter(({ r, i }) => reportRows === "all" || flagged.has(r.id) || (reportRows === "top20" && i < 20));
     const geoFixed = scoped.filter((r) => r.rc?.geometry && r.rc.geometry !== "ok" && r.rc.geometry !== "outline_mismatch").length;
     const geoBad = scoped.filter((r) => r.rc?.geometry === "outline_mismatch").length;
-    const scopeBits = [sc.area || t("All areas"), sc.q && `"${sc.q}"`, (sc.yearFrom || sc.yearTo) && `${t("built")} ${sc.yearFrom || "…"}–${sc.yearTo || "…"}`,
+    const scopeBits = [fromMap && t("{n} buildings picked on the Poseidon Map", { n: stockRows.length }), sc.area || t("All areas"), sc.q && `"${sc.q}"`, (sc.yearFrom || sc.yearTo) && `${t("built")} ${sc.yearFrom || "…"}–${sc.yearTo || "…"}`,
       sc.classes.length && `${t("class")} ${sc.classes.join(", ")}`].filter(Boolean).join(" · ");
     return {
       createdAt: new Date().toISOString(),
@@ -689,14 +720,14 @@ export default function Wizard() {
         t("{n} buildings use national default U-values for walls, roof or windows because no data exists for them.", { n: stats.defU }),
         t("{a} buildings had floors or height corrected from the energy certificate's heated area (Atemp); {b} have an outline that does not match their certificate and get no energy score.", { a: geoFixed, b: geoBad }),
         t("{n} buildings have façade photos analysed. Street imagery cannot show hairline cracks.", { n: stats.fac }),
-        t("Measure prices are Wikells new-build prices for the complete part (replacement); adding insulation to an existing part usually costs less."),
+        t("Walls, roof and ground floor: insulation added to the existing part, priced material by material from the Wikells material register 2026 (construction cost + Wikells' overheads, excl. VAT); the U-value after is worked out from each building's own U-value. Scaffolding, removing old render or cladding and moisture repairs are not included. Windows: Wikells Sektionsdata prices for new windows."),
         t("Energy prices are today's list prices (Göteborg Energi district heating 2024–25, SE3 retail electricity) — replace them with Poseidon's own tariffs."),
         t("The climate goal is city-wide and per inhabitant; scoring it per building with primary energy is the housing companies' translation, not the city's own rule."),
       ],
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ranked, reportRows, flagged, scoped, sc, weights, ws, ahp, recs, measureTable, measureTotals, heatPrice, elPrice, stats, stockClimate, decision, alpha, plan, plans, timeline, stage, stageBuildings, milestoneStatus, stageRegret, doneItems, t]);
-  const reportPreview = useMemo(() => (step === 6 ? reportHtml(reportTitle, reportContent) : ""), [step, reportTitle, reportContent]);
+  const reportPreview = useMemo(() => (cur === "report" ? reportHtml(reportTitle, reportContent) : ""), [step, reportTitle, reportContent]);
 
   async function doSaveReport() {
     setSavingReport(true);
@@ -740,14 +771,27 @@ export default function Wizard() {
           </div>
           {loading && <div className="muted">{t("Loading…")}</div>}
 
-          {!loading && step === 0 && (
+          {!loading && cur === "data" && (
             <>
+              {fromMap ? (
+                <div className="row small" style={{ gap: 6, padding: "3px 6px", background: "#ffffe1", border: "1px solid #808080" }}>
+                  <b>{t("The buildings you picked on the Poseidon Map: {n}.", { n: stockRows.length })}</b>
+                  <span className="grow" />
+                  <button className="btn" onClick={() => openApp(wm, "stockmap")}>{t("◀ Back to map")}</button>
+                  <button className="btn" onClick={() => setFromMap(false)}>{t("Show all Poseidon buildings")}</button>
+                </div>
+              ) : (
+                <div className="row small muted" style={{ gap: 6 }}>
+                  <span>{t("All Poseidon buildings. To work on some of them, pick them on the Poseidon Map and press Continue.")}</span>
+                  <button className="btn" onClick={() => openApp(wm, "stockmap")}>{t("Open map")}</button>
+                </div>
+              )}
               <fieldset className="group" style={{ marginTop: 0 }}>
                 <legend>{t("Filter")}</legend>
                 <div className="row" style={{ flexWrap: "wrap" }}>
                   <label>{t("Area:")}</label>
                   <select className="field" value={sc.area} onChange={(e) => updateSc({ area: e.target.value })}>
-                    <option value="">{t("All areas")} ({rows.length})</option>
+                    <option value="">{t("All areas")} ({stockRows.length})</option>
                     {areas.map(([a, n]) => <option key={a} value={a}>{a} ({n})</option>)}
                   </select>
                   <label>{t("Address:")}</label>
@@ -774,157 +818,21 @@ export default function Wizard() {
                 </div>
               </fieldset>
               <div className="row" style={{ gap: 14, flexWrap: "wrap" }}>
-                <span><b>{scoped.length}</b> {t("of")} {rows.length} {t("buildings in scope")} · {new Intl.NumberFormat(locale()).format(Math.round(scoped.reduce((s, r) => s + (r.b.atemp ?? 0), 0)))} m² Atemp</span>
+                <span><b>{scoped.length}</b> {t("of")} {stockRows.length} {t("buildings in scope")} · {new Intl.NumberFormat(locale()).format(Math.round(scoped.reduce((s, r) => s + (r.b.atemp ?? 0), 0)))} m² Atemp</span>
                 {filtered.length > scoped.length && <span className="muted">({filtered.length - scoped.length} {t("unticked")})</span>}
                 <span>{t("Energy model result:")} <b>{stats.rc}</b></span>
                 <span className="u-default">{t("National default U-values:")} <b>{stats.defU}</b></span>
                 <span>{t("Renovations recorded:")} <b>{stats.hist}</b></span>
                 <span>{t("Façades inspected:")} <b>{stats.fac}</b></span>
               </div>
-              <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
-                <table className="list sheet">
-                  <thead><tr>
-                    <th title={t("Include in the ranking")}>
-                      <input type="checkbox" checked={filtered.length > 0 && filtered.every((r) => !excluded.has(r.id))}
-                        onChange={(e) => toggleExcluded(filtered.map((r) => r.id), e.target.checked)} />
-                    </th>
-                    <th>{t("Address")}</th><th>{t("Area")}</th><th className="num">{t("Year")}</th><th>{t("Energy class")}</th>
-                    <th className="num">{t("Atemp (m²)")}</th><th className="num">{t("RC heating (kWh/m²·yr)")}</th><th>{t("U-values from")}</th>
-                    <th>{t("Past renovations")}</th><th>{t("Façade inspection")}</th>
-                  </tr></thead>
-                  <tbody>
-                    {filtered.map((r) => {
-                      const on = !excluded.has(r.id);
-                      return (
-                        <tr key={r.id} style={on ? undefined : { color: "#808080" }}>
-                          <td><input type="checkbox" checked={on} onChange={(e) => toggleExcluded([r.id], e.target.checked)} /></td>
-                          <td title={entrances(r.b).join(", ")}>{r.b.addr}</td>
-                          <td>{r.b.area ?? "–"}</td>
-                          <td className="num">{r.b.year ?? "–"}</td><td><EpcChip cls={r.b.eclass} /></td>
-                          <td className="num">{r.b.atemp != null ? new Intl.NumberFormat(locale()).format(Math.round(r.b.atemp)) : "–"}</td>
-                          <td className="num">{r.rc ? (r.rc.geometry === "outline_mismatch" ? <span className="u-default">{r.rc.heating_kwh_m2_yr}?</span> : r.rc.heating_kwh_m2_yr) : "…"}</td>
-                          <td className={hasDefaultU(r) ? "u-default" : undefined}>{hasDefaultU(r) ? t("National default") : r.rc ? t("Data (TABULA / certificate)") : "…"}</td>
-                          <td className="link-cell" onClick={() => openHistory(wm, r.id, r.b.addr ?? r.id)}>
-                            {r.history?.renovations.length ? r.history.renovations.map((x) => `${t(x.component)} ${x.year}`).join(", ") : t("+ add")}</td>
-                          <td className="link-cell" onClick={() => openFacade(wm, r.id, r.b.addr ?? r.id)}>
-                            {r.facade ? (r.facade.defectCount ? `${r.facade.defectCount} ${t("defects")}` : t("no defects")) : t("+ inspect")}</td>
-                        </tr>
-                      );
-                    })}
-                    {!filtered.length && <tr><td colSpan={10} className="muted" style={{ padding: 10 }}>{t("No buildings match these filters.")}</td></tr>}
-                  </tbody>
-                </table>
+              {/* the full Building Table (every column, editing, Excel), limited to these buildings */}
+              <div className="col grow" style={{ minHeight: 0, border: "1px solid #808080" }}>
+                <StockTable embed={tableEmbed} />
               </div>
             </>
           )}
 
-          {!loading && step === 1 && (
-            <>
-              <fieldset className="group" style={{ marginTop: 0 }}>
-                <legend>{t("Weights: how much each criterion counts")}</legend>
-                <div className="row" style={{ gap: 14, flexWrap: "wrap" }}>
-                  {(["preset", "manual", "ahp"] as WeightMode[]).map((m) => (
-                    <label key={m} className="row" style={{ gap: 4 }}>
-                      <input type="radio" checked={ws.mode === m} onChange={() => updateWs({ ...ws, mode: m })} />
-                      {t(m === "preset" ? "Preset" : m === "manual" ? "Set weights" : "Pairwise comparison (Analytic Hierarchy Process)")}
-                    </label>
-                  ))}
-                  {ws.mode === "preset" && (
-                    <select className="field" style={{ width: 220 }} value={ws.preset} onChange={(e) => updateWs({ ...ws, preset: e.target.value })}>
-                      {Object.keys(WEIGHT_PRESETS).map((k) => <option key={k} value={k}>{t(k)}</option>)}
-                    </select>
-                  )}
-                  {ws.mode === "manual" && (
-                    <button className="btn" onClick={() => updateWs({ ...ws, manual: EQUAL_WEIGHTS })}>{t("Equal weights")}</button>
-                  )}
-                </div>
-                {ws.mode === "ahp" && (
-                  <div style={{ marginTop: 6 }}>
-                    <div className="small muted">{t("Which criterion matters more, and how much? (Saaty 1–9)")}</div>
-                    {([["E", "F"], ["E", "C"], ["F", "C"]] as [CriterionKey, CriterionKey][]).map(([a, b]) => {
-                      const k = `${a}>${b}`;
-                      const s = fromSaaty(ws.pairs[k] ?? 1);
-                      return (
-                        <div key={k} className="row" style={{ marginBottom: 2 }}>
-                          <span style={{ width: 190, textAlign: "right" }}>{t(C_LABEL[a])}</span>
-                          <input type="range" min={-8} max={8} value={-s} style={{ width: 200 }}
-                            onChange={(e) => updateWs({ ...ws, pairs: { ...ws.pairs, [k]: toSaaty(-Number(e.target.value)) } })} />
-                          <span style={{ width: 190 }}>{t(C_LABEL[b])}</span>
-                          <span className="small muted">
-                            {s === 0 ? t("equally important") : s > 0 ? `${t(C_LABEL[a])} ${s + 1}× ${t("more important")}` : `${t(C_LABEL[b])} ${-s + 1}× ${t("more important")}`}
-                          </span>
-                        </div>
-                      );
-                    })}
-                    <div className="small" style={{ color: ahp.consistent ? "var(--good)" : "var(--bad)" }}>
-                      {ahp.consistent ? t("Your judgements are consistent") : t("Your judgements contradict each other — adjust them")} (CR = {ahp.CR.toFixed(2)}, {t("should be 0.10 or less")})
-                    </div>
-                  </div>
-                )}
-                <table style={{ marginTop: 6, borderSpacing: "0 3px" }}>
-                  <tbody>
-                    {(["E", "F", "C"] as CriterionKey[]).map((k) => (
-                      <tr key={k}>
-                        <td style={{ width: 200, verticalAlign: "top" }}><b>{t(C_LABEL[k])}</b></td>
-                        <td style={{ width: 230, verticalAlign: "top" }}>
-                          {ws.mode === "manual"
-                            ? <input type="range" min={0} max={100} value={Math.round(ws.manual[k] * 100)} style={{ width: 200 }}
-                                onChange={(e) => updateWs({ ...ws, manual: { ...ws.manual, [k]: Number(e.target.value) / 100 } })} />
-                            : bar(weights[k] * 100, CRITERION_COLORS[k], 200)}
-                        </td>
-                        <td style={{ width: 46, textAlign: "right", verticalAlign: "top" }}><b>{Math.round(weights[k] * 100)} %</b></td>
-                        <td className="small" style={{ paddingLeft: 10, verticalAlign: "top" }}>
-                          {k === "E" ? t("How much heat the building needs per m² a year, from the energy model (EPSM). {lo} kWh or less gives 0 points, {hi} or more gives 100.", { lo: E_LO, hi: E_HI })
-                            : k === "F" ? t("Damage found on façade photos. Cracks and bulging count most; damage only the AI model saw counts half. Buildings without photos are ranked without this criterion.")
-                            : t("Older and bigger buildings get more points (age 60 %, size 40 %).")}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </fieldset>
-              <fieldset className="group col grow" style={{ marginTop: 0, minHeight: 0, gap: 6 }}>
-                <legend>{t("Façade inspection")}</legend>
-                <div className="row" style={{ flexWrap: "wrap" }}>
-                  <span>{t("Street View for the top")}</span>
-                  <input className="field" style={{ width: 56 }} type="number" min={1} max={50} value={topN}
-                    onChange={(e) => setTopN(Math.max(1, Math.min(50, Number(e.target.value) || 1)))} />
-                  <span>{t("uninspected buildings of the current ranking")}</span>
-                  <button className="btn default" disabled={!!batch} onClick={() => inspectTop(false)}>{t("Inspect")}</button>
-                  <button className="btn" disabled={!!batch || !ranked.some(({ r }) => !r.facade)} onClick={() => inspectTop(true)}>
-                    {t("Inspect all in the list ({n})", { n: ranked.filter(({ r }) => !r.facade).length })}</button>
-                  <span className="small muted">{t("Street View is billed per image and only the defect counts are kept. For a single building, or to upload your own photos, click its façade cell.")}</span>
-                </div>
-                {batch && (
-                  <div className="col" style={{ gap: 3 }}>
-                    <div className="row">
-                      <div className="progress grow"><div style={{ width: `${(batch.done / Math.max(1, batch.total)) * 100}%` }} /></div>
-                      <button className="btn" onClick={() => { stopBatch.current = true; setBatch((b) => b && { ...b }); }}>{t("Stop")}</button>
-                    </div>
-                    <div className="small">{batch.done} / {batch.total} · {batch.current}{stopBatch.current ? ` — ${t("stopping after this building…")}` : ""}</div>
-                  </div>
-                )}
-                <div className="sunken-panel grow" style={{ padding: 0, minHeight: 120 }}>
-                  <table className="list sheet">
-                    <thead><tr><th>{t("Rank")}</th><th>{t("Address")}</th><th>{t("Area")}</th><th>{t("Façade inspection")}</th><th>{t("Defects found")}</th></tr></thead>
-                    <tbody>
-                      {ranked.map(({ r }, i) => (
-                        <tr key={r.id}>
-                          <td className="num">{i + 1}</td><td>{r.b.addr}</td><td>{r.b.area ?? "–"}</td>
-                          <td className="link-cell" onClick={() => openFacade(wm, r.id, r.b.addr ?? r.id)}>
-                            {r.facade ? `${r.facade.imageCount} ${t("photos")}${r.facade.streetviewOnly ? ` (${t("Street View")})` : ""}` : t("+ inspect")}</td>
-                          <td style={{ color: r.facade?.defectCount ? "var(--bad)" : undefined }}>
-                            {r.facade ? (r.facade.defectCount ? Object.entries(r.facade.byClass).map(([k, n]) => `${n} ${t(k)}`).join(", ") : t("none")) : "–"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </fieldset>
-            </>
-          )}
-
-          {!loading && step === 2 && (
+          {!loading && cur === "ranking" && (
             <>
               <div className="row" style={{ flexWrap: "wrap" }}>
                 <button className="btn default" onClick={exportRanking}>
@@ -935,6 +843,10 @@ export default function Wizard() {
                 <button className="btn" onClick={() => openApp(wm, "stocktable")}>{t("Open Building Table")}</button>
               </div>
               <PartsLegend />
+              <div className="small muted">
+                {t("Ranked by energy need {e}%, façade condition {f}% and building characteristics {c}%. Buildings without a façade inspection are ranked on the other two.",
+                  { e: Math.round(weights.E * 100), f: Math.round(weights.F * 100), c: Math.round(weights.C * 100) })}
+              </div>
               <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
                 <table className="list sheet">
                   <thead><tr>
@@ -954,7 +866,7 @@ export default function Wizard() {
             </>
           )}
 
-          {!loading && step === 3 && (
+          {!loading && cur === "measures" && (
             <>
               <div className="row" style={{ flexWrap: "wrap" }}>
                 <span>{measureRows.length} {t("flagged buildings")}</span>
@@ -1076,7 +988,7 @@ export default function Wizard() {
             </>
           )}
 
-          {!loading && step === 4 && (
+          {!loading && cur === "goal" && (
             <>
               <fieldset className="group" style={{ marginTop: 0 }}>
                 <legend>{t("Gothenburg's climate goal")}</legend>
@@ -1138,7 +1050,7 @@ export default function Wizard() {
             </>
           )}
 
-          {!loading && step === 5 && (
+          {!loading && cur === "staged" && (
             <>
               <fieldset className="group" style={{ marginTop: 0 }}>
                 <legend>{t("Plan settings")}</legend>
@@ -1302,7 +1214,7 @@ export default function Wizard() {
             </>
           )}
 
-          {!loading && step === 6 && (
+          {!loading && cur === "report" && (
             <>
               <div className="row" style={{ flexWrap: "wrap" }}>
                 <label>{t("Title:")}</label>
@@ -1332,7 +1244,7 @@ export default function Wizard() {
       )}
       <div className="hr" style={{ margin: "0 0 2px" }} />
       <div className="wizard-foot">
-        <button className="btn" disabled={step === 0} onClick={() => setStep((s) => s - 1)}>{t("< Back")}</button>
+        <button className="btn" disabled={cur === "data"} onClick={() => setStep((s) => s - 1)}>{t("< Back")}</button>
         <button className="btn default" disabled={step === STEPS.length - 1} onClick={() => setStep((s) => s + 1)}>{t("Next >")}</button>
       </div>
     </div>
@@ -1343,15 +1255,15 @@ export default function Wizard() {
  *  meets BBR but dearer / misses BBR / no improvement (disabled). */
 function MeasureSelect({ c, u0, value, onChange, width = 92 }: { c: MeasureComponent; u0: number | null; value: string; onChange: (code: string) => void; width?: number }) {
   const [, t] = useLang();
-  const g = measureOptions(c, u0, recommendedMeasure(c)?.code);
+  const g = measureOptions(c, u0, recommendedMeasure(c, u0)?.code);
   const nf = (v: number) => new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(v);
   const opt = (m: Measure, prefix = "", disabled = false) =>
-    <option key={m.code} value={m.code} disabled={disabled}>{`${prefix}U ${m.u} · ${nf(m.costPerM2)} kr/m² · ${m.label}`}</option>;
+    <option key={m.code} value={m.code} disabled={disabled}>{`${prefix}U ${uAfter(m, u0)} · ${nf(m.costPerM2)} kr/m² · ${m.label}`}</option>;
   const target = BBR_RENOVATION_U[c];
   const cur = value ? MEASURE_BY_CODE.get(value) : undefined;
   return (
     <select className="field" style={{ width, minHeight: 18 }} value={value} onChange={(e) => onChange(e.target.value)}
-      title={cur ? `U ${cur.u} · ${nf(cur.costPerM2)} kr/m² · ${cur.label}` : t("no measure")}>
+      title={cur ? `U ${uAfter(cur, u0)} · ${nf(cur.costPerM2)} kr/m² · ${cur.label}${cur.layers ? ` — ${cur.layers.map((l) => l.name).join(" + ")}` : ""}` : t("no measure")}>
       <option value="">{t("no measure")}</option>
       {g.suggested && <optgroup label={t("★ Suggested: cheapest that meets the building regulations (U ≤ {u})", { u: target })}>{opt(g.suggested, "★ ")}</optgroup>}
       {g.recommended.length > 0 && <optgroup label={t("Recommended: meets the building regulations, best value for its U")}>{g.recommended.map((m) => opt(m))}</optgroup>}
@@ -1436,7 +1348,7 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
     for (const k of todo) {
       const v = variants.find((x) => envKey(x.pkg.envelope) === k)!;
       const u: Partial<Record<string, number>> = {};
-      for (const c of MEASURE_COMPONENTS) { const m = v.pkg.envelope[c] ? MEASURE_BY_CODE.get(v.pkg.envelope[c]!) : undefined; if (m) u[U_FIELD[c]] = m.u; }
+      for (const c of MEASURE_COMPONENTS) { const m = v.pkg.envelope[c] ? MEASURE_BY_CODE.get(v.pkg.envelope[c]!) : undefined; if (m) u[U_FIELD[c]] = uAfter(m, bm.u0[c]); }
       if (!Object.keys(u).length) { setRc((s) => ({ ...s, [k]: bm.heat0 })); continue; }
       setRc((s) => ({ ...s, [k]: "busy" }));
       try {
@@ -1463,7 +1375,8 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
   const [browse, setBrowse] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [sortKey, setSortKey] = useState<"group" | "u" | "price" | "money" | "co2" | "heat">("group");
-  const g = measureOptions(tryPart, bm.u0[tryPart], recommendedMeasure(tryPart)?.code);
+  const g = measureOptions(tryPart, bm.u0[tryPart], recommendedMeasure(tryPart, bm.u0[tryPart])?.code);
+  const uT = (m: Measure) => uAfter(m, bm.u0[tryPart]);
   const GROUPS: [string, Measure[], boolean][] = [
     [t("★ Suggested"), g.suggested ? [g.suggested] : [], false],
     [t("Recommended"), g.recommended, false],
@@ -1476,13 +1389,13 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
     return { m, group, gi, disabled, partCost: m.costPerM2 * bm.partArea[tryPart], heat: (bm.heat0 - e.heatKwh) / 1000,
       money: base.lcc - e.lcc, co2: (base.lifeCarbonKg - e.lifeCarbonKg) / 1000, climate: climateCheck(bm, e) };
   }));
-  const sorted = [...optionRows].sort((a, b) => sortKey === "group" ? a.gi - b.gi || a.m.u - b.m.u
-    : sortKey === "u" ? a.m.u - b.m.u : sortKey === "price" ? a.partCost - b.partCost
+  const sorted = [...optionRows].sort((a, b) => sortKey === "group" ? a.gi - b.gi || uT(a.m) - uT(b.m)
+    : sortKey === "u" ? uT(a.m) - uT(b.m) : sortKey === "price" ? a.partCost - b.partCost
     : sortKey === "money" ? b.money - a.money : sortKey === "co2" ? b.co2 - a.co2 : b.heat - a.heat);
   const togglePick = (code: string) => setPicked((s) => { const n = new Set(s); if (n.has(code)) n.delete(code); else n.add(code); return n; });
   const comparePicked = () => {
     for (const r of optionRows.filter((x) => picked.has(x.m.code)))
-      add(`${t(tryPart)}: U ${r.m.u} · ${r.m.label.slice(0, 28)}`, { envelope: { ...first.envelope, [tryPart]: r.m.code }, heating: first.heating });
+      add(`${t(tryPart)}: U ${uT(r.m)} · ${r.m.label.slice(0, 28)}`, { envelope: { ...first.envelope, [tryPart]: r.m.code }, heating: first.heating });
     setPicked(new Set()); setBrowse(false);
   };
   const SortTh = ({ k, children, num = true }: { k: typeof sortKey; children: ReactNode; num?: boolean }) =>
@@ -1540,7 +1453,7 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
                         <td><input type="checkbox" disabled={r.disabled} checked={picked.has(r.m.code)} onChange={() => togglePick(r.m.code)} onClick={(e) => e.stopPropagation()} /></td>
                         <td className="small" style={{ whiteSpace: "normal", maxWidth: 170 }}>{r.group}</td>
                         <td style={{ whiteSpace: "normal", minWidth: 220 }}>{r.m.code} {r.m.label}</td>
-                        <td className="num">{nf(r.m.u, 2)}</td>
+                        <td className="num">{nf(uT(r.m), 2)}</td>
                         <td className="num">{nf(r.m.costPerM2)}</td>
                         <td className="num">{sek(r.partCost)}</td>
                         <td className="num">{nf(r.heat, 1)} MWh</td>

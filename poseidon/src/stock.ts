@@ -17,7 +17,9 @@ export interface MapBuilding {
   eclass: string | null;
   use: string | null;
   poly: [number, number][];  // [lon, lat]
-  poseidon?: boolean;        // matched from Boplats floor plans
+  poseidon?: boolean;        // on Poseidon's 2025 property register
+  floors_est?: boolean;     // no energy declaration: floors from neighbouring register buildings
+  register?: string;        // property designation in Poseidon's 2025 register
   listings?: number;
   layouts?: string[];
   seen?: string;

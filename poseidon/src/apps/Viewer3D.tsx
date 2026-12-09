@@ -16,10 +16,10 @@ import { loadMapData, saveEdits, statusOf, toggle, type MapData } from "../stock
 
 const BRIDGE_LABELS = [
   "Poseidon stock", "Renovation priority", "Off", "Zoom to Poseidon", "Colour by",
-  "Poseidon (found in Boplats plans)", "Poseidon (added by you)", "Other buildings", "low", "high",
+  "Poseidon", "Other buildings", "low", "high",
   "Renovation priority from the Renovation Wizard (same weights), across the whole Poseidon stock.",
-  "The viewer's own colours are shown.", "{n} buildings · {b} from Boplats · {a} added by you",
-  "Not on the Poseidon list", "Poseidon: added by you", "Poseidon: found in Boplats floor plans",
+  "The viewer's own colours are shown.", "{n} buildings",
+  "Not on the Poseidon list", "Poseidon: added by you", "Poseidon: property register",
   "rank {r} of {n}", "Building Table", "Renovation history", "Façade inspection", "Not Poseidon", "Mark as Poseidon",
   "Ranked buildings (worst first)", "Poseidon buildings, worst first", "Energy class (G worst → A best), then energy use per m². Click a building to fly to it.",
   "Energy use", "no certificate", "certificate", "model", "Close", "Address", "Class",

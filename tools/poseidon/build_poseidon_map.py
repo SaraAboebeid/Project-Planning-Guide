@@ -21,6 +21,17 @@ so an address with no exact match is geocoded through the planner backend's
 and given the building whose outline contains that point, or the nearest one
 within 40 m.
 
+Since 2026-12-09 Poseidon's PROPERTY REGISTER (the same file as Framtiden AB's portfolio:
+data/poseidon/poseidon_register.json, copied from framtiden/src/renovation/poseidonRegister.json
+on the Framtiden_Byggutveckling branch, built by tools/framtiden/build_poseidon_register.py) also
+marks buildings as Poseidon: every building standing on one of Poseidon's 386 properties.
+  - drawn with the planner's outline → that outline gets `poseidon: true, register: <designation>`
+  - drawn only with Lantmäteriet's outline (north of 57.80° N, new buildings) → added to the file
+    as its own building (`lm: true`) with the energy declaration's year / Atemp / energy / class,
+    floors from Atemp ÷ footprint, TABULA U-values for its age; the backend simulates exactly
+    this outline (poseidon_stock._extra_outlines), not a nearby planner outline.
+  - plots without a building are left out.
+
     .venv/Scripts/python tools/poseidon/build_poseidon_map.py [--api http://127.0.0.1:8010]
 """
 from __future__ import annotations
@@ -42,6 +53,7 @@ BUILDINGS = REPO / "assets" / "buildings.json"
 GEOCODE_CACHE = REPO / "data" / "poseidon" / "geocode_cache.json"
 OUT = REPO / "poseidon" / "public" / "data" / "poseidon_map.json"
 NEAREST_M = 40.0
+REGISTER = REPO / "data" / "poseidon" / "poseidon_register.json"
 
 
 def norm(a: str | None) -> str:
@@ -158,6 +170,124 @@ def main():
             GEOCODE_CACHE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
     GEOCODE_CACHE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
 
+    # Poseidon's property register (Framtiden AB's portfolio): buildings on Poseidon's properties.
+    reg_hit: dict[int, str] = {}          # buildings.json index → property designation
+    lm_extra: list[dict] = []             # Lantmäteriet-only outlines on Poseidon's properties
+    if REGISTER.exists():
+        register = json.loads(REGISTER.read_text(encoding="utf-8"))
+        # TABULA figures by construction year, from the planner's own buildings (multi-family)
+        by_year: dict[int, dict] = {}
+        for b in buildings:
+            if b.get("use_cat") == "bostad_flerfamilj" and b.get("year") and b.get("tabula_period") and b.get("tabula_u_wall"):
+                by_year.setdefault(int(b["year"]), {k: b.get(k) for k in ("tabula_period", "tabula_u_wall", "tabula_u_roof", "tabula_u_win")})
+
+        def tabula_for(year):
+            if not year or not by_year:
+                return {}
+            y = min(by_year, key=lambda k: abs(k - int(year)))
+            return by_year[y]
+
+        def ring_area_m2(r):
+            lat0 = sum(p[1] for p in r) / len(r)
+            kx, ky = 111_320 * math.cos(math.radians(lat0)), 111_320
+            pts = [((x - r[0][0]) * kx, (y - r[0][1]) * ky) for x, y in r]
+            return abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]))) / 2
+
+        def covered_by_planner(la, lo):
+            gy, gx = round(la * 500), round(lo * 250)
+            cand = [i for dy in (-1, 0, 1) for dx in (-1, 0, 1) for i in grid.get((gy + dy, gx + dx), [])]
+            return any(len(rings[i]) >= 3 and inside(lo, la, rings[i]) for i in cand)
+
+        n_planner = n_lm = n_dup = 0
+        for prop in register["properties"]:
+            decls = {d["id"]: d for d in prop.get("declarations", [])}
+            kept = []      # (register building, ring, lat, lon, planner index or None)
+            for rb in prop["buildings"]:
+                if rb["how"] == "plot":
+                    continue
+                r = ring(rb["ring"])
+                if len(r) < 3:
+                    continue
+                la = sum(p[1] for p in r) / len(r)
+                lo = sum(p[0] for p in r) / len(r)
+                if rb["how"] in ("planner", "planner_on_plot"):
+                    gy, gx = round(la * 500), round(lo * 250)
+                    cand = [i for dy in (-1, 0, 1) for dx in (-1, 0, 1) for i in grid.get((gy + dy, gx + dx), [])]
+                    near = [i for i in cand if dist_m(la, lo, *cents[i]) <= 3]
+                    if near:
+                        i = min(near, key=lambda i: dist_m(la, lo, *cents[i]))
+                        reg_hit.setdefault(i, prop["designation"])
+                        kept.append((rb, r, la, lo, i))
+                        n_planner += 1
+                    continue
+                # Lantmäteriet's outline: only where no planner outline already covers it (the planner
+                # sometimes has one merged outline for a block Lantmäteriet splits - don't count it twice)
+                if covered_by_planner(la, lo):
+                    n_dup += 1
+                    continue
+                kept.append((rb, r, la, lo, None))
+            fp_of_decl: dict = defaultdict(float)
+            planner_of_decl: dict = {}
+            for rb, r, la, lo, i in kept:
+                if rb.get("decl"):
+                    fp_of_decl[rb["decl"]] += buildings[i].get("footprint_m2") or ring_area_m2(r) if i is not None else ring_area_m2(r)
+                    if i is not None:
+                        planner_of_decl.setdefault(rb["decl"], i)
+            for rb, r, la, lo, i in kept:
+                if i is not None:
+                    continue
+                d = decls.get(rb.get("decl")) if rb.get("decl") else None
+                fp = ring_area_m2(r)
+                atemp = d.get("heated_m2") if d else None
+                fl = max(1, min(16, round(atemp / fp_of_decl[rb["decl"]]))) if atemp and fp_of_decl.get(rb.get("decl")) else None
+                addrs = (d or {}).get("addresses") or []
+                tab = tabula_for(d.get("built") if d else None)
+                rec = {
+                    "id": f"{la:.5f},{lo:.5f}", "addr": addrs[0] if addrs else prop.get("address"),
+                    "addrs": "|".join(addrs) if addrs else None,
+                    "year": d.get("built") if d else None, "floors": fl, "atemp": round(atemp) if atemp else None,
+                    "energy": d.get("kwh_m2") if d else None, "eclass": d.get("class") if d else None, "use": "bostad_flerfamilj",
+                    "height": round(fl * 3.0, 1) if fl else None, "footprint": round(fp, 1), "has_epc": bool(d),
+                    "period": tab.get("tabula_period"), "u_wall": tab.get("tabula_u_wall"), "u_roof": tab.get("tabula_u_roof"),
+                    "u_win": tab.get("tabula_u_win"), "area": None, "poly": r,
+                    "poseidon": True, "register": prop["designation"], "lm": True,
+                }
+                # the same declaration also on a planner outline: take that outline's certificate figures,
+                # so the table merges them into one row and counts the heated area once
+                pi = planner_of_decl.get(rb.get("decl"))
+                if pi is not None:
+                    pb = buildings[pi]
+                    rec.update(addr=pb.get("address"), addrs=pb.get("all_addresses"), atemp=pb.get("area"),
+                               year=pb.get("year"), energy=pb.get("energy"), eclass=pb.get("eclass"))
+                if not d and pi is None:
+                    rec["value_year"] = prop.get("value_year")
+                lm_extra.append(rec)
+                n_lm += 1
+        # no energy declaration: year = the register's value year (tax assessment, close to the
+        # build year), floors = the typical count of declared register buildings within 400 m
+        n_est = 0
+        for rec in lm_extra:
+            if rec["floors"] is not None:
+                continue
+            la, lo = map(float, rec["id"].split(","))
+            near = sorted(o["floors"] for o in lm_extra if o["floors"] and not o.get("floors_est")
+                          and dist_m(la, lo, *map(float, o["id"].split(","))) <= 400)
+            fl = near[len(near) // 2] if near else 3
+            rec.update(floors=fl, height=round(fl * 3.0, 1), floors_est=True)
+            vy = rec.pop("value_year", None)
+            if rec["year"] is None and vy and vy <= 2025:
+                rec["year"] = vy
+                tab = tabula_for(vy)
+                rec.update(period=tab.get("tabula_period"), u_wall=tab.get("tabula_u_wall"),
+                           u_roof=tab.get("tabula_u_roof"), u_win=tab.get("tabula_u_win"))
+            n_est += 1
+        for rec in lm_extra:
+            rec.pop("value_year", None)
+        if n_est:
+            print(f"  {n_est} register buildings without an energy declaration: floors estimated from neighbours")
+        print(f"Property register: {len(register['properties'])} properties -> {len(reg_hit)} planner outlines "
+              f"({n_planner} register buildings), {n_lm} Lantmäteriet-only outlines added, {n_dup} skipped (a planner outline covers them)")
+
     # Boplats rents per address (every listing, any landlord) for the table.
     import sqlite3
     rents: dict[str, list] = defaultdict(list)
@@ -202,7 +332,7 @@ def main():
     out = []
     for i, b in enumerate(buildings):
         is_pos = i in hit
-        if not is_pos and b.get("use_cat") != "bostad_flerfamilj":
+        if not is_pos and i not in reg_hit and b.get("use_cat") != "bostad_flerfamilj":
             continue
         poly = rings[i]
         if len(poly) < 3:
@@ -227,24 +357,42 @@ def main():
             rec.update(rent)
         if is_pos:
             ls = hit[i]
-            rec["poseidon"] = True
+            # Boplats floor plans are info only: Poseidon's buildings = the property register
             rec["listings"] = len({l["id"] for l in ls})
             rec["layouts"] = sorted({l["matched_layout"] for l in ls})
             rec["seen"] = max(l["last_seen"] for l in ls)[:10]
             rec["match"] = how[i]
             rec["listing_addrs"] = sorted({l["address"].strip() for l in ls})[:12]
+        if i in reg_hit:
+            rec["poseidon"] = True
+            rec["register"] = reg_hit[i]
+        out.append(rec)
+    have = {r["id"] for r in out}
+    for rec in lm_extra:
+        if rec["id"] in have:
+            continue
+        have.add(rec["id"])
+        la, lo = map(float, rec["id"].split(","))
+        rec["area"] = area_of(la, lo)
+        rent = rent_for(rec["addr"], rec["addrs"])
+        if rent:
+            rec.update(rent)
         out.append(rec)
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps({
         "generated": date.today().isoformat(),
-        "source": "Boplats floor plans (Poseidon drawing layouts) matched to assets/buildings.json by address",
+        "source": "Poseidon's property register 2025 (buildings on Poseidon's properties, Lantmäteriet) + Boplats floor plans (Poseidon drawing layouts) matched to assets/buildings.json by address",
         "poseidon_listings": len(pos),
         "poseidon_addresses": len(by_addr),
         "buildings": out,
         "unmatched": sorted(unmatched, key=lambda u: -u["listings"]),
     }, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     n_pos = sum(1 for r in out if r.get("poseidon"))
+    n_reg = sum(1 for r in out if r.get("register"))
+    n_bp = sum(1 for r in out if r.get("listings"))
+    print(f"Poseidon buildings: {n_pos} ({n_reg} from the property register, {n_bp} from Boplats, "
+          f"{sum(1 for r in out if r.get('listings') and not r.get('register'))} Boplats only)")
     print(f"Poseidon listings {len(pos)} at {len(by_addr)} addresses -> {n_pos} buildings; "
           f"{len(unmatched)} addresses without an outline; {len(out)} buildings in file, "
           f"{OUT.stat().st_size / 1e6:.1f} MB")

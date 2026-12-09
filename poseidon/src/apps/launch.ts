@@ -20,11 +20,17 @@ export const APPS: Record<SimpleApp, { title: string; label: string; icon: IconN
 };
 
 export function openApp(wm: WMApi, app: SimpleApp) {
+  if (app === "wizard") return openWizard(wm, "all");
   const a = APPS[app];
   wm.open(app, { title: a.title, icon: a.icon, w: a.w, h: a.h, max: a.max });
 }
 
-export const openWizard = (wm: WMApi) => openApp(wm, "wizard");
+/** Renovation Wizard: "all" Poseidon buildings (desktop, Start menu) or only the
+    ones picked on the Poseidon Map ("Continue"). */
+export function openWizard(wm: WMApi, scope: "all" | "selection" = "all") {
+  const a = APPS.wizard;
+  wm.open("wizard", { title: a.title, icon: a.icon, w: a.w, h: a.h, props: { scope, at: Date.now() } });
+}
 
 /** Renovation history of one building (table row id). */
 export function openHistory(wm: WMApi, rowId: string, label: string) {

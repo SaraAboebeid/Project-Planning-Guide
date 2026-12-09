@@ -5,8 +5,15 @@
    1. the address equals one of a building's entrance addresses
       (same normalisation as tools/poseidon/build_poseidon_map.py),
    2. same without a trailing letter ("Kaprisgatan 56B" -> "Kaprisgatan 56"),
-   3. geocode the address (backend /api/geocode) and take the outline that
-      contains the point, or the nearest one within 40 m. */
+   3. an address RANGE, as the main planner reads them (2026-12-01):
+        entrances  "9 A-C", "9A-C", "9 A - C", "9A-9C", "9 A–C"  → 9, 9A, 9B, 9C
+        numbers    "9-13", "9 - 13"  → 9, 11, 13 (same side of the street)
+        bare       "Antenngatan 37" where only 37A, 37C … exist → all of them
+      - one row can then give SEVERAL buildings (entrances with their own
+        certificate are separate buildings in the data),
+   4. geocode the address (backend /api/geocode; a range is looked up by its
+      first number) and take the outline that contains the point, or the
+      nearest one within 40 m. */
 import type { MapBuilding } from "./stock";
 
 export interface ParsedCsv { header: string[]; rows: string[][]; delimiter: string }
@@ -52,11 +59,39 @@ export function guessColumns(header: string[]): { addr: number; num: number | nu
 
 export function norm(a: string | null | undefined): string {
   let s = (a ?? "").split(",")[0];                 // drop ", 418 30 Göteborg"
+  s = s.replace(/[‐‑‒–—−]/g, "-");                  // en/em dashes, minus → "-"
   s = s.trim().toLowerCase().replace(/[.\s]+$/, "").replace(/\s+/g, " ");
   s = s.replace(/(\d+)\s+([a-zåäö])$/, "$1$2");    // "8 c" -> "8c"
   return s;
 }
 const stripLetter = (a: string) => a.replace(/(\d+)[a-zåäö]$/, "$1");
+
+const ABC = "abcdefghijklmnopqrstuvwxyzåäö";
+/** Keys an address range stands for (see the header); [] when it is no range. */
+export function rangeKeys(k: string): string[] {
+  // entrances: "9 a-c", "9a-c", "9a - c", "9a-9c"
+  let m = /^(.*?)(\d+) ?([a-zåäö]) ?- ?(?:\2 ?)?([a-zåäö])$/.exec(k);
+  if (m) {
+    const base = `${m[1]}${m[2]}`.trim();
+    const i = ABC.indexOf(m[3]!), j = ABC.indexOf(m[4]!);
+    const letters = i >= 0 && j >= i ? ABC.slice(i, j + 1).split("") : [];
+    return [base, ...letters.map((c) => base + c)];
+  }
+  // numbers: "9-13", "9 - 13b" (not a property designation "155:1-3")
+  m = /^(.*?)(\d+) ?[a-zåäö]? ?- ?(\d+) ?[a-zåäö]?$/.exec(k);
+  if (m && !m[1]!.trimEnd().endsWith(":")) {
+    const a = Number(m[2]), b = Number(m[3]);
+    if (a < b && b <= a + 60) {
+      const step = (b - a) % 2 === 0 ? 2 : 1;
+      const out: string[] = [];
+      for (let n = a; n <= b && out.length < 30; n += step) out.push(`${m[1]}${n}`.trim());
+      return out;
+    }
+  }
+  return [];
+}
+/** A bare number whose entrances are separate buildings: "37" → 37a … 37l. */
+const entranceKeys = (k: string) => (/\d$/.test(k) ? "abcdefghijkl".split("").map((c) => k + c) : []);
 
 export function buildIndex(buildings: MapBuilding[]) {
   const idx = new Map<string, MapBuilding[]>();
@@ -98,7 +133,14 @@ export function nearestOutline(buildings: MapBuilding[], lat: number, lon: numbe
   return best;
 }
 
-export interface ImportRow { input: string; building: MapBuilding | null; how: "address" | "geocoded" | "not found" }
+export interface ImportRow {
+  input: string;
+  /** the first matched building (kept for the existing callers) */
+  building: MapBuilding | null;
+  /** every building the row stands for - a range or a bare number can be several */
+  buildings: MapBuilding[];
+  how: "address" | "address range" | "geocoded" | "not found";
+}
 
 export async function matchAddresses(
   addresses: string[], buildings: MapBuilding[],
@@ -109,21 +151,33 @@ export async function matchAddresses(
   const todo: number[] = [];
   addresses.forEach((a, i) => {
     const k = norm(a);
-    const hit = idx.get(k) ?? idx.get(stripLetter(k));
-    out[i] = { input: a, building: hit?.[0] ?? null, how: hit ? "address" : "not found" };
-    if (!hit && k) todo.push(i);
+    let hit = idx.get(k) ?? idx.get(stripLetter(k));
+    let how: ImportRow["how"] = "address";
+    if (!hit) {
+      const keys = rangeKeys(k);
+      const all = (keys.length ? keys : entranceKeys(k)).flatMap((x) => idx.get(x) ?? []);
+      if (all.length) { hit = [...new Map(all.map((b) => [b.id, b])).values()]; how = "address range"; }
+    }
+    // An exact address on several outlines (one certificate over a block's
+    // pieces) also stands for all of them.
+    const list = hit ? [...new Map(hit.map((b) => [b.id, b])).values()] : [];
+    out[i] = { input: a, building: list[0] ?? null, buildings: list, how: list.length ? how : "not found" };
+    if (!list.length && k) todo.push(i);
   });
   let done = addresses.length - todo.length;
   onProgress(done, addresses.length);
   for (const i of todo) {
     if (signal.cancelled) break;
     try {
-      const q = new URLSearchParams({ address: `${addresses[i].split(",")[0].trim()}, Göteborg`, country: "se" });
+      // A range is looked up by its first address ("Storgatan 9 A-C" → "storgatan 9").
+      const k = norm(addresses[i]);
+      const first = rangeKeys(k)[0] ?? addresses[i].split(",")[0].trim();
+      const q = new URLSearchParams({ address: `${first}, Göteborg`, country: "se" });
       const r = await fetch(`/api/geocode?${q}`);
       if (r.ok) {
         const g = await r.json() as { lat: number; lon: number };
         const b = nearestOutline(buildings, g.lat, g.lon);
-        if (b) out[i] = { input: addresses[i], building: b, how: "geocoded" };
+        if (b) out[i] = { input: addresses[i], building: b, buildings: [b], how: "geocoded" };
       }
     } catch { /* leave as not found */ }
     onProgress(++done, addresses.length);

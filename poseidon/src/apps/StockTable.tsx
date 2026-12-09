@@ -13,8 +13,9 @@ import { openApp, openFacade, openHistory } from "./launch";
 import { useSync } from "../stock";
 import { download, xlsxBlob, type Cell } from "../xlsx";
 import { type ModelField, type RowEdits, type UPart, type USource } from "../rc";
-import { useStock, entrances, type Row } from "../useStock";
-import { rerunAll, saveRowEdits } from "../stockStore";
+import { useStock, entrances, manualRow, overridable, MODEL_COL, type Row } from "../useStock";
+import { rerunAll } from "../stockStore";
+import { addCol, addRow, discardSession, isPending, pendingCount, removeCol, removeRow, saveSessionToDb, setCell, setModel, type CustomCol } from "../tableEdits";
 
 /** Building-use codes the model knows (assets/buildings.json use_cat). */
 const USE_CODES = ["bostad_flerfamilj", "bostad_enfamilj", "verksamhet", "samhalle", "industri", "ovrigt"];
@@ -28,9 +29,10 @@ type Col = {
   cellTitle?: (r: Row) => string | undefined;   // hover text for a cell
   open?: (r: Row) => void;                       // click opens a window for this building
   hidden?: boolean;   // in the Excel file only
+  custom?: boolean;   // a column added in the table
 };
 
-function useColumns(): Col[] {
+function useColumns(custom: CustomCol[]): Col[] {
   const [, t] = useLang();
   const wm = useWM();
   const n = (v: unknown, d = 0) => (v == null || v === "" || Number.isNaN(Number(v)) ? null : Number(Number(v).toFixed(d)));
@@ -90,7 +92,7 @@ function useColumns(): Col[] {
   };
 
   const rcCell = (r: Row, val: number | null | undefined, d = 0) =>
-    r.rc == null ? <span className="muted">…</span>
+    r.source === "manual" ? "–" : r.rc == null ? <span className="muted">…</span>
       : r.rc.error ? <span style={{ color: "var(--bad)", fontWeight: "bold" }} title={r.rc.error}>!</span>
       : r.rc.geometry === "outline_mismatch"
         ? <b className="u-default" title={t("Unreliable: this outline is far too small or large for the certificate's heated area (Atemp), so the outline is probably not this building. Check it on the Poseidon Map or type the footprint.")}>{f(val ?? null, d)}?</b>
@@ -114,6 +116,7 @@ function useColumns(): Col[] {
       show: (r) => <span className="link-cell" style={{ color: r.facade?.defectCount ? "var(--bad)" : undefined }}>{facadeText(r) ?? t("+ inspect")}</span>,
       title: t("AI defect detection on façade photos (Street View or your own) — click to inspect"),
       open: (r) => openFacade(wm, r.id, r.b.addr ?? r.id) },
+    { key: "area", label: t("Area"), w: 16, get: (r) => r.b.area ?? null },
     { key: "entr", label: t("All entrances"), w: 40, get: (r) => entrances(r.b).join(", "),
       show: (r) => { const e = entrances(r.b); return e.length > 1 ? `${e.length} ${t("entrances")}` : "–"; } },
     { key: "prop", label: t("Property designation"), w: 22, get: (r) => r.epc.property ?? null,
@@ -168,20 +171,46 @@ function useColumns(): Col[] {
     { key: "rent", label: t("Avg rent (SEK/month)"), num: true, w: 13, get: (r) => r.b.bp_rent ?? null, show: (r) => f(r.b.bp_rent ?? null) },
     { key: "rentm2", label: t("Avg rent (SEK/m²·month)"), num: true, w: 14, get: (r) => r.b.bp_rent_m2 ?? null, show: (r) => f(r.b.bp_rent_m2 ?? null, 1) },
     { key: "src", label: t("Why on the list"), w: 22,
-      get: (r) => r.source === "boplats" ? t("Boplats floor plan") : t("Added by you") },
+      get: (r) => r.source === "boplats" ? t("Poseidon property register") : r.source === "manual" ? t("Typed in the table (not on the map)") : t("Added by you") },
+    { key: "register", label: t("Property (register)"), w: 16, get: (r) => r.b.register ?? null,
+      title: t("Poseidon property register, 2025") },
     { key: "edited", label: t("Your changes"), w: 24,
-      get: (r) => Object.keys(r.edits).length ? Object.entries(r.edits).map(([k, v]) => `${k}=${v}`).join("; ") : null,
-      show: (r) => Object.keys(r.edits).length ? <span className="edited-mark">{Object.keys(r.edits).length} {t("changed")}</span> : "" },
-    { key: "lat", label: t("Latitude"), num: true, w: 10, get: (r) => Number(r.id.split(",")[0]), hidden: true },
-    { key: "lon", label: t("Longitude"), num: true, w: 10, get: (r) => Number(r.id.split(",")[1]), hidden: true },
+      get: (r) => { const all = { ...r.edits, ...r.cells }; return Object.keys(all).length ? Object.entries(all).map(([k, v]) => `${k}=${v}`).join("; ") : null; },
+      show: (r) => { const n = Object.keys(r.edits).length + Object.keys(r.cells).length; return n ? <span className="edited-mark">{n} {t("changed")}</span> : ""; } },
+    ...custom.map((c): Col => ({ key: c.key, label: c.label, num: c.num, w: 16, custom: true, get: (r) => r.cells[c.key] ?? null,
+      title: t("Column added in this table") })),
+    { key: "lat", label: t("Latitude"), num: true, w: 10, get: (r) => r.ids.length ? Number(r.id.split(",")[0]) : null, hidden: true },
+    { key: "lon", label: t("Longitude"), num: true, w: 10, get: (r) => r.ids.length ? Number(r.id.split(",")[1]) : null, hidden: true },
   ];
 }
 
-/** Inline editor for one model-input cell. Empty = back to the open-data value. */
+/** Inline editor for one cell. Empty = back to the open-data value. */
 function EditCell({ col, row, onCommit, onCancel }: {
   col: Col; row: Row; onCommit: (v: string) => void; onCancel: () => void;
 }) {
   const [, t] = useLang();
+  if (!col.edit) {
+    const cur0 = row.cells[col.key] ?? col.get(row);
+    return <FreeCell num={!!col.num} cur={cur0 == null ? "" : String(cur0)} onCommit={onCommit} onCancel={onCancel} />;
+  }
+  return <ModelCell col={col} row={row} onCommit={onCommit} onCancel={onCancel} t={t} />;
+}
+
+/** Any other cell: free text, or a number for number columns. */
+function FreeCell({ num, cur, onCommit, onCancel }: { num: boolean; cur: string; onCommit: (v: string) => void; onCancel: () => void }) {
+  const [val, setVal] = useState(cur);
+  const done = useRef(false);
+  const commit = () => { if (!done.current) { done.current = true; onCommit(val); } };
+  return (
+    <input className="field cell-input" type={num ? "number" : "text"} step="any" autoFocus value={val}
+      onChange={(e) => setVal(e.target.value)} onBlur={commit} onFocus={(e) => e.target.select()}
+      onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") { done.current = true; onCancel(); } }} />
+  );
+}
+
+function ModelCell({ col, row, onCommit, onCancel, t }: {
+  col: Col; row: Row; onCommit: (v: string) => void; onCancel: () => void; t: (k: string) => string;
+}) {
   const cur = row.v[col.edit!.field];
   const [val, setVal] = useState(cur == null ? "" : String(cur));
   const done = useRef(false);
@@ -208,12 +237,27 @@ function EditCell({ col, row, onCommit, onCancel }: {
   );
 }
 
-export default function StockTable({ win }: { win?: Win }) {
+/** Inside the Renovation Wizard (step 1): only the wizard's buildings, with its tick boxes. */
+export interface TableEmbed {
+  only: (r: Row) => boolean;
+  isOn: (id: string) => boolean;
+  setOn: (ids: string[], on: boolean) => void;
+}
+
+export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmbed }) {
   const wm = useWM();
   const [, t] = useLang();
   const { sync } = useSync();
-  const cols = useColumns();
-  const { data, err, rows, allBodies, st } = useStock();
+  const { data, err, rows: stockRows, allBodies, st, te, eff } = useStock();
+  const cols = useColumns(eff.cols);
+  // rows typed into the table by hand come after the stock rows
+  // rows typed by hand have no outline, so they never take part in the wizard
+  const rows = useMemo(() => embed ? stockRows.filter(embed.only)
+    : [...stockRows, ...eff.rows.map((m) => manualRow(m.id, eff.cells[m.id] ?? {}))], [stockRows, eff, embed]);
+  const pending = pendingCount(te);
+  const [newCol, setNewCol] = useState<{ label: string; num: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const editableCol = (c: Col, r: Row) => !c.open && (!!c.edit || overridable(c.key) || (r.source === "manual" && c.key in MODEL_COL));
   const { prog, loadingSaved, epcState } = st;
   const [filter, setFilter] = useState(String(win?.props?.filter ?? ""));
   // Opened again from elsewhere (e.g. the 3D map's building card) with a new filter.
@@ -226,6 +270,16 @@ export default function StockTable({ win }: { win?: Win }) {
 
   async function commitEdit(row: Row, col: Col, raw: string) {
     setEditing(null);
+    // typed rows, and every cell that is not an RC input: kept as the cell's value
+    if (!col.edit || row.source === "manual") {
+      const v = raw.trim() === "" ? null : col.num ? Number(raw) : raw.trim();
+      if (v !== null && col.num && !Number.isFinite(v as number)) {
+        await wm.msg({ title: "Error", icon: "error", text: t("Enter a number, or leave the cell empty to use the open-data value.") });
+        return;
+      }
+      setCell(row.id, col.key, v);
+      return;
+    }
     const field = col.edit!.field;
     const next: RowEdits = { ...row.edits };
     const baseV = row.base[field];
@@ -242,12 +296,42 @@ export default function StockTable({ win }: { win?: Win }) {
       if (baseV != null && Math.abs(Number(baseV) - v) < 1e-9) delete next[field]; else next[field] = v;
     }
     if (JSON.stringify(next) === JSON.stringify(row.edits)) return;
-    try {
-      await saveRowEdits(row.id, next);   // the store re-runs RC for this row
-    } catch (e) {
+    setModel(row.id, next);   // this session; EPSM RC re-runs this row straight away
+  }
+
+  async function saveToDb() {
+    const r = await wm.msg({ title: t("Save to database"), icon: "warning", buttons: ["Yes", "No"],
+      text: t("Overwrite the database with the {n} changes from this session? Everyone using the Poseidon planner will see them.", { n: pending }) });
+    if (r !== "Yes") return;
+    setSaving(true);
+    try { await saveSessionToDb(); }
+    catch (e) {
       await wm.msg({ title: "Error", icon: "error",
         text: <>{t("Could not save the change.")}<br /><span className="small muted">{String((e as Error).message)}</span></> });
-    }
+    } finally { setSaving(false); }
+  }
+  async function discard() {
+    const r = await wm.msg({ title: t("Discard changes"), icon: "warning", buttons: ["Yes", "No"],
+      text: t("Throw away the {n} changes made in this session? The table goes back to what is saved in the database.", { n: pending }) });
+    if (r === "Yes") discardSession();
+  }
+  function newRow() {
+    const id = addRow();
+    setFilter(""); setSel(id);
+    setEditing({ row: id, col: "addr" });
+  }
+  function confirmCol() {
+    if (!newCol?.label.trim()) return;
+    addCol(newCol.label.trim(), newCol.num);
+    setNewCol(null);
+  }
+  async function dropCol(c: Col) {
+    const r = await wm.msg({ title: t("Remove column"), icon: "warning", buttons: ["Yes", "No"], text: t("Remove the column \"{c}\" and its values?", { c: c.label }) });
+    if (r === "Yes") removeCol(c.key);
+  }
+  async function dropRow(r0: Row) {
+    const r = await wm.msg({ title: t("Remove row"), icon: "warning", buttons: ["Yes", "No"], text: t("Remove the row \"{c}\"?", { c: r0.b.addr ?? t("new row") }) });
+    if (r === "Yes") removeRow(r0.id);
   }
 
   const shown = useMemo(() => {
@@ -283,9 +367,26 @@ export default function StockTable({ win }: { win?: Win }) {
         <button className="btn default" disabled={!shown.length} onClick={exportXlsx}>
           <span className="row" style={{ gap: 6 }}><PixelIcon name="report" size={16} />{t("Download Excel…")}</span>
         </button>
-        <button className="btn" onClick={() => openApp(wm, "csvimport")}>{t("Import CSV…")}</button>
-        <button className="btn" onClick={() => openApp(wm, "stockmap")}>{t("Open map")}</button>
+        {!embed && <button className="btn" onClick={() => openApp(wm, "csvimport")}>{t("Import CSV…")}</button>}
+        {!embed && <button className="btn" onClick={() => openApp(wm, "stockmap")}>{t("Open map")}</button>}
         <button className="btn" disabled={prog.running || !allBodies.length} onClick={() => rerunAll(allBodies)}>{t("Re-run RC")}</button>
+        <span className="tb-sep" />
+        {!embed && <button className="btn" disabled={!data} onClick={newRow}>{t("Add row")}</button>}
+        {newCol ? (
+          <span className="row" style={{ gap: 4 }}>
+            <input className="field" autoFocus style={{ width: 150 }} placeholder={t("Column name")} value={newCol.label}
+              onChange={(e) => setNewCol({ ...newCol, label: e.target.value })}
+              onKeyDown={(e) => { if (e.key === "Enter") confirmCol(); if (e.key === "Escape") setNewCol(null); }} />
+            <select className="field" value={newCol.num ? "num" : "text"} onChange={(e) => setNewCol({ ...newCol, num: e.target.value === "num" })}>
+              <option value="text">{t("Text")}</option><option value="num">{t("Number")}</option>
+            </select>
+            <button className="btn" disabled={!newCol.label.trim()} onClick={confirmCol}>OK</button>
+            <button className="btn" onClick={() => setNewCol(null)}>{t("Cancel")}</button>
+          </span>
+        ) : <button className="btn" disabled={!data} onClick={() => setNewCol({ label: "", num: false })}>{t("Add column…")}</button>}
+        <span className="tb-sep" />
+        <button className="btn default" disabled={!pending || saving} onClick={saveToDb}>{saving ? t("Saving…") : t("Save to database")}{pending ? ` (${pending})` : ""}</button>
+        <button className="btn" disabled={!pending || saving} onClick={discard}>{t("Discard changes")}</button>
         <span className="grow" />
         <label htmlFor="flt">{t("Filter:")}</label>
         <input id="flt" className="field" style={{ width: 200 }} value={filter} onChange={(e) => setFilter(e.target.value)}
@@ -293,15 +394,16 @@ export default function StockTable({ win }: { win?: Win }) {
       </div>
       <div className="hint small" style={{ margin: "0 4px 4px" }}>
         {lockedHint
-          ? <><b>{lockedHint}</b>: {t("this column is open data and is not an input to the EPSM RC model, so it can't be edited here. Editable columns have a dotted underline: Use, Height, Floors, Footprint and the U-values.")}</>
-          : t("Click a cell with a dotted underline to change it (Use, Height, Floors, Footprint, U-values): those feed the EPSM RC model, and that building is simulated again. Leave a cell empty to go back to the open data.")}
+          ? <><b>{lockedHint}</b>: {t("this column is calculated (EPSM RC results, counts) or opens its own window, so it can't be typed over. Change the inputs instead.")}</>
+          : t("Click any cell to change it; leave it empty to go back to the open data. Changes are kept for this session (orange) and used straight away - Use, Height, Floors, Footprint and the U-values re-run EPSM RC for that building. \"Save to database\" overwrites the database; \"Discard changes\" drops them.")}
         {sync === "unsaved" && <> <b>{t("The list includes changes you have not saved yet on the Poseidon Map.")}</b></>}
         <div style={{ marginTop: 3 }}>
           {t("U-values show what EPSM RC used:")}{" "}
           <span>{t("black = open data (TABULA / certificate)")}</span>{" · "}
           <span className="u-default">{t("orange")}<sup>d</sup> = {t("national default, no data for this building")}</span>{" · "}
           <span className="u-epsm">{t("purple")}<sup>a</sup> = {t("EPSM archetype (2006+)")}</span>{" · "}
-          <span className="edited" style={{ padding: "0 2px" }}>{t("yellow = your value")}</span>
+          <span className="edited" style={{ padding: "0 2px" }}>{t("yellow = your value, saved")}</span>{" · "}
+          <span className="pending" style={{ padding: "0 2px" }}>{t("orange = this session, not saved yet")}</span>
         </div>
       </div>
       {prog.running && (
@@ -320,37 +422,57 @@ export default function StockTable({ win }: { win?: Win }) {
             <thead>
               <tr>
                 <th className="rownum" />
+                {embed && (
+                  <th title={t("Include in the ranking")}>
+                    <input type="checkbox" checked={shown.length > 0 && shown.every((r) => embed.isOn(r.id))}
+                      onChange={(e) => embed.setOn(shown.map((r) => r.id), e.target.checked)} />
+                  </th>
+                )}
                 {visibleCols.map((c) => (
                   <th key={c.key} className={`${c.num ? "num" : ""}${c.key.startsWith("rc_") ? " rc-col" : ""}${c.edit ? " input-col" : ""}`}
                     title={c.title ?? (c.edit ? t("EPSM RC input — click a cell to change it") : undefined)}
                     onClick={() => setSort((s) => ({ key: c.key, asc: s.key === c.key ? !s.asc : true }))}>
                     {c.label}{sort.key === c.key ? (sort.asc ? " ▲" : " ▼") : ""}
+                    {c.custom && <button className="col-x" title={t("Remove column")} onClick={(e) => { e.stopPropagation(); void dropCol(c); }}>×</button>}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {shown.map((r, i) => (
-                <tr key={r.id} className={r.id === sel ? "sel" : ""} onClick={() => setSel(r.id)}>
-                  <td className="rownum">{i + 1}</td>
+                <tr key={r.id} className={r.id === sel ? "sel" : ""} onClick={() => setSel(r.id)}
+                  style={embed && !embed.isOn(r.id) ? { color: "#808080" } : undefined}>
+                  <td className="rownum">{i + 1}{r.source === "manual" && <button className="col-x" title={t("Remove row")} onClick={(e) => { e.stopPropagation(); void dropRow(r); }}>×</button>}</td>
+                  {embed && (
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" checked={embed.isOn(r.id)} onChange={(e) => embed.setOn([r.id], e.target.checked)} />
+                    </td>
+                  )}
                   {visibleCols.map((c) => {
                     const isEditing = editing?.row === r.id && editing.col === c.key;
-                    const changed = c.edit && r.edits[c.edit.field] != null;
+                    const manual = r.source === "manual";
+                    const changed = (c.edit && !manual && r.edits[c.edit.field] != null) || c.key in r.cells;
+                    const pend = isPending(te, r.id, c.key, manual ? undefined : c.edit?.field);
                     const baseV = c.edit ? r.base[c.edit.field] : null;
+                    const canEdit = editableCol(c, r);
                     return (
                       <td key={c.key}
-                        className={[c.num ? "num" : "", c.edit ? "input" : "", changed ? "edited" : "", c.key.startsWith("rc_") ? "rc-col" : ""].join(" ")}
-                        title={changed ? `${t("Your value. Open data:")} ${baseV == null ? "–" : c.key === "use" ? buildingUse(String(baseV)) : baseV}`
+                        className={[c.num ? "num" : "", canEdit ? "input" : "", pend ? "pending" : changed ? "edited" : "", c.key.startsWith("rc_") ? "rc-col" : ""].join(" ")}
+                        title={pend ? t("Changed in this session - not saved to the database yet")
+                          : changed && c.edit ? `${t("Your value. Open data:")} ${baseV == null ? "–" : c.key === "use" ? buildingUse(String(baseV)) : baseV}`
+                          : changed ? t("Your value, saved in the database. Empty the cell to go back to the open data.")
                           : c.cellTitle?.(r) ? c.cellTitle(r)
                           : c.key === "entr" ? entrances(r.b).join(", ")
                           : c.key.startsWith("rc_") && r.rc?.model_address ? `${t("Modelled outline:")} ${r.rc.model_address}` : undefined}
                         onClick={() => {
-                          if (c.open) { setLockedHint(null); c.open(r); }
-                          else if (c.edit) { setLockedHint(null); if (!isEditing) setEditing({ row: r.id, col: c.key }); }
+                          if (c.open && manual) setLockedHint(c.label);
+                          else if (c.open) { setLockedHint(null); c.open(r); }
+                          else if (canEdit) { setLockedHint(null); if (!isEditing) setEditing({ row: r.id, col: c.key }); }
                           else setLockedHint(c.label);
                         }}>
                         {isEditing
                           ? <EditCell col={c} row={r} onCommit={(v) => commitEdit(r, c, v)} onCancel={() => setEditing(null)} />
+                          : manual && c.open ? "–"
                           : c.show ? c.show(r) : (c.get(r) ?? "–")}
                       </td>
                     );
@@ -368,7 +490,7 @@ export default function StockTable({ win }: { win?: Win }) {
           {loadingSaved ? t("Loading saved RC results…")
             : prog.running ? t("Simulating…")
             : prog.failed ? t("Some RC runs failed (marked !)")
-            : !rows.length || rows.some((r) => r.rc == null) ? t("Waiting for EPSM RC…")
+            : !stockRows.length || stockRows.some((r) => r.rc == null) ? t("Waiting for EPSM RC…")
             : t("EPSM RC up to date")}
         </div>
         <div className="fixed" style={{ minWidth: 200 }}>

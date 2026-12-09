@@ -220,10 +220,17 @@ def _epc_details_uncached(addresses: list[str]) -> dict:
 # ── Building Table edits + EPSM RC runs ──────────────────────────────────────
 
 # Table fields the RC model reads (backend/main.py _EDITABLE_MODEL_FIELDS + footprint).
-MODEL_FIELDS = ("floors", "height_m", "building_use", "footprint_m2", "u_wall", "u_window", "u_roof", "u_floor")
+MODEL_FIELDS = ("floors", "height_m", "building_use", "footprint_m2", "u_wall", "u_window", "u_roof", "u_floor",
+                # 2026-12-01: the main planner's Step 3 model-input fields (main._EDITABLE_MODEL_FIELDS)
+                "atemp", "dhw_kwh_m2", "ventilation", "shared_walls", "attic")
+_CHOICE_FIELDS = {"ventilation": {"FTX", "FT", "F", "S"}, "shared_walls": {"on", "off"}, "attic": {"heated", "unheated"}}
 
 # Bump when the stored result's shape changes, so older cache rows are redone.
-RESULT_VERSION = "4"   # 2: + U-values used and their source; 3: floors/height checked against Atemp; 4: + envelope areas
+# 5 (2026-12-01): the main planner's validated method - floors/height/attic/basement
+# rules, shared walls, the declaration's ventilation and completed measures, Göteborg
+# City weather, ISO 13790 thermal mass for homes (main._with_height_fix,
+# _with_epc_details, rc_engine) - instead of this module's own floors/height correction.
+RESULT_VERSION = "5"   # 2: + U-values used and their source; 3: floors/height checked against Atemp; 4: + envelope areas
 
 
 def _clean_edits(edits: dict) -> dict:
@@ -234,6 +241,10 @@ def _clean_edits(edits: dict) -> dict:
             continue
         if k == "building_use":
             out[k] = str(v)[:40]
+        elif k in _CHOICE_FIELDS:
+            if str(v) not in _CHOICE_FIELDS[k]:
+                raise HTTPException(400, f"{k} must be one of {sorted(_CHOICE_FIELDS[k])}")
+            out[k] = str(v)
         else:
             try:
                 fv = float(v)
@@ -347,12 +358,49 @@ def _epw_name() -> str:
     return m.CITY_TO_EPW.get("gothenburg")
 
 
+MAP_FILE = Path(__file__).resolve().parent.parent / "poseidon" / "public" / "data" / "poseidon_map.json"
+_extra_cache: dict = {"mtime": None, "data": {}}
+
+
+def _extra_outlines() -> dict[str, dict]:
+    """Buildings on Poseidon's properties that the planner's building data lacks (Lantmäteriet's
+    outline only - north of 57.80° N, new buildings; `lm: true` in poseidon_map.json, built by
+    tools/poseidon/build_poseidon_map.py from the property register). Keyed by outline id, as the
+    planner's building record the RC model reads, so such a body is simulated as ITSELF - the usual
+    lookup would take the nearest planner outline within 150 m, i.e. another building."""
+    try:
+        mt = MAP_FILE.stat().st_mtime
+    except OSError:
+        return {}
+    if _extra_cache["mtime"] != mt:
+        out = {}
+        for b in json.loads(MAP_FILE.read_text(encoding="utf-8")).get("buildings", []):
+            if not b.get("lm"):
+                continue
+            ring = [list(p) for p in b["poly"]]
+            if ring and ring[0] != ring[-1]:
+                ring.append(ring[0])
+            out[b["id"]] = {
+                "coordinates": [ring], "height": b.get("height"), "floors": b.get("floors"), "year": b.get("year"),
+                "area": b.get("atemp"), "footprint_m2": b.get("footprint"), "energy": b.get("energy"), "eclass": b.get("eclass"),
+                "has_epc": b.get("has_epc"), "use_cat": b.get("use") or "bostad_flerfamilj", "andamal": "Bostad;Flerfamiljshus",
+                "address": b.get("addr"), "all_addresses": b.get("addrs"), "cert_addresses": b.get("addrs"),
+                "tabula_period": b.get("period"), "tabula_u_wall": b.get("u_wall"), "tabula_u_roof": b.get("u_roof"),
+                "tabula_u_win": b.get("u_win"), "source": "lantmateriet",
+            }
+        _extra_cache.update(mtime=mt, data=out)
+    return _extra_cache["data"]
+
+
 def _inputs_key(b: "RcBody", epw_name: str) -> str:
     rec = _clean_recorded(b.recorded_u)
     parts = [_clean_edits(b.edits), _model_token(), epw_name, RESULT_VERSION,
              round(b.atemp) if b.atemp else None]
     if rec:   # only when present, so results cached before history existed stay valid
         parts.append(rec)
+    extra = _extra_outlines().get(b.id)
+    if extra:   # a Lantmäteriet-only outline: its own record decides the result
+        parts.append({k: v for k, v in extra.items() if k != "coordinates"})
     return hashlib.sha1(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
@@ -421,7 +469,7 @@ def _rc_run(req: RcRun) -> dict:
             continue
         try:
             e = _clean_edits(b.edits)
-            building = m._resolve_sim_building("se", "gothenburg", b.lat, b.lon, None)
+            building = m._resolve_sim_building("se", "gothenburg", b.lat, b.lon, dict(_extra_outlines().get(b.id) or {}) or None)
             c_lat, c_lon = m._polygon_centroid(building.get("coordinates") or [])
             # Recorded renovations first, then the table's own values on top (a
             # typed value wins). u_floor is not a Step 2 table field, so it goes
@@ -431,9 +479,16 @@ def _rc_run(req: RcRun) -> dict:
                 rec["floor"] = e["u_floor"]
             building = m._with_recorded_u(building, rec or None)
             building = m._with_user_edits_then_fix(building, e or None, "se", "gothenburg")
+            # Floors, heights, attic and basement now follow the main planner's
+            # validated rules (main._with_height_fix, run inside
+            # _with_user_edits_then_fix above). This module only flags an outline
+            # that cannot be the certificate's building (no E score, "?" in the table).
             geometry = "ok"
             if not (e.get("floors") or e.get("height_m")):   # a value the user typed is the answer
-                building, geometry = _atemp_geometry(building, b.atemp)
+                _, flag = _atemp_geometry(building, b.atemp)
+                geometry = "outline_mismatch" if flag == "outline_mismatch" else (
+                    "floors_from_atemp" if building.get("floors_source") == "certificate_heated_area"
+                    else "height_from_floors" if building.get("height_corrected_from_m") else "ok")
             r = rc_engine.simulate(building, "se", epw, {}, hourly=False)
             inp = r.get("inputs") or {}
             res = {
@@ -453,6 +508,13 @@ def _rc_run(req: RcRun) -> dict:
                 # envelope areas the model used — the quantities measures are costed on
                 "wall_area_m2": inp.get("wall_area_m2"), "window_area_m2": inp.get("window_area_m2"),
                 "roof_area_m2": inp.get("roof_area_m2"),
+                # the main planner's rules that applied (RESULT_VERSION 5)
+                "ventilation": building.get("vent_declared"), "ventilation_source": building.get("vent_source"),
+                "shared_walls": len(building.get("party_wall_midpoints") or []),
+                "terraced": building.get("terraced"), "heated_basement": bool(building.get("heated_basement")),
+                "floors_source": building.get("floors_source"),
+                "height_note": building.get("height_corrected_reason"), "outline_height_m": building.get("height_corrected_from_m"),
+                "declared_measures": building.get("declared_measures"),
             }
         except HTTPException as exc:
             res = {"error": str(exc.detail)}
@@ -605,6 +667,23 @@ async def get_setting(key: str):
 @router.put("/settings/{key}")
 async def put_setting(key: str, body: AnyValue):
     return {"key": key, "value": await run_in_threadpool(_settings_put, key, body.value)}
+
+
+@router.get("/wikells-products")
+async def get_wikells_products():
+    """Wikells material register 2026 as layer products (backend/wikells_layers.py, same as the
+    main planner's Step 4 and Framtiden): families with the thicknesses Wikells sells, each with
+    construction cost, material price, labour time and kg CO2e per m². The licensed register
+    itself (data/wikells/, git-ignored) never leaves the server."""
+    from backend.wikells_layers import wikells_products
+    return await run_in_threadpool(wikells_products)
+
+
+@router.get("/wikells-layer-prices")
+async def get_wikells_layer_prices():
+    """Per library material (render, cladding, wind barrier …), the Wikells articles by thickness."""
+    from backend.wikells_layers import layer_prices
+    return await run_in_threadpool(layer_prices)
 
 
 @router.get("/building-edits")
