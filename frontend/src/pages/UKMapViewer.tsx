@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useWizardStore } from "../store/wizard";
 import { ukViewerCityId } from "../config/countryNav";
+import { withBase } from "../utils/basePath";
 
 export default function UKMapViewer() {
   const city = useWizardStore((s) => s.project.city);
@@ -17,7 +18,7 @@ export default function UKMapViewer() {
     <div style={{ height: "calc(100vh - 128px)", minHeight: 520 }}>
       <iframe
         key={viewerUrl}
-        src={viewerUrl}
+        src={withBase(viewerUrl)}
         title="United Kingdom 3D Viewer"
         style={{
           width: "100%",

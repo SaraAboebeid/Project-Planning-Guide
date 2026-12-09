@@ -36,6 +36,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from tools.idf.generate_idf import build_shoebox_idf
 from backend import simdb
 from backend import accounts
+from backend import paths as _app_paths
 from backend import pv_optimizer
 from backend import staged_plan
 
@@ -673,7 +674,10 @@ def _district_coverage(city: str, cc: str) -> dict:
             "geometry": {"type": "MultiPolygon", "coordinates": polys}}
 
 
-_OSM_ADDR_FILE = PROJECT_ROOT / "data" / "osm_address_cache.json"
+# Read the server's copy (APP_DATA_DIR) when it exists, else the one shipped in data/;
+# writes go to APP_DATA_DIR so the clone is never modified (backend/paths.py).
+_OSM_ADDR_FILE = _app_paths.seeded("osm_address_cache.json")
+_OSM_ADDR_OUT = _app_paths.app_data("osm_address_cache.json")
 _OSM_ADDR_CACHE: dict | None = None
 _OSM_ADDR_LOCK = __import__("threading").Lock()
 _OSM_ADDR_LAST = 0.0
@@ -721,8 +725,8 @@ def osm_address(lat: float = Query(...), lon: float = Query(...)):
                "exact": bool(house), "postcode": a.get("postcode")}
         _OSM_ADDR_CACHE[key] = out
         try:
-            _OSM_ADDR_FILE.parent.mkdir(parents=True, exist_ok=True)
-            _OSM_ADDR_FILE.write_text(json.dumps(_OSM_ADDR_CACHE, ensure_ascii=False), encoding="utf-8")
+            _OSM_ADDR_OUT.parent.mkdir(parents=True, exist_ok=True)
+            _OSM_ADDR_OUT.write_text(json.dumps(_OSM_ADDR_CACHE, ensure_ascii=False), encoding="utf-8")
         except Exception:
             pass
         return out
@@ -3463,12 +3467,13 @@ async def facade_defects(req: FacadeDefectRequest):
 # ── WWR database (JSON file, grows over time) ────────────────────────────────
 import datetime
 
-WWR_DB_PATH = PROJECT_ROOT / "data" / "wwr_database.json"
+WWR_DB_PATH = _app_paths.app_data("wwr_database.json")   # APP_DATA_DIR (backend/paths.py)
 
 def _load_wwr_db() -> list:
-    if WWR_DB_PATH.exists():
+    src = _app_paths.seeded("wwr_database.json")   # the shipped copy until the server has its own
+    if src.exists():
         try:
-            return json.loads(WWR_DB_PATH.read_text(encoding="utf-8"))
+            return json.loads(src.read_text(encoding="utf-8"))
         except Exception:
             return []
     return []
@@ -3546,7 +3551,7 @@ async def get_wwr_database():
 
 # ── PVGIS database (JSON file, grows over time) ──────────────────────────────
 
-PVGIS_DB_PATH = PROJECT_ROOT / "data" / "pvgis_database.json"
+PVGIS_DB_PATH = _app_paths.app_data("pvgis_database.json")   # APP_DATA_DIR (backend/paths.py)
 
 def _load_pvgis_db() -> list:
     if PVGIS_DB_PATH.exists():
@@ -7309,7 +7314,7 @@ async def facade_detect(request: Request, threshold: float = 0.5, tiles: int = 0
 # a small per-building summary). So the annotated JPEG is written here and the
 # store keeps nothing but the id.
 
-FACADE_IMAGE_DIR = Path(__file__).resolve().parents[1] / "data" / "facade_images"
+FACADE_IMAGE_DIR = _app_paths.app_data("facade_images")   # uploads: APP_DATA_DIR (backend/paths.py)
 _FACADE_ID_RE = _re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _MAX_FACADE_IMAGE_BYTES = 8 * 1024 * 1024
 

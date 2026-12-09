@@ -42,6 +42,26 @@ nginx serves the pre-built SPA + viewer and proxies `/api` to the backend, all
 on the single port 8080. Stop with
 `docker compose -f docker-compose.prod.yml down`.
 
+### Serving from a subfolder (`BASE_PATH`)
+For `https://server.example.se/renovation-planner/` set `BASE_PATH=/renovation-planner`
+in `.env` and rebuild (`up --build`): it is built into the web image (Vite `base`,
+router basename). API and data requests get the subfolder automatically
+(`frontend/src/utils/basePath.ts`, `frontend/public/base-path.js` for the 3D viewer
+pages). nginx accepts requests with or without the subfolder, so it works whether
+the reverse proxy strips it or passes it through (`docker/nginx-base-path.sh`).
+Also put the subfolder in `APP_BASE_URL`, which the sign-in email links to.
+
+### Keeping the data outside the clone (`APP_DATA_DIR`)
+`data/` holds data that ships with the code (tracked in git) **and** files the
+running app writes: accounts and saved projects, simulation results, uploaded
+photos (full list: `APP_FILES` in `backend/paths.py`). Set `APP_DATA_DIR` in `.env`
+to a folder outside the clone (e.g. `/srv/renovation-planner-data`); the backend
+container mounts it at `/app-data` and writes only there, so new versions
+installed side by side share it and a fresh clone never starts empty. Move the
+existing files once, with the app stopped:
+`python scripts/copy_app_data.py /srv/renovation-planner-data`.
+Don't replace `data/` itself with a link: git would see its tracked files as deleted.
+
 ## How it works
 - **backend** — FastAPI/uvicorn (`docker/Dockerfile.backend`). Deps are baked;
   code + data are bind-mounted from the project folder.

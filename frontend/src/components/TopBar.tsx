@@ -19,6 +19,7 @@ import SettingsModal from "./SettingsModal";
 import { useAuth, initialsOf } from "../store/auth";
 import { RETURN_KEY } from "../pages/Login";
 import { LOGIN_ENABLED } from "../config/features";
+import { withBase } from "../utils/basePath";
 
 /** Distance from the window's right edge to the right edge of the home-page
  *  tabs: bar padding (20) + gap (12) + avatar block (4 margin + 28 + 6 + 12).
@@ -273,9 +274,9 @@ export default function TopBar({
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
-        <BrandMark src="/CTH_new_logo_white.png" label="Chalmers" />
+        <BrandMark src={withBase("/CTH_new_logo_white.png")} label="Chalmers" />
         <span style={{ width: 1, height: 20, background: "rgba(255,255,255,0.15)" }} />
-        <BrandMark src="/CNL_new_logo_white.png" label="Chalmers Next Labs" />
+        <BrandMark src={withBase("/CNL_new_logo_white.png")} label="Chalmers Next Labs" />
         <span style={{ width: 1, height: 16, background: "rgba(255,255,255,0.15)" }} />
         {/* Product name + mark. The text folds away on narrower screens so the
             tabs and the country/city pills keep their room. */}

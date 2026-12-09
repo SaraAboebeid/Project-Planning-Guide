@@ -38,6 +38,7 @@ import { api } from "../api/client";
 import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
 import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerShadow from "leaflet/dist/images/marker-shadow.png";
+import { withBase } from "../utils/basePath";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -1175,7 +1176,7 @@ export default function LocationMap({
                 </p>
                 <div className="mt-2 text-[11.5px] text-white/60 rounded-md border border-white/10 bg-[#0d1117] p-2.5 leading-relaxed">
                   <div className="flex items-center gap-2"><b className="text-white/75">{t("Example:")}</b>
-                    <a href="/examples/building_list_example.csv" download className="ml-auto text-[#CCBEDD] underline underline-offset-2">{t("Download example CSV")}</a></div>
+                    <a href={withBase("/examples/building_list_example.csv")} download className="ml-auto text-[#CCBEDD] underline underline-offset-2">{t("Download example CSV")}</a></div>
                   {/* A string, not JSX text: JSX folds the line breaks into spaces. */}
                   <div className="mt-1 font-mono text-[11px] text-emerald-300/90 whitespace-pre overflow-x-auto">{"Address,City\nTunnlandsgatan 13,Göteborg\nAdventsvägen 29,Göteborg\nMandolingatan 20,Göteborg\nJÄRNBROTT 155:1,Göteborg"}</div>
                   <ul className="mt-2 list-disc pl-4 space-y-0.5">

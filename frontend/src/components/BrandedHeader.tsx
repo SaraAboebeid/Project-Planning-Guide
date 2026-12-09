@@ -1,3 +1,4 @@
+import { withBase } from "../utils/basePath";
 export default function BrandedHeader() {
   return (
     <header className="bg-gradient-to-r from-[var(--brand-dark)] via-[var(--brand-deep)] to-[#50386c] shadow-md">
@@ -5,13 +6,13 @@ export default function BrandedHeader() {
         {/* Left — Logos */}
         <div className="flex items-center gap-4">
           <img
-            src="/CTH_new_logo_white.png"
+            src={withBase("/CTH_new_logo_white.png")}
             alt="Chalmers University of Technology"
             className="brand-logo h-16 opacity-90"
           />
           <span className="w-px h-6 bg-white/25" />
           <img
-            src="/CNL_new_logo_white.png"
+            src={withBase("/CNL_new_logo_white.png")}
             alt="Chalmers Next Labs"
             className="brand-logo h-16 opacity-90"
           />

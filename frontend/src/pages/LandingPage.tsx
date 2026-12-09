@@ -6,6 +6,7 @@ import { COUNTRIES, CITY_COORDS, countryCodeFromName, defaultCityFor, cityEnable
 import ChatWidget from "../components/ChatWidget";
 import { WorkspaceCard, type PlanningPipeline } from "../components/WorkspacePanel";
 import { useT } from "../i18n";
+import { withBase } from "../utils/basePath";
 
 /* Housing-company interfaces on the landing page (2026-12-01, user request).
    Poseidon's app runs separately (Poseidon_planner branch, poseidon/, Vite :5174
@@ -303,7 +304,7 @@ export default function LandingPage() {
               (key forces a reload so the camera actually moves on change) */}
           <iframe
             key={`${selectedCountry}:${selectedCity}`}
-            src={bgUrlFor(selectedCountry, selectedCity)}
+            src={withBase(bgUrlFor(selectedCountry, selectedCity))}
             className="absolute inset-0 w-full h-full border-0 pointer-events-none"
             title={t("{place} 3D View", { place: t(selectedCity || country.name) })}
           />
@@ -378,7 +379,7 @@ export default function LandingPage() {
                      title={t("Open the {name} interface in a new tab", { name: o.name })}
                      className="theme-preserve flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-white border whitespace-nowrap transition hover:brightness-110"
                      style={{ background: o.color, borderColor: "rgba(255,255,255,0.25)" }}>
-                    {o.logo && <img src={o.logo} alt="" className="brand-logo h-5 w-auto" />}
+                    {o.logo && <img src={withBase(o.logo)} alt="" className="brand-logo h-5 w-auto" />}
                     {o.name}
                     <span aria-hidden className="text-white/70">↗</span>
                   </a>

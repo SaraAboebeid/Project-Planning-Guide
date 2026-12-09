@@ -5,7 +5,8 @@ Sign-in is passwordless: the user types an email from an allowed organisation,
 gets a one-time link (15 min), and opening it starts a 30-day session held in
 an HttpOnly cookie. Each account sees only its own saved projects.
 
-Storage is a separate SQLite file, data/accounts.sqlite3 (git-ignored: it holds
+Storage is a separate SQLite file, accounts.sqlite3 in APP_DATA_DIR (default data/;
+see backend/paths.py — git-ignored: it holds
 email addresses and project contents such as building owners). Tokens are
 stored only as SHA-256 hashes, so a copy of the database cannot be used to
 sign in.
@@ -16,13 +17,15 @@ Settings (.env):
                         whole organisations, only the listed people)
   AUTH_ALLOWED_EMAILS   comma-separated individual addresses that may sign in
                         whatever their domain (2026-12-03)
-  data/allowed_emails.txt  the same, one address per line ("#" starts a comment);
+  allowed_emails.txt    (in APP_DATA_DIR) the same, one address per line ("#" starts a comment);
                         read on every check, so people can be added or removed on
                         the server without a restart
   AUTH_REQUIRED         1 = the whole planner (pages, maps, data, API) needs a
                         signed-in, allowed account - for the hosted server. Off by
                         default: only saved projects need signing in.
-  APP_BASE_URL          where the sign-in link points, e.g. https://planner.example.se
+  APP_BASE_URL          where the sign-in link points, e.g. https://planner.example.se,
+                        including the subfolder when served from one
+                        (https://server.example.se/renovation-planner)
                         (default: the requesting localhost origin, for development)
   SMTP_HOST / SMTP_USER / SMTP_PASSWORD / SMTP_PORT / SMTP_FROM / SMTP_TLS
                         same names as boplats_notify.py. Without SMTP_HOST the link
@@ -51,7 +54,9 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-DB_PATH = Path(__file__).resolve().parents[1] / "data" / "accounts.sqlite3"
+from backend.paths import app_data
+
+DB_PATH = app_data("accounts.sqlite3")
 
 DEFAULT_DOMAINS = "chalmers.se,framtiden.se,poseidon.goteborg.se,nacka.se,chalmersnextlabs.se,hsb.se"
 LINK_TTL_S = 15 * 60
@@ -125,7 +130,7 @@ def _hash(token: str) -> str:
 _EMAIL_RE = re.compile(r"^[^@\s]+@([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)$")
 
 
-ALLOWED_EMAILS_FILE = Path(__file__).resolve().parents[1] / "data" / "allowed_emails.txt"
+ALLOWED_EMAILS_FILE = app_data("allowed_emails.txt")
 
 
 def allowed_domains() -> list[str]:

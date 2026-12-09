@@ -1,6 +1,7 @@
 import { Map, ExternalLink, Layers, Zap, Calendar, Building2 } from "lucide-react";
 import { useWizardStore } from "../../store/wizard";
 import { seCityId } from "../../config/countryNav";
+import { withBase } from "../../utils/basePath";
 
 export default function BuildingMapPanel() {
   const buildingPoints = useWizardStore((s) => s.project.buildingPoints);
@@ -36,7 +37,7 @@ export default function BuildingMapPanel() {
           </div>
         </div>
         <a
-          href={cesiumUrl}
+          href={withBase(cesiumUrl)}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-navy text-white text-xs font-semibold hover:bg-navy-dark transition-colors shadow-sm flex-shrink-0"

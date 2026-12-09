@@ -22,6 +22,7 @@ import {
   ChevronUp, ChevronDown,
   Download, Upload, Plus, Pencil, MapPin, Building2, Loader2, Layers, Globe2, Database, Info,
 } from "lucide-react";
+import { withBase } from "../utils/basePath";
 
 /** Where the Swedish EPC (energideklaration) columns come from — behind the ⓘ
  *  on their headers. Field names are Boverket's register columns. */
@@ -1668,7 +1669,7 @@ function BboxDataBanner({
             </>
           )}
           <a
-            href={viewer3dUrl}
+            href={withBase(viewer3dUrl)}
             target="_blank" rel="noopener noreferrer"
             title={selected.size > 0
               ? (selected.size === 1 ? t("Open the 3D viewer on the {n} selected building", { n: selected.size }) : t("Open the 3D viewer on the {n} selected buildings", { n: selected.size }))
@@ -2567,7 +2568,7 @@ function BuildingDataBanner({
 
       {/* 3D Inspector link */}
       <div className="px-3 pb-3">
-        <a href={viewerUrl} target="_blank" rel="noopener noreferrer"
+        <a href={withBase(viewerUrl)} target="_blank" rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 text-[12px] font-medium text-purple-400 hover:text-purple-300 underline underline-offset-2">
           📷 {isUK ? t("Open UK 3D viewer") : isBE ? t("Open {city} 3D viewer", { city: projectCity === "Liège" ? "Liège" : "Brussels" }) : t("Open Gothenburg 3D")} →
         </a>

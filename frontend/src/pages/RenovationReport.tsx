@@ -31,6 +31,7 @@ import PeakDemandPanel, { fetchPeaks, whenLabel, type PeakResponse } from "../co
 import { sizePvWithDefaults } from "../components/PvOptimizerPanel";
 import { seCityId } from "../config/countryNav";
 import { ASSUMPTIONS } from "../config/optimizationAssumptions";
+import { BASE, withBase } from "../utils/basePath";
 
 /* Facade labels for the report. Kept here rather than imported from the Step 2
    panel so the report has no dependency on that component's UI internals. */
@@ -907,7 +908,7 @@ export default function RenovationReport() {
     const sek = (n: number) => isUK ? fmtGBP(n) : Math.round(n).toLocaleString(numLocale) + " SEK";
     // Absolute origin so the logos resolve from the Blob-URL document (relative
     // paths there point at the blob, not the app). Logos are white → dark banner.
-    const origin = window.location.origin;
+    const origin = window.location.origin + BASE;   // + the subfolder when served from one
 
     /* ── Facade condition (Step 2) ─────────────────────────────────────────
        Annotated photos live on the backend (/api/facade-image/<id>) because the
@@ -1567,7 +1568,7 @@ export default function RenovationReport() {
               ))}
             </span>
           </div>
-          <img src={siteMapUrl} alt={t("Top view of the analysed buildings")}
+          <img src={withBase(siteMapUrl)} alt={t("Top view of the analysed buildings")}
             style={{ display: "block", width: "100%", height: "auto", borderRadius: 6, border: "1px solid rgba(255,255,255,0.08)" }} />
           <p style={{ fontSize: 12, color: "rgba(255,255,255,0.45)", margin: "8px 0 0" }}>{siteCaption}</p>
         </Card>
@@ -1656,7 +1657,7 @@ export default function RenovationReport() {
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10 }}>
                   {(sum.photos ?? []).map((ph) => (
                     <div key={ph.id} style={{ borderRadius: 5, overflow: "hidden", border: "1px solid rgba(255,255,255,0.1)", background: "rgba(255,255,255,0.02)" }}>
-                      <img src={ph.url} alt={t("{side} facade of {building}", { side: t(FACADE_LABELS[ph.orientation]), building: sum.label || key })}
+                      <img src={withBase(ph.url)} alt={t("{side} facade of {building}", { side: t(FACADE_LABELS[ph.orientation]), building: sum.label || key })}
                            style={{ display: "block", width: "100%", height: "auto" }} />
                       <div style={{ padding: "6px 9px" }}>
                         <div style={{ fontSize: 12, fontWeight: 600, color: "rgba(255,255,255,0.8)" }}>

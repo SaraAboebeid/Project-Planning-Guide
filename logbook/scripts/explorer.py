@@ -393,8 +393,20 @@ def epc_explorer() -> None:
 # Housing market (Booli sales, Boplats rentals)
 # ═════════════════════════════════════════════════════════════════════════════
 
+def _repo_or_app_data(rel: str) -> Path:
+    """data/<file> written by the running app lives in APP_DATA_DIR when that is set
+    (backend/paths.py); everything else is in the repository."""
+    import os
+    app = (os.getenv("APP_DATA_DIR") or "").strip()
+    if app and rel.startswith("data/"):
+        p = Path(app).expanduser() / rel[len("data/"):]
+        if p.exists():
+            return p
+    return REPO_ROOT / rel
+
+
 def _sqlite(rel: str, sql: str) -> pd.DataFrame:
-    con = sqlite3.connect(f"file:{(REPO_ROOT / rel).as_posix()}?mode=ro", uri=True)
+    con = sqlite3.connect(f"file:{_repo_or_app_data(rel).as_posix()}?mode=ro", uri=True)
     try:
         return pd.read_sql_query(sql, con)
     finally:
@@ -597,7 +609,7 @@ def _sims() -> pd.DataFrame:
 
 
 def sims_explorer(country: str) -> None:
-    if not (REPO_ROOT / SIM_DB).exists():
+    if not _repo_or_app_data(SIM_DB).exists():
         st.warning(f"`{SIM_DB}` is not on this computer.")
         return
     source_line(SIM_DB, note="every EnergyPlus run the tool has sent to EPSM, with its results; "

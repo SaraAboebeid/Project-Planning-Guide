@@ -14,6 +14,7 @@ import {
 } from "recharts";
 
 import { getDeliverableSections, CROSS_CUTTING } from "../config/deliverables";
+import { withBase } from "../utils/basePath";
 
 /* ─── timeline constants ────────────────────────────────────────── */
 const EFFORT_BASE: Record<string, number> = {
@@ -220,7 +221,7 @@ export default function ResultsBudget() {
           </p>
         </div>
         <a
-          href="/reports"
+          href={withBase("/reports")}
           className="flex items-center gap-1.5 text-xs font-semibold text-[#2FB477] hover:underline mt-1 whitespace-nowrap"
         >
           View sample reports →

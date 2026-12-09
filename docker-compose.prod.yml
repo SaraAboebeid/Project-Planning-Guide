@@ -45,6 +45,10 @@ services:
       - path: .env          # optional — missing keys just disable their feature
         required: false
     environment:
+      # Data the app writes (accounts, saved projects, simulation results, uploads):
+      # the host folder APP_DATA_DIR from .env is mounted here (default: ./data).
+      # See backend/paths.py and scripts/copy_app_data.py.
+      APP_DATA_DIR: "/app-data"
       EPSM_BASE_URL: "http://host.docker.internal:8010"
       # The detector runs on the HOST (port 8021 - 8020 is taken by another
       # project's server here). Inside this container "localhost" is the container
@@ -62,6 +66,7 @@ services:
       # data/, assets/) and writes to data/ (sim DB, saves), so the whole project
       # is mounted — same model as the dev stack, just without --reload.
       - ./:/app
+      - ${APP_DATA_DIR:-./data}:/app-data
     expose:
       - "8000"                          # internal only — nginx reaches it, host doesn't need it
 
@@ -69,7 +74,11 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.web
+      args:
+        BASE_PATH: ${BASE_PATH:-}      # subfolder, e.g. /renovation-planner (rebuild after changing)
     image: ppg-web:${FRONTEND_VERSION:-prod}
+    environment:
+      BASE_PATH: ${BASE_PATH:-}        # nginx accepts requests with or without the subfolder
     container_name: renovation-planner-web
     restart: unless-stopped
     ports:

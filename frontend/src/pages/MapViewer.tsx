@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useWizardStore } from "../store/wizard";
 import { seCityId } from "../config/countryNav";
+import { withBase } from "../utils/basePath";
 
 export default function MapViewer() {
   // The Swedish viewer serves several cities (?city=); open the project's own.
@@ -12,7 +13,7 @@ export default function MapViewer() {
     <div style={{ height: "calc(100vh - 128px)", minHeight: 520 }}>
       <iframe
         key={viewerUrl}
-        src={viewerUrl}
+        src={withBase(viewerUrl)}
         title="Gothenburg 3D Viewer"
         style={{
           width: "100%",

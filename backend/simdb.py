@@ -30,7 +30,9 @@ from math import radians, sin, cos, asin, sqrt
 from pathlib import Path
 from typing import Any, Optional
 
-DB_PATH = Path(__file__).resolve().parents[1] / "data" / "simulation_database.sqlite3"
+from backend.paths import app_data
+
+DB_PATH = app_data("simulation_database.sqlite3")   # APP_DATA_DIR, see backend/paths.py
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS simulations (

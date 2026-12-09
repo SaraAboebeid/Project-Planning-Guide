@@ -4,6 +4,7 @@
    One invisible frame hosts public/facade_capture.html for the whole session;
    captures go through it one at a time (it has a single camera). Same origin, so
    the planner calls the page's captureWall() directly. */
+import { withBase } from "./basePath";
 
 type CaptureFn = (w: { lat: number; lon: number; normalDeg: number; widthM: number; heightM: number }) => Promise<string | null>;
 
@@ -15,7 +16,7 @@ function capturePage(): Promise<CaptureFn | null> {
   if (loaded) return loaded;
   loaded = new Promise((resolve) => {
     frame = document.createElement("iframe");
-    frame.src = "/facade_capture.html";
+    frame.src = withBase("/facade_capture.html");
     frame.title = "3D city model capture";
     frame.setAttribute("aria-hidden", "true");
     frame.tabIndex = -1;
