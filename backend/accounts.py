@@ -24,9 +24,11 @@ Settings (.env):
                         default: only saved projects need signing in.
   APP_BASE_URL          where the sign-in link points, e.g. https://planner.example.se
                         (default: the requesting localhost origin, for development)
-  SMTP_HOST / SMTP_USER / SMTP_PASSWORD / SMTP_PORT / SMTP_FROM
-                        same names as boplats_notify.py. Without them the link is
-                        printed to the backend log instead of emailed.
+  SMTP_HOST / SMTP_USER / SMTP_PASSWORD / SMTP_PORT / SMTP_FROM / SMTP_TLS
+                        same names as boplats_notify.py. Without SMTP_HOST the link
+                        is printed to the backend log instead of emailed. User and
+                        password are optional (a relay such as the host's Postfix
+                        on port 25 needs none; then SMTP_FROM is required).
 """
 
 from __future__ import annotations
@@ -196,12 +198,33 @@ def _base_url(request: Request) -> str:
 
 
 def _smtp_settings() -> Optional[dict]:
-    host, user, pw = os.getenv("SMTP_HOST"), os.getenv("SMTP_USER"), os.getenv("SMTP_PASSWORD")
-    if not (host and user and pw):
+    """Mail settings, or None (= print the link to the log) when sending can't work.
+
+    Two kinds of server are supported:
+      - a mail account: SMTP_USER + SMTP_PASSWORD, port 587 (STARTTLS) or 465 (SSL);
+      - a relay that needs no login, e.g. the host's Postfix forwarding to
+        mail.chalmers.se on port 25: leave SMTP_USER/SMTP_PASSWORD empty and set SMTP_FROM.
+    SMTP_TLS = starttls | ssl | none overrides the encryption picked from the port
+    (465 -> ssl, 25 -> none, anything else -> starttls).
+    """
+    host = (os.getenv("SMTP_HOST") or "").strip()
+    user = (os.getenv("SMTP_USER") or "").strip()
+    pw = os.getenv("SMTP_PASSWORD") or ""
+    if not host:
         return None
-    return {"host": host, "user": user, "pw": pw,
-            "port": int(os.getenv("SMTP_PORT", "587") or "587"),
-            "sender": os.getenv("SMTP_FROM") or user}
+    if bool(user) != bool(pw):
+        print("[auth] SMTP_USER and SMTP_PASSWORD must both be set or both be empty — not sending email", flush=True)
+        return None
+    sender = (os.getenv("SMTP_FROM") or "").strip() or user
+    if not sender:
+        print("[auth] SMTP_FROM is required when SMTP_USER is empty — not sending email", flush=True)
+        return None
+    port = int(os.getenv("SMTP_PORT", "587") or "587")
+    tls = (os.getenv("SMTP_TLS") or "").strip().lower() or {465: "ssl", 25: "none"}.get(port, "starttls")
+    if tls not in ("starttls", "ssl", "none"):
+        print(f"[auth] SMTP_TLS={tls!r} is not starttls, ssl or none — not sending email", flush=True)
+        return None
+    return {"host": host, "user": user, "pw": pw, "port": port, "tls": tls, "sender": sender}
 
 
 def _send_link(email: str, link: str) -> str:
@@ -220,15 +243,16 @@ def _send_link(email: str, link: str) -> str:
         "If you didn't ask to sign in, you can ignore this email.\n"
     )
     ctx = ssl.create_default_context()
-    if cfg["port"] == 465:
-        with smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=30, context=ctx) as s:
-            s.login(cfg["user"], cfg["pw"])
-            s.send_message(msg)
+    if cfg["tls"] == "ssl":
+        s = smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=30, context=ctx)
     else:
-        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=30) as s:
+        s = smtplib.SMTP(cfg["host"], cfg["port"], timeout=30)
+    with s:
+        if cfg["tls"] == "starttls":
             s.starttls(context=ctx)
+        if cfg["user"]:                 # no login for a relay (e.g. the host's Postfix)
             s.login(cfg["user"], cfg["pw"])
-            s.send_message(msg)
+        s.send_message(msg)
     return "email"
 
 

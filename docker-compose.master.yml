@@ -1,0 +1,17 @@
+# The whole hosted server with one command:
+#   docker compose -f docker-compose.master.yml up --build -d
+#   docker compose -f docker-compose.master.yml down
+#
+#   - docker-compose.prod.yml  the planner (nginx on :8080 + the backend)
+#   - docker-compose.smtp.yml  sign-in emails through the host's Postfix
+#                              (one-time server setup: see that file)
+#   - docker-compose.epsm.yml  the EPSM energy-simulation service
+#
+# Without the Postfix setup (e.g. on a laptop) use docker-compose.prod.yml on its own.
+
+name: renovation-planner
+include:
+  - path:
+      - docker-compose.prod.yml
+      - docker-compose.smtp.yml
+  - docker-compose.epsm.yml

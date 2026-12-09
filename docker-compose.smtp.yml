@@ -1,0 +1,32 @@
+# Send the sign-in emails through the SERVER's own Postfix (which relays to
+# mail.chalmers.se on port 25, no login). Only for the hosted server: it is
+# merged on top of docker-compose.prod.yml by docker-compose.master.yml, so
+# docker-compose.prod.yml on its own still runs on any machine.
+#
+# One-time setup on the server (see also .env.example):
+#   1. a Docker network with a fixed address range:
+#        docker network create --driver bridge \
+#          --subnet 172.22.0.0/16 --gateway 172.22.0.1 \
+#          --opt com.docker.network.bridge.name=br-smtp smtp_net
+#   2. let Postfix accept mail from it - add the subnet to mynetworks in
+#      /etc/postfix/main.cf, e.g.
+#        mynetworks = 127.0.0.0/8 [::ffff:127.0.0.0]/104 [::1]/128 172.22.0.0/16
+#      then: systemctl restart postfix
+#   3. in .env: SMTP_HOST (e.g. mail.chalmers.se), SMTP_PORT=25, SMTP_FROM,
+#      HOST_GATEWAY=172.22.0.1, SMTP_USER/SMTP_PASSWORD empty.
+#
+# Inside the container SMTP_HOST is pointed at the host (HOST_GATEWAY), so the
+# mail goes to the host's Postfix, which forwards it.
+
+services:
+  backend:
+    extra_hosts:
+      # added to prod.yml's host.docker.internal entry (still needed for EPSM and the façade detector)
+      - "${SMTP_HOST:?set SMTP_HOST in .env}:${HOST_GATEWAY:?set HOST_GATEWAY in .env, e.g. 172.22.0.1}"
+    networks:
+      - default
+      - smtp_net
+
+networks:
+  smtp_net:
+    external: true
