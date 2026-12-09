@@ -89,7 +89,7 @@ export default function StockMap() {
       const p = L.polygon(b.poly.map(([lon, lat]) => [lat, lon] as [number, number]), { ...STYLE[s], renderer });
       p.on("click", () => {
         if (drawRef.current) return;          // the map's own click adds the corner
-        if (quickRef.current) toggle(b);
+        if (quickRef.current) toggle(b);   // register buildings only; others can't be added
         else if (isPos(statusOf(b))) toggleSelected(b.id);
         setSel(b);
       });
@@ -232,7 +232,7 @@ export default function StockMap() {
           <input type="checkbox" checked={showOthers} onChange={(e) => setShowOthers(e.target.checked)} />
           {t("Show other apartment blocks")}
         </label>
-        <label className="row" style={{ gap: 4 }} title={t("Each click marks or unmarks a building as Poseidon")}>
+        <label className="row" style={{ gap: 4 }} title={t("Each click takes a Poseidon building off the list or puts it back")}>
           <input type="checkbox" checked={quick} onChange={(e) => setQuick(e.target.checked)} />
           {t("Quick select")}
         </label>
@@ -306,14 +306,13 @@ export default function StockMap() {
                   </>}
                   {selStatus === "added" && t("Poseidon: added by you")}
                   {selStatus === "removed" && t("Taken off the list by you (it is on the register)")}
-                  {selStatus === "other" && t("Not marked as Poseidon")}
+                  {selStatus === "other" && t("Not on Poseidon's property register")}
                 </div>
-                <button className="btn" onClick={() => toggle(sel)}>
-                  {selStatus === "boplats" ? t("Not Poseidon")
-                    : selStatus === "removed" ? t("Undo removal")
-                    : selStatus === "added" ? t("Remove from Poseidon")
-                    : t("Mark as Poseidon")}
-                </button>
+                {selStatus !== "other" && (
+                  <button className="btn" onClick={() => toggle(sel)}>
+                    {selStatus === "boplats" ? t("Not Poseidon") : t("Undo removal")}
+                  </button>
+                )}
               </div>
             )}
           </fieldset>
@@ -325,7 +324,7 @@ export default function StockMap() {
       </div>
       <div className="status-bar">
         <div className="fixed">{counts ? `${counts.boplats + counts.added} ${t("Poseidon buildings")}` : "…"}</div>
-        <div>{counts ? `${counts.boplats} ${t("from the property register")} · ${counts.added} ${t("added by you")} · ${counts.removed} ${t("taken off")} · ${nPicked} ${t("selected")}` : ""}</div>
+        <div>{counts ? `${counts.boplats} ${t("from the property register")} · ${counts.removed} ${t("taken off")} · ${nPicked} ${t("selected")}` : ""}</div>
         <div className="fixed" style={{ minWidth: 170, color: sync === "unsaved" || sync === "offline" ? "var(--bad)" : undefined }}>
           {sync === "unsaved" ? "● " : ""}{syncText}
         </div>

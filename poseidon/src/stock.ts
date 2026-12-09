@@ -95,30 +95,31 @@ function setSaved(s: Edits) {
 
 export type Status = "boplats" | "added" | "removed" | "other";
 
+/* Only buildings on Poseidon's property register (b.poseidon) count as Poseidon's.
+   Buildings added by hand before the register was used (saved "added" ids) are
+   kept on the server but ignored, so the list is Poseidon's buildings only. */
 export function statusOf(b: MapBuilding, e: Edits = edits): Status {
   if (b.poseidon) return e.removed.includes(b.id) ? "removed" : "boplats";
-  return e.added.includes(b.id) ? "added" : "other";
+  return "other";
 }
 
-/** Flip a building between Poseidon / not Poseidon. */
-export function toggle(b: MapBuilding) {
+/** Take a register building off the list, or put it back. Returns false for a
+    building that is not on the register (it can't be added). */
+export function toggle(b: MapBuilding): boolean {
   const s = statusOf(b);
   if (s === "boplats") save({ ...edits, removed: [...edits.removed, b.id] });
   else if (s === "removed") save({ ...edits, removed: edits.removed.filter((x) => x !== b.id) });
-  else if (s === "added") save({ ...edits, added: edits.added.filter((x) => x !== b.id) });
-  else save({ ...edits, added: [...edits.added, b.id] });
+  else return false;
+  return true;
 }
 
-/** Mark many buildings as Poseidon at once (CSV import). Returns how many changed. */
+/** Put register buildings that were taken off back on the list (CSV import).
+    Buildings not on the register are skipped. Returns how many changed. */
 export function addMany(bs: MapBuilding[]): number {
-  const add = new Set(edits.added), rem = new Set(edits.removed);
+  const rem = new Set(edits.removed);
   let n = 0;
-  for (const b of bs) {
-    const s = statusOf(b);
-    if (s === "other") { add.add(b.id); n++; }
-    else if (s === "removed") { rem.delete(b.id); n++; }
-  }
-  if (n) save({ added: [...add], removed: [...rem] });
+  for (const b of bs) if (statusOf(b) === "removed") { rem.delete(b.id); n++; }
+  if (n) save({ ...edits, removed: [...rem] });
   return n;
 }
 

@@ -55,7 +55,8 @@ export default function CsvImport() {
   // A range row ("9 A-C") or a bare number can stand for several buildings.
   const uniq = [...new Map(matched.flatMap((r) => r.buildings).map((b) => [b.id, b])).values()];
   const already = uniq.filter((b) => { const s = statusOf(b, edits); return s === "boplats" || s === "added"; });
-  const toAdd = uniq.filter((b) => !already.includes(b));
+  const notRegister = uniq.filter((b) => !b.poseidon);   // only the property register counts
+  const toAdd = uniq.filter((b) => !already.includes(b) && b.poseidon);
   const notFound = result?.filter((r) => !r.buildings.length) ?? [];
   const geocodedLeft = progress ? progress[1] - progress[0] : 0;
 
@@ -134,6 +135,7 @@ export default function CsvImport() {
             <div className="col small" style={{ gap: 3 }}>
               <div><b>{toAdd.length}</b> {t("buildings to add")}</div>
               <div>{already.length} {t("already on the Poseidon list")}</div>
+              {notRegister.length > 0 && <div>{notRegister.length} {t("not on Poseidon's property register (left out)")}</div>}
               <div style={{ color: notFound.length ? "var(--bad)" : undefined }}>{notFound.length} {t("addresses not found")}</div>
             </div>
           </fieldset>
