@@ -102,3 +102,5 @@ data/wikells/
 # Framtiden renovation section databases (2026-12-04)
 data/framtiden_renovation.sqlite3*
 data/framtiden_renovation_secrets.sqlite3*
+# Reports Poseidon sent for review (backend/reviews.py)
+data/framtiden_reviews.sqlite3*

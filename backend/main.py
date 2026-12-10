@@ -40,6 +40,8 @@ from backend import pv_optimizer
 from backend import staged_plan
 # Framtiden renovation section (2026-12-04): Poseidon's renovation wizard backend, own prefix + database.
 from backend import reno_stock, reno_catalogue, reno_staged
+# Framtiden AB reviews the renovation reports Poseidon sends (backend/reviews.py, 2026-12-10).
+from backend import reviews
 
 app = FastAPI(title="Project Planning Guide API", version="0.1.0")
 # Email sign-in + saved projects (backend/accounts.py).
@@ -49,6 +51,7 @@ app.include_router(staged_plan.router)
 app.include_router(reno_stock.router)
 app.include_router(reno_catalogue.router)
 app.include_router(reno_staged.router)
+app.include_router(reviews.router)
 
 app.add_middleware(
     CORSMiddleware,
