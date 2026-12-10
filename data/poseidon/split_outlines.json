@@ -1,0 +1,1514 @@
+[
+ {
+  "old_id": "57.69823,11.95574",
+  "old_addr": "Kaponjärgatan 2C",
+  "old": {
+   "floors": 3.0,
+   "height": 14.9,
+   "footprint": 287.6,
+   "atemp": 2305
+  },
+  "pieces": [
+   {
+    "id": "57.69823,11.95574",
+    "addr": null,
+    "register": "HAGA 13:16",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 232.4,
+    "atemp": 576,
+    "has_epc": true
+   },
+   {
+    "id": "57.69824,11.95595",
+    "addr": "Kaponjärgatan 7",
+    "register": "HAGA 13:16",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 49.9,
+    "atemp": 124,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.69799,11.95556",
+  "old_addr": "Kaponjärgatan 11",
+  "old": {
+   "floors": 3.0,
+   "height": 14.3,
+   "footprint": 325.7,
+   "atemp": 6903
+  },
+  "pieces": [
+   {
+    "id": "57.69799,11.95556",
+    "addr": "Kaponjärgatan 11",
+    "register": "HAGA 13:16",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 49.9,
+    "atemp": 124,
+    "has_epc": true
+   },
+   {
+    "id": "57.69800,11.95558",
+    "addr": null,
+    "register": "HAGA 13:16",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 229.9,
+    "atemp": 570,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.65860,11.92282",
+  "old_addr": "Rundradiogatan 1",
+  "old": {
+   "floors": 3.0,
+   "height": 10.4,
+   "footprint": 591.3,
+   "atemp": 1652
+  },
+  "pieces": [
+   {
+    "id": "57.65860,11.92282",
+    "addr": "Rundradiogatan 1",
+    "register": "JÄRNBROTT 6:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 534.3,
+    "atemp": 1652,
+    "has_epc": true
+   },
+   {
+    "id": "57.65851,11.92277",
+    "addr": null,
+    "register": "JÄRNBROTT 6:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 57.8,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.66737,11.92404",
+  "old_addr": "Kaverösporten 1",
+  "old": {
+   "floors": 3.0,
+   "height": 18.1,
+   "footprint": 1394.6,
+   "atemp": 2740
+  },
+  "pieces": [
+   {
+    "id": "57.66737,11.92404",
+    "addr": "Kaverösporten 1",
+    "register": "JÄRNBROTT 194:1",
+    "floors": 1,
+    "height": 3.0,
+    "footprint": 246.2,
+    "atemp": 278,
+    "has_epc": true
+   },
+   {
+    "id": "57.66735,11.92430",
+    "addr": "Kaverösporten 3",
+    "register": "JÄRNBROTT 194:1",
+    "floors": 1,
+    "height": 3.0,
+    "footprint": 732.6,
+    "atemp": 828,
+    "has_epc": true
+   },
+   {
+    "id": "57.66762,11.92397",
+    "addr": "Kaverösporten 12",
+    "register": "JÄRNBROTT 194:1",
+    "floors": 1,
+    "height": 3.0,
+    "footprint": 246.5,
+    "atemp": 279,
+    "has_epc": true
+   },
+   {
+    "id": "57.66763,11.92426",
+    "addr": "Kaverösporten 12",
+    "register": "JÄRNBROTT 194:1",
+    "floors": 1,
+    "height": 3.0,
+    "footprint": 149.4,
+    "atemp": 169,
+    "has_epc": true
+   },
+   {
+    "id": "57.66707,11.92434",
+    "addr": "Kaverösporten 3",
+    "register": "JÄRNBROTT 194:1",
+    "floors": 1,
+    "height": 3.0,
+    "footprint": 147.5,
+    "atemp": 167,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.65363,11.91269",
+  "old_addr": "Mandolingatan 112",
+  "old": {
+   "floors": 10.0,
+   "height": 13.1,
+   "footprint": 624.0,
+   "atemp": 2884
+  },
+  "pieces": [
+   {
+    "id": "57.65363,11.91269",
+    "addr": "Mandolingatan 112",
+    "register": "JÄRNBROTT 186:3",
+    "floors": 6,
+    "height": 18.0,
+    "footprint": 372.2,
+    "atemp": 2376,
+    "has_epc": true
+   },
+   {
+    "id": "57.65366,11.91293",
+    "addr": "Mandolingatan 120",
+    "register": "JÄRNBROTT 186:3",
+    "floors": 6,
+    "height": 18.0,
+    "footprint": 79.6,
+    "atemp": 508,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.65892,11.92417",
+  "old_addr": "Bildradiogatan 59",
+  "old": {
+   "floors": 3.0,
+   "height": 10.1,
+   "footprint": 493.0,
+   "atemp": 915
+  },
+  "pieces": [
+   {
+    "id": "57.65892,11.92417",
+    "addr": "Bildradiogatan 59",
+    "register": "JÄRNBROTT 9:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 355.4,
+    "atemp": 915,
+    "has_epc": true
+   },
+   {
+    "id": "57.65903,11.92412",
+    "addr": null,
+    "register": "JÄRNBROTT 9:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 142.7,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.73247,12.00900",
+  "old_addr": "Nylösegatan 11A",
+  "old": {
+   "floors": 3.0,
+   "height": 12.2,
+   "footprint": 1411.1,
+   "atemp": 3472
+  },
+  "pieces": [
+   {
+    "id": "57.73247,12.00900",
+    "addr": "Nylösegatan 11A",
+    "register": "GAMLESTADEN 34:6",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 333.0,
+    "atemp": 847,
+    "has_epc": true
+   },
+   {
+    "id": "57.73241,12.00943",
+    "addr": "Nylösegatan 9A",
+    "register": "GAMLESTADEN 34:6",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 349.6,
+    "atemp": 890,
+    "has_epc": true
+   },
+   {
+    "id": "57.73249,12.00896",
+    "addr": "Nylösegatan 7A",
+    "register": "GAMLESTADEN 34:6",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 347.3,
+    "atemp": 884,
+    "has_epc": true
+   },
+   {
+    "id": "57.73257,12.00850",
+    "addr": "Nylösegatan 5A",
+    "register": "GAMLESTADEN 34:6",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 334.7,
+    "atemp": 852,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.65856,11.92470",
+  "old_addr": "Modulatorsgatan 2",
+  "old": {
+   "floors": 3.0,
+   "height": 10.5,
+   "footprint": 865.7,
+   "atemp": 1889
+  },
+  "pieces": [
+   {
+    "id": "57.65856,11.92470",
+    "addr": "Modulatorsgatan 2",
+    "register": "JÄRNBROTT 9:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 706.2,
+    "atemp": 1889,
+    "has_epc": true
+   },
+   {
+    "id": "57.65875,11.92465",
+    "addr": null,
+    "register": "JÄRNBROTT 9:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 139.7,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.65558,11.92851",
+  "old_addr": "Flygradiogatan 36",
+  "old": {
+   "floors": 3.0,
+   "height": 14.3,
+   "footprint": 1557.1,
+   "atemp": 4328
+  },
+  "pieces": [
+   {
+    "id": "57.65558,11.92851",
+    "addr": "Flygradiogatan 36",
+    "register": "JÄRNBROTT 2:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 517.7,
+    "atemp": 1526,
+    "has_epc": true
+   },
+   {
+    "id": "57.65573,11.92941",
+    "addr": "Flygradiogatan 24",
+    "register": "JÄRNBROTT 2:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 337.0,
+    "atemp": 993,
+    "has_epc": true
+   },
+   {
+    "id": "57.65549,11.92857",
+    "addr": "Flygradiogatan 32",
+    "register": "JÄRNBROTT 2:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 307.4,
+    "atemp": 906,
+    "has_epc": true
+   },
+   {
+    "id": "57.65558,11.92900",
+    "addr": "Flygradiogatan 28",
+    "register": "JÄRNBROTT 2:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 306.4,
+    "atemp": 903,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.69919,12.01484",
+  "old_addr": "Nils Dahlbecks Gata 1",
+  "old": {
+   "floors": 5.0,
+   "height": 9.7,
+   "footprint": 791.0,
+   "atemp": 3370
+  },
+  "pieces": [
+   {
+    "id": "57.69919,12.01484",
+    "addr": "Nils Dahlbecks Gata 1",
+    "register": "TORP 50:6",
+    "floors": 4,
+    "height": 12.0,
+    "footprint": 299.8,
+    "atemp": 1279,
+    "has_epc": true
+   },
+   {
+    "id": "57.69908,12.01505",
+    "addr": "Nils Dahlbecks Gata 3",
+    "register": "TORP 50:6",
+    "floors": 4,
+    "height": 12.0,
+    "footprint": 490.3,
+    "atemp": 2091,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.70909,11.91534",
+  "old_addr": "Lundbygatan 8",
+  "old": {
+   "floors": 3.0,
+   "height": 11.9,
+   "footprint": 3607.6,
+   "atemp": 1482
+  },
+  "pieces": [
+   {
+    "id": "57.70909,11.91534",
+    "addr": "Lundbygatan 8",
+    "register": "KYRKBYN 17:6",
+    "floors": 4,
+    "height": 12.0,
+    "footprint": 418.0,
+    "atemp": 1482,
+    "has_epc": true
+   },
+   {
+    "id": "57.70930,11.91577",
+    "addr": "Douglasgatan 13",
+    "register": "KYRKBYN 17:13",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 2375.8,
+    "atemp": 7495,
+    "has_epc": true
+   },
+   {
+    "id": "57.70905,11.91587",
+    "addr": "Lundbygatan 12",
+    "register": "KYRKBYN 17:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 213.8,
+    "atemp": 745,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.71661,12.03331",
+  "old_addr": "Forsstenagatan 9A",
+  "old": {
+   "floors": 3.0,
+   "height": 12.1,
+   "footprint": 1184.5,
+   "atemp": 3104
+  },
+  "pieces": [
+   {
+    "id": "57.71661,12.03331",
+    "addr": "Forsstenagatan 9A",
+    "register": "KÅLLTORP 60:1",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 290.5,
+    "atemp": 517,
+    "has_epc": true
+   },
+   {
+    "id": "57.71694,12.03373",
+    "addr": "Björcksgatan 55",
+    "register": "KÅLLTORP 60:1",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 297.6,
+    "atemp": 530,
+    "has_epc": true
+   },
+   {
+    "id": "57.71641,12.03309",
+    "addr": "Forsstenagatan 11A",
+    "register": "KÅLLTORP 60:1",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 296.0,
+    "atemp": 527,
+    "has_epc": true
+   },
+   {
+    "id": "57.71677,12.03353",
+    "addr": "Forsstenagatan 7A",
+    "register": "KÅLLTORP 60:1",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 290.5,
+    "atemp": 517,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.68356,11.99164",
+  "old_addr": "Glasmästaregatan 6A",
+  "old": {
+   "floors": 4.0,
+   "height": 11.6,
+   "footprint": 2164.6,
+   "atemp": 5255
+  },
+  "pieces": [
+   {
+    "id": "57.68356,11.99164",
+    "addr": "Glasmästaregatan 6A",
+    "register": "KROKSLÄTT 76:3",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 1680.7,
+    "atemp": 5105,
+    "has_epc": true
+   },
+   {
+    "id": "57.68374,11.99209",
+    "addr": null,
+    "register": "KROKSLÄTT 76:3",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 94.5,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.71024,11.99385",
+  "old_addr": "Anders Personsgatan 13",
+  "old": {
+   "floors": 4.0,
+   "height": 34.0,
+   "footprint": 2592.1,
+   "atemp": 5266
+  },
+  "pieces": [
+   {
+    "id": "57.71024,11.99385",
+    "addr": "Anders Personsgatan 13",
+    "register": "GÅRDA 71:8",
+    "floors": 4.0,
+    "height": 12.0,
+    "footprint": 1155.5,
+    "atemp": null,
+    "has_epc": false
+   },
+   {
+    "id": "57.71065,11.99399",
+    "addr": "Sixten Camps gata 1",
+    "register": "GÅRDA 71:8",
+    "floors": 4.0,
+    "height": 12.0,
+    "footprint": 660.2,
+    "atemp": null,
+    "has_epc": false
+   },
+   {
+    "id": "57.70973,11.99374",
+    "addr": "Anders Personsgatan 23",
+    "register": "GÅRDA 71:8",
+    "floors": 4.0,
+    "height": 12.0,
+    "footprint": 436.9,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.72936,12.01033",
+  "old_addr": "Banérsgatan 5D",
+  "old": {
+   "floors": 3.0,
+   "height": 15.8,
+   "footprint": 5136.8,
+   "atemp": 1628
+  },
+  "pieces": [
+   {
+    "id": "57.72936,12.01033",
+    "addr": "Banérsgatan 5D",
+    "register": "GAMLESTADEN 8:20",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 692.9,
+    "atemp": 1628,
+    "has_epc": true
+   },
+   {
+    "id": "57.72906,12.01154",
+    "addr": "Artillerigatan 8",
+    "register": "GAMLESTADEN 8:11",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 2203.6,
+    "atemp": 5844,
+    "has_epc": true
+   },
+   {
+    "id": "57.72945,12.01041",
+    "addr": "Götaholmsgatan 7B",
+    "register": "GAMLESTADEN 8:18",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 1679.4,
+    "atemp": 3802,
+    "has_epc": true
+   },
+   {
+    "id": "57.72959,12.00971",
+    "addr": "Banérsgatan 7A",
+    "register": "GAMLESTADEN 8:3",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 220.1,
+    "atemp": 494,
+    "has_epc": true
+   },
+   {
+    "id": "57.72980,12.00962",
+    "addr": "Banérsgatan 9",
+    "register": null,
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 392.6,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.73047,12.00782",
+  "old_addr": "Lars Kaggsgatan 12C",
+  "old": {
+   "floors": 3.0,
+   "height": 16.4,
+   "footprint": 3402.9,
+   "atemp": 7127
+  },
+  "pieces": [
+   {
+    "id": "57.73047,12.00782",
+    "addr": "Lars Kaggsgatan 12C",
+    "register": "GAMLESTADEN 13:27",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 2900.1,
+    "atemp": 7127,
+    "has_epc": true
+   },
+   {
+    "id": "57.73086,12.00829",
+    "addr": "Holländaregatan 14",
+    "register": "GAMLESTADEN 13:21",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 476.1,
+    "atemp": 1134,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.71718,12.00591",
+  "old_addr": "Ånäsvägen 7",
+  "old": {
+   "floors": 4.0,
+   "height": 17.8,
+   "footprint": 3849.1,
+   "atemp": 622
+  },
+  "pieces": [
+   {
+    "id": "57.71718,12.00591",
+    "addr": "Ånäsvägen 7",
+    "register": "BAGAREGÅRDEN 2:10",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 2337.2,
+    "atemp": 6012,
+    "has_epc": true
+   },
+   {
+    "id": "57.71694,12.00555",
+    "addr": "Örngatan 10A",
+    "register": "BAGAREGÅRDEN 2:10",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 216.4,
+    "atemp": 564,
+    "has_epc": true
+   },
+   {
+    "id": "57.71716,12.00512",
+    "addr": "Ånäsvägen 5",
+    "register": null,
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 558.6,
+    "atemp": null,
+    "has_epc": false
+   },
+   {
+    "id": "57.71683,12.00596",
+    "addr": "Uddevallagatan 2A",
+    "register": null,
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 512.7,
+    "atemp": null,
+    "has_epc": false
+   },
+   {
+    "id": "57.71733,12.00522",
+    "addr": "Ånäsvägen 7",
+    "register": null,
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 166.9,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.65631,11.93030",
+  "old_addr": "Flygradiogatan 14",
+  "old": {
+   "floors": 3.0,
+   "height": 14.2,
+   "footprint": 1531.6,
+   "atemp": 4030
+  },
+  "pieces": [
+   {
+    "id": "57.65631,11.93030",
+    "addr": "Flygradiogatan 14",
+    "register": "JÄRNBROTT 19:3",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 704.0,
+    "atemp": 1914,
+    "has_epc": true
+   },
+   {
+    "id": "57.65651,11.93063",
+    "addr": "Flygradiogatan 8",
+    "register": "JÄRNBROTT 19:3",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 433.0,
+    "atemp": 1177,
+    "has_epc": true
+   },
+   {
+    "id": "57.65676,11.93095",
+    "addr": "Flygradiogatan 4",
+    "register": "JÄRNBROTT 19:3",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 345.5,
+    "atemp": 939,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.70015,12.01825",
+  "old_addr": "Gunn Wållgrens Gata 1",
+  "old": {
+   "floors": 6.0,
+   "height": 9.8,
+   "footprint": 631.1,
+   "atemp": 2768
+  },
+  "pieces": [
+   {
+    "id": "57.70015,12.01825",
+    "addr": "Gunn Wållgrens Gata 1",
+    "register": "TORP 50:6",
+    "floors": 4,
+    "height": 12.0,
+    "footprint": 523.7,
+    "atemp": 2090,
+    "has_epc": true
+   },
+   {
+    "id": "57.70009,12.01842",
+    "addr": "Gunn Wållgrens Gata 1",
+    "register": "TORP 50:6",
+    "floors": 4,
+    "height": 12.0,
+    "footprint": 169.9,
+    "atemp": 678,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.79682,12.05179",
+  "old_addr": "Länkharvsgatan 25",
+  "old": {
+   "floors": 5.0,
+   "height": 15.9,
+   "footprint": 2770.3,
+   "atemp": 6864
+  },
+  "pieces": [
+   {
+    "id": "57.79682,12.05179",
+    "addr": "Länkharvsgatan 25",
+    "register": "ANGERED 93:2",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 1841.0,
+    "atemp": 5471,
+    "has_epc": true
+   },
+   {
+    "id": "57.79653,12.05188",
+    "addr": "Länkharvsgatan 29",
+    "register": "ANGERED 93:2",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 468.6,
+    "atemp": 1393,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.71786,12.00596",
+  "old_addr": "Ånäsvägen 13",
+  "old": {
+   "floors": 4.0,
+   "height": 16.8,
+   "footprint": 3584.1,
+   "atemp": 1016
+  },
+  "pieces": [
+   {
+    "id": "57.71786,12.00596",
+    "addr": "Uddevallaplatsen 2A",
+    "register": "BAGAREGÅRDEN 3:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 547.5,
+    "atemp": 1506,
+    "has_epc": true
+   },
+   {
+    "id": "57.71777,12.00681",
+    "addr": "Falkgatan 19D",
+    "register": "BAGAREGÅRDEN 3:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 517.2,
+    "atemp": 1422,
+    "has_epc": true
+   },
+   {
+    "id": "57.71803,12.00706",
+    "addr": "Falkgatan 17A",
+    "register": "BAGAREGÅRDEN 3:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 509.7,
+    "atemp": 1402,
+    "has_epc": true
+   },
+   {
+    "id": "57.71780,12.00641",
+    "addr": "Uddevallaplatsen 18",
+    "register": "BAGAREGÅRDEN 3:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 313.0,
+    "atemp": 861,
+    "has_epc": true
+   },
+   {
+    "id": "57.71777,12.00609",
+    "addr": "Uddevallaplatsen 14",
+    "register": "BAGAREGÅRDEN 3:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 294.6,
+    "atemp": 810,
+    "has_epc": true
+   },
+   {
+    "id": "57.71780,12.00579",
+    "addr": "Uddevallaplatsen 2A",
+    "register": "BAGAREGÅRDEN 3:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 215.9,
+    "atemp": 594,
+    "has_epc": true
+   },
+   {
+    "id": "57.71821,12.00562",
+    "addr": "Falkgatan 11",
+    "register": null,
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 366.9,
+    "atemp": null,
+    "has_epc": false
+   },
+   {
+    "id": "57.71812,12.00652",
+    "addr": "Falkgatan 17A",
+    "register": null,
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 223.4,
+    "atemp": null,
+    "has_epc": false
+   },
+   {
+    "id": "57.71816,12.00622",
+    "addr": "Falkgatan 15A",
+    "register": null,
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 222.7,
+    "atemp": null,
+    "has_epc": false
+   },
+   {
+    "id": "57.71819,12.00592",
+    "addr": "Falkgatan 13A",
+    "register": null,
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 213.5,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.66614,11.91847",
+  "old_addr": "Kaverösterrassen 1",
+  "old": {
+   "floors": 2.0,
+   "height": 10.4,
+   "footprint": 1987.0,
+   "atemp": 2811
+  },
+  "pieces": [
+   {
+    "id": "57.66614,11.91847",
+    "addr": "Kaverösterrassen 1",
+    "register": "JÄRNBROTT 155:4",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 399.9,
+    "atemp": 698,
+    "has_epc": true
+   },
+   {
+    "id": "57.66616,11.91853",
+    "addr": "Kaverösterrassen 3",
+    "register": "JÄRNBROTT 155:4",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 1210.2,
+    "atemp": 2113,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.72012,12.00661",
+  "old_addr": "Ånäsvägen 27",
+  "old": {
+   "floors": 3.0,
+   "height": 13.8,
+   "footprint": 2903.6,
+   "atemp": 1148
+  },
+  "pieces": [
+   {
+    "id": "57.72012,12.00661",
+    "addr": "Svangatan 6",
+    "register": "BAGAREGÅRDEN 6:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 434.7,
+    "atemp": 1155,
+    "has_epc": true
+   },
+   {
+    "id": "57.72012,12.00730",
+    "addr": "Svangatan 10",
+    "register": "BAGAREGÅRDEN 6:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 339.2,
+    "atemp": 901,
+    "has_epc": true
+   },
+   {
+    "id": "57.72011,12.00690",
+    "addr": "Svangatan 10",
+    "register": "BAGAREGÅRDEN 6:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 334.1,
+    "atemp": 887,
+    "has_epc": true
+   },
+   {
+    "id": "57.72008,12.00653",
+    "addr": "Svangatan 8",
+    "register": "BAGAREGÅRDEN 6:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 332.3,
+    "atemp": 883,
+    "has_epc": true
+   },
+   {
+    "id": "57.72042,12.00713",
+    "addr": "Ejdergatan 11",
+    "register": "BAGAREGÅRDEN 6:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 319.0,
+    "atemp": 847,
+    "has_epc": true
+   },
+   {
+    "id": "57.72027,12.00730",
+    "addr": "Stockholmsgatan 26",
+    "register": "BAGAREGÅRDEN 6:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 225.5,
+    "atemp": 599,
+    "has_epc": true
+   },
+   {
+    "id": "57.72041,12.00680",
+    "addr": "Ejdergatan 9",
+    "register": "BAGAREGÅRDEN 6:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 217.6,
+    "atemp": 578,
+    "has_epc": true
+   },
+   {
+    "id": "57.72019,12.00603",
+    "addr": "Ånäsvägen 25A",
+    "register": "BAGAREGÅRDEN 6:5",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 211.6,
+    "atemp": 562,
+    "has_epc": true
+   },
+   {
+    "id": "57.72038,12.00617",
+    "addr": "Ejdergatan 5",
+    "register": null,
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 339.2,
+    "atemp": null,
+    "has_epc": false
+   },
+   {
+    "id": "57.72039,12.00650",
+    "addr": "Ejdergatan 5",
+    "register": null,
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 217.5,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.65687,11.92549",
+  "old_addr": "Bildradiogatan 28",
+  "old": {
+   "floors": 3.0,
+   "height": 11.8,
+   "footprint": 1031.1,
+   "atemp": 2220
+  },
+  "pieces": [
+   {
+    "id": "57.65687,11.92549",
+    "addr": "Bildradiogatan 28",
+    "register": "JÄRNBROTT 5:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 709.0,
+    "atemp": 2220,
+    "has_epc": true
+   },
+   {
+    "id": "57.65700,11.92530",
+    "addr": "Bildradiogatan 36",
+    "register": "JÄRNBROTT 5:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 330.8,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.67231,11.91791",
+  "old_addr": "Annas Gård 5",
+  "old": {
+   "floors": 5.0,
+   "height": 12.3,
+   "footprint": 1855.5,
+   "atemp": 5940
+  },
+  "pieces": [
+   {
+    "id": "57.67231,11.91791",
+    "addr": "Annas Gård 5",
+    "register": "JÄRNBROTT 116:94",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 1197.6,
+    "atemp": 4082,
+    "has_epc": true
+   },
+   {
+    "id": "57.67260,11.91784",
+    "addr": "Annas gård 1",
+    "register": "JÄRNBROTT 116:94",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 545.0,
+    "atemp": 1858,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.67121,11.91750",
+  "old_addr": "Julianas Gård 1",
+  "old": {
+   "floors": 4.0,
+   "height": 11.7,
+   "footprint": 1265.0,
+   "atemp": 5079
+  },
+  "pieces": [
+   {
+    "id": "57.67121,11.91750",
+    "addr": "Julianas Gård 1",
+    "register": "JÄRNBROTT 116:97",
+    "floors": 4,
+    "height": 12.0,
+    "footprint": 1253.9,
+    "atemp": 4876,
+    "has_epc": true
+   },
+   {
+    "id": "57.67088,11.91741",
+    "addr": "Julianas gård 5",
+    "register": "JÄRNBROTT 116:97",
+    "floors": 4,
+    "height": 12.0,
+    "footprint": 52.1,
+    "atemp": 203,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.65526,11.91345",
+  "old_addr": "Mandolingatan 27",
+  "old": {
+   "floors": 2.0,
+   "height": 42.4,
+   "footprint": 5591.3,
+   "atemp": 11478
+  },
+  "pieces": [
+   {
+    "id": "57.65526,11.91345",
+    "addr": "Mandolingatan 27",
+    "register": "JÄRNBROTT 140:3",
+    "floors": 10,
+    "height": 30.0,
+    "footprint": 927.0,
+    "atemp": 8936,
+    "has_epc": true
+   },
+   {
+    "id": "57.65657,11.91503",
+    "addr": "Mandolingatan 15",
+    "register": "JÄRNBROTT 140:1",
+    "floors": 12,
+    "height": 36.0,
+    "footprint": 924.3,
+    "atemp": 11478,
+    "has_epc": true
+   },
+   {
+    "id": "57.65406,11.91207",
+    "addr": "Mandolingatan 39",
+    "register": "JÄRNBROTT 140:6",
+    "floors": 12,
+    "height": 36.0,
+    "footprint": 923.9,
+    "atemp": 11548,
+    "has_epc": true
+   },
+   {
+    "id": "57.65472,11.91281",
+    "addr": "Mandolingatan 33",
+    "register": "JÄRNBROTT 140:4",
+    "floors": 12,
+    "height": 36.0,
+    "footprint": 922.8,
+    "atemp": 11478,
+    "has_epc": true
+   },
+   {
+    "id": "57.65594,11.91429",
+    "addr": "Mandolingatan 21",
+    "register": "JÄRNBROTT 140:2",
+    "floors": 13,
+    "height": 39.0,
+    "footprint": 917.8,
+    "atemp": 11478,
+    "has_epc": true
+   },
+   {
+    "id": "57.65564,11.91392",
+    "addr": null,
+    "register": "JÄRNBROTT 140:3",
+    "floors": 10,
+    "height": 30.0,
+    "footprint": 263.7,
+    "atemp": 2542,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.67198,11.91247",
+  "old_addr": "Idas Gård 1",
+  "old": {
+   "floors": 4.0,
+   "height": 14.2,
+   "footprint": 2646.5,
+   "atemp": 8626
+  },
+  "pieces": [
+   {
+    "id": "57.67198,11.91247",
+    "addr": "Idas Gård 1",
+    "register": "JÄRNBROTT 116:88",
+    "floors": 4,
+    "height": 12.0,
+    "footprint": 1385.2,
+    "atemp": 4993,
+    "has_epc": true
+   },
+   {
+    "id": "57.67151,11.91327",
+    "addr": "Idas gård 9",
+    "register": "JÄRNBROTT 116:99",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 93.7,
+    "atemp": 269,
+    "has_epc": true
+   },
+   {
+    "id": "57.67153,11.91312",
+    "addr": "Idas gård 9",
+    "register": null,
+    "floors": 4,
+    "height": 12.0,
+    "footprint": 138.5,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.65740,11.92321",
+  "old_addr": "Rundradiogatan 7",
+  "old": {
+   "floors": 3.0,
+   "height": 12.3,
+   "footprint": 2823.7,
+   "atemp": 8467
+  },
+  "pieces": [
+   {
+    "id": "57.65740,11.92321",
+    "addr": "Rundradiogatan 7",
+    "register": "JÄRNBROTT 6:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 445.5,
+    "atemp": 1457,
+    "has_epc": true
+   },
+   {
+    "id": "57.65682,11.92403",
+    "addr": "Rundradiogatan 31",
+    "register": "JÄRNBROTT 6:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 443.1,
+    "atemp": 1449,
+    "has_epc": true
+   },
+   {
+    "id": "57.65801,11.92256",
+    "addr": "Rundradiogatan 11",
+    "register": "JÄRNBROTT 6:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 342.7,
+    "atemp": 1121,
+    "has_epc": true
+   },
+   {
+    "id": "57.65701,11.92354",
+    "addr": "Rundradiogatan 27",
+    "register": "JÄRNBROTT 6:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 342.1,
+    "atemp": 1119,
+    "has_epc": true
+   },
+   {
+    "id": "57.65719,11.92318",
+    "addr": "Rundradiogatan 23",
+    "register": "JÄRNBROTT 6:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 340.1,
+    "atemp": 1112,
+    "has_epc": true
+   },
+   {
+    "id": "57.65741,11.92289",
+    "addr": "Rundradiogatan 19",
+    "register": "JÄRNBROTT 6:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 338.2,
+    "atemp": 1106,
+    "has_epc": true
+   },
+   {
+    "id": "57.65774,11.92264",
+    "addr": "Rundradiogatan 15",
+    "register": "JÄRNBROTT 6:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 337.1,
+    "atemp": 1103,
+    "has_epc": true
+   },
+   {
+    "id": "57.65664,11.92417",
+    "addr": null,
+    "register": "JÄRNBROTT 6:1",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 98.8,
+    "atemp": null,
+    "has_epc": false
+   }
+  ]
+ },
+ {
+  "old_id": "57.68369,11.99106",
+  "old_addr": "Glasmästaregatan 2",
+  "old": {
+   "floors": 6.0,
+   "height": 10.2,
+   "footprint": 729.7,
+   "atemp": 2527
+  },
+  "pieces": [
+   {
+    "id": "57.68369,11.99106",
+    "addr": "Glasmästaregatan 2",
+    "register": "KROKSLÄTT 76:3",
+    "floors": 5,
+    "height": 15.0,
+    "footprint": 51.0,
+    "atemp": 266,
+    "has_epc": true
+   },
+   {
+    "id": "57.68368,11.99103",
+    "addr": "Glasmästaregatan 2",
+    "register": "KROKSLÄTT 76:3",
+    "floors": 5,
+    "height": 15.0,
+    "footprint": 185.1,
+    "atemp": 964,
+    "has_epc": true
+   },
+   {
+    "id": "57.68382,11.99108",
+    "addr": "Glasmästaregatan 4",
+    "register": "KROKSLÄTT 76:3",
+    "floors": 5,
+    "height": 15.0,
+    "footprint": 91.7,
+    "atemp": 478,
+    "has_epc": true
+   },
+   {
+    "id": "57.68378,11.99096",
+    "addr": "Glasmästaregatan 4",
+    "register": "KROKSLÄTT 76:3",
+    "floors": 5,
+    "height": 15.0,
+    "footprint": 74.9,
+    "atemp": 390,
+    "has_epc": true
+   },
+   {
+    "id": "57.68379,11.99084",
+    "addr": null,
+    "register": "KROKSLÄTT 76:3",
+    "floors": 5,
+    "height": 15.0,
+    "footprint": 62.0,
+    "atemp": null,
+    "has_epc": false
+   },
+   {
+    "id": "57.68384,11.99095",
+    "addr": null,
+    "register": "KROKSLÄTT 76:3",
+    "floors": 5,
+    "height": 15.0,
+    "footprint": 56.0,
+    "atemp": null,
+    "has_epc": false
+   },
+   {
+    "id": "57.68352,11.99110",
+    "addr": "Glasmästaregatan 6A",
+    "register": "KROKSLÄTT 76:3",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 49.4,
+    "atemp": 150,
+    "has_epc": true
+   },
+   {
+    "id": "57.68368,11.99088",
+    "addr": "Glasmästaregatan 2",
+    "register": "KROKSLÄTT 76:3",
+    "floors": 5,
+    "height": 15.0,
+    "footprint": 42.2,
+    "atemp": 220,
+    "has_epc": true
+   },
+   {
+    "id": "57.68368,11.99117",
+    "addr": "Glasmästaregatan 4",
+    "register": "KROKSLÄTT 76:3",
+    "floors": 5,
+    "height": 15.0,
+    "footprint": 40.3,
+    "atemp": 210,
+    "has_epc": true
+   }
+  ]
+ },
+ {
+  "old_id": "57.71841,11.94656",
+  "old_addr": "Tunnbindaregatan 16",
+  "old": {
+   "floors": 4.0,
+   "height": 16.6,
+   "footprint": 2303.2,
+   "atemp": 4961
+  },
+  "pieces": [
+   {
+    "id": "57.71841,11.94656",
+    "addr": "Tunnbindaregatan 16",
+    "register": "BRÄMAREGÅRDEN 27:9",
+    "floors": 3,
+    "height": 9.0,
+    "footprint": 1880.9,
+    "atemp": 4961,
+    "has_epc": true
+   },
+   {
+    "id": "57.71856,11.94697",
+    "addr": "Brämaregatan 14",
+    "register": "BRÄMAREGÅRDEN 27:2",
+    "floors": 2,
+    "height": 6.0,
+    "footprint": 429.7,
+    "atemp": 986,
+    "has_epc": true
+   }
+  ]
+ }
+]

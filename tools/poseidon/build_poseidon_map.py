@@ -33,6 +33,10 @@ marks buildings as Poseidon: every building standing on one of Poseidon's 386 pr
   - plots without a building are left out.
 
     .venv/Scripts/python tools/poseidon/build_poseidon_map.py [--api http://127.0.0.1:8010]
+
+THEN ALWAYS run tools/poseidon/split_register_outlines.py (2026-12-10): it splits Poseidon outlines
+that merge several buildings (e.g. Mandolingatan 27 = six slab blocks in one outline) into
+Lantmäteriet's buildings. Without it those rows get nonsense geometry, heating and costs.
 """
 from __future__ import annotations
 
