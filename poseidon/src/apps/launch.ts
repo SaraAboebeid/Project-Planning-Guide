@@ -5,7 +5,7 @@ import type { useWM, AppId } from "../desktop/wm";
 import type { IconName } from "../icons/PixelIcon";
 
 type WMApi = ReturnType<typeof useWM>;
-type SimpleApp = Exclude<AppId, "history" | "facade" | "report">;
+type SimpleApp = Exclude<AppId, "history" | "facade" | "report" | "designer">;
 
 export const APPS: Record<SimpleApp, { title: string; label: string; icon: IconName; w: number; h: number; max?: boolean }> = {
   stockmap: { title: "Poseidon Map", label: "Poseidon\nMap", icon: "map", w: 1060, h: 660 },
@@ -36,6 +36,13 @@ export function openWizard(wm: WMApi, scope: "all" | "selection" = "all") {
 export function openHistory(wm: WMApi, rowId: string, label: string) {
   wm.open("history", { key: `history:${rowId}`, title: "Renovation history –", titleArg: label, icon: "notepad",
     w: 560, h: 460, props: { rowId, label } });
+}
+
+/** Measures designer of one building (table row id); `initial` = the Wizard's current choice per
+    part ("Walls" … "Heating" → measure code / heating system), so the designer starts from it. */
+export function openDesigner(wm: WMApi, rowId: string, label: string, initial?: Record<string, string>) {
+  wm.open("designer", { key: `designer:${rowId}`, title: "Measures designer –", titleArg: label, icon: "building",
+    w: 1320, h: 780, props: { rowId, label, ...(initial ? { initial } : {}) } });
 }
 
 /** Façade inspection of one building (table row id). */

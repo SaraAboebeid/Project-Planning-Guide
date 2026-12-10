@@ -6,6 +6,73 @@ import { useLang, locale } from "../i18n";
 import { PixelIcon } from "../icons/PixelIcon";
 import { deleteReport, getReport, listReports, printReport, reportHtml, type SavedReport } from "../report";
 
+/* ── Review by Framtiden AB (2026-12-10): the report goes to Framtiden's review inbox
+   (backend/poseidon_review.py → Framtiden's /api/reviews); its status comes back here. ── */
+export interface ReviewState { review_id: string; sent_at: string; note?: string | null; status: string; reviewer?: string | null;
+  comments?: { at: string; author?: string | null; text: string }[] }
+export const REVIEW_STATUS: Record<string, string> = {
+  received: "Received by Framtiden", in_review: "Being reviewed", approved: "Approved",
+  changes_requested: "Changes requested", unreachable: "Framtiden could not be reached", unknown: "Status unknown",
+};
+export async function sendForReview(rep: SavedReport, note: string): Promise<string> {
+  const r = await fetch("/api/poseidon/review/send", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ report_id: rep.id, html: reportHtml(rep.title, rep.content), note: note.trim() || null }) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? `HTTP ${r.status}`);
+  return (await r.json()).review_id;
+}
+export async function reviewStatus(reportId: string): Promise<ReviewState[]> {
+  const r = await fetch(`/api/poseidon/review/status/${encodeURIComponent(reportId)}`);
+  return r.ok ? r.json() : [];
+}
+
+/** "Send to Framtiden for review…" with an optional note, and the review's status. */
+export function ReviewBar({ rep }: { rep: SavedReport | null }) {
+  const wm = useWM();
+  const [, t] = useLang();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reviews, setReviews] = useState<ReviewState[]>([]);
+  const refresh = () => { if (rep) reviewStatus(rep.id).then(setReviews, () => {}); };
+  useEffect(refresh, [rep?.id]);  // eslint-disable-line react-hooks/exhaustive-deps
+  async function send() {
+    if (!rep) return;
+    setBusy(true);
+    try {
+      await sendForReview(rep, note);
+      setOpen(false); setNote(""); refresh();
+      await wm.msg({ title: "Sent for review", icon: "info", text: t("The report was sent to Framtiden for review. Its status shows here.") });
+    } catch (e) {
+      await wm.msg({ title: "Error", icon: "error", text: `${t("Could not send the report to Framtiden:")} ${String((e as Error).message || e)}` });
+    } finally { setBusy(false); }
+  }
+  const last = reviews[0];
+  return (
+    <>
+      <button className="btn" disabled={!rep || busy} onClick={() => setOpen((o) => !o)}>{t("Send to Framtiden for review…")}</button>
+      {last && (
+        <span className="small" title={(last.comments ?? []).map((c) => `${c.author ? c.author + ": " : ""}${c.text}`).join("\n")}>
+          {t("Review:")} <b>{t(REVIEW_STATUS[last.status] ?? last.status)}</b>
+          {last.reviewer ? ` · ${last.reviewer}` : ""}{last.comments?.length ? ` · ${last.comments.length === 1 ? t("1 comment") : t("{n} comments", { n: last.comments.length })}` : ""}
+          {" "}<button className="btn mini" onClick={refresh} title={t("Check the status again")}>↻</button>
+        </span>
+      )}
+      {open && (
+        <div className="row" style={{ width: "100%", gap: 6, marginTop: 4 }}>
+          <input className="field grow" placeholder={t("Note to Framtiden (optional)")} value={note} onChange={(e) => setNote(e.target.value)} />
+          <button className="btn default" disabled={busy} onClick={send}>{busy ? t("Sending…") : t("Send")}</button>
+          <button className="btn" onClick={() => setOpen(false)}>{t("Cancel")}</button>
+        </div>
+      )}
+      {last?.comments?.length ? (
+        <div className="hint small" style={{ width: "100%", marginTop: 4 }}>
+          {last.comments.map((c, i) => <div key={i}><b>{c.author || t("Framtiden")}</b> ({c.at.slice(0, 10)}): {c.text}</div>)}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 type WMApi = ReturnType<typeof useWM>;
 
 export function openReport(wm: WMApi, id: string, title: string) {
@@ -74,10 +141,11 @@ export function ReportView({ win }: { win: Win }) {
 
   return (
     <>
-      <div className="row" style={{ padding: "4px 4px 2px" }}>
+      <div className="row" style={{ padding: "4px 4px 2px", flexWrap: "wrap" }}>
         <button className="btn default" disabled={!rep} onClick={() => rep && !printReport(rep.title, rep.content)
           && wm.msg({ title: "Print", icon: "warning", text: t("The browser blocked the print window. Allow pop-ups for this site and try again.") })}>{t("Print…")}</button>
         <button className="btn" disabled={!rep} onClick={remove}>{t("Delete")}</button>
+        <ReviewBar rep={rep} />
       </div>
       <div className="window-body flush sunken-panel" style={{ padding: 0 }}>
         {err ? <div style={{ padding: 16 }}>{err}</div>

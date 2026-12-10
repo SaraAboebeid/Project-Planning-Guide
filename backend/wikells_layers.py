@@ -212,3 +212,78 @@ def wikells_products() -> dict:
            "labour_rate_sek_h": _labour_rate(wb), "categories": out}
     cache.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
     return res
+
+
+# ── Windows (2026-12-10) ─────────────────────────────────────────────────────
+# The register's "Windows, doors & glazing" category holds complete window units
+# (BSAB NSC.11x), priced per piece in Swedish module sizes ("9x13" = 0.9 × 1.3 m),
+# with the window's U-value in the sub-heading ("Träfönster 3-glas målat U-värde 1,0";
+# aluminium-clad wood gives one U per opening type: "Fast 0,77, Sidoh 0,84,
+# horisontalh 0,83"). Each window is offered per piece AND per m² of window
+# (price ÷ module area), which is what the renovation planner multiplies by.
+_WIN_FRAME = [(r"(?i)al-klätt|alu/trä", "Aluminium-clad wood"), (r"(?i)pvc", "PVC"),
+              (r"(?i)aluminium|\balu\b", "Aluminium"), (r"(?i)trä", "Wood")]
+_WIN_OPEN = [(r"(?i)\bfast\b", "fixed", "fast"), (r"(?i)inåtg\w* sidoh", "inward side-hung", "sidoh"),
+             (r"(?i)sidoh", "side-hung", "sidoh"), (r"(?i)horisontalh", "horizontal pivot", "horisontalh"),
+             (r"(?i)vridf|vertikalh|topph|underh", "other opening", "")]
+
+
+def _win_u(sub: str, open_key: str) -> Optional[float]:
+    nums = {k.lower(): float(v.replace(",", ".")) for k, v in re.findall(r"(?i)(fast|sidoh|horisontalh)\s*(\d+(?:,\d+)?)", sub)}
+    if nums:
+        return nums.get(open_key) or min(nums.values())
+    m = re.search(r"(?i)U-värde\s*(\d+(?:,\d+)?)", sub)
+    return float(m.group(1).replace(",", ".")) if m else None
+
+
+@lru_cache(maxsize=1)
+def wikells_windows() -> dict:
+    if not REGISTER.exists():
+        return {"available": False, "families": []}
+    cache = REGISTER.parent / "windows.json"
+    if cache.exists() and cache.stat().st_mtime >= REGISTER.stat().st_mtime and cache.stat().st_mtime >= Path(__file__).stat().st_mtime:
+        return json.loads(cache.read_text(encoding="utf-8"))
+    import openpyxl
+    wb = openpyxl.load_workbook(REGISTER, read_only=True, data_only=True)
+    rows = list(wb["All materials"].iter_rows(values_only=True))
+    head = rows[0]
+    fams: dict[str, dict] = {}
+    for r in rows[1:]:
+        it = dict(zip(head, r))
+        name = str(it.get(_COLS["name"]) or "").strip()
+        bsab = str(it.get(_COLS["bsab"]) or "")
+        if it.get("Renovation category") != "Windows, doors & glazing" or it.get(_COLS["unit"]) != "st" \
+                or not name.lower().startswith("fönster") or not bsab.startswith("NSC.11"):
+            continue
+        size = re.search(r"(\d+)\s*x\s*(\d+)", name)
+        cost = float(it.get(_COLS["cost"]) or 0)
+        if not size or cost <= 0:
+            continue
+        w, h = int(size.group(1)) / 10, int(size.group(2)) / 10
+        open_label, open_key = next(((lab, key) for pat, lab, key in _WIN_OPEN if re.search(pat, name)), ("", ""))
+        sub = str(it.get("Subheading (rubrik)") or "")
+        u = _win_u(sub, open_key)
+        if not u:
+            continue
+        frame = next((lab for pat, lab in _WIN_FRAME if re.search(pat, sub + " " + name)), "Window")
+        glazing = "2+1 glazing" if "2+1" in sub else "triple glazing" if "3-glas" in sub else "double glazing" if "2-glas" in sub else ""
+        extra = ", safety glass" if re.search(r"(?i)personsäker|härdglas", sub) else ", sound-reducing" if re.search(r"(?i)ljud", sub) else ""
+        key = f"{sub}|{open_label}"
+        fam = fams.setdefault(key, {"family": key, "subheading": sub, "bsab": bsab, "frame": frame, "glazing": glazing,
+                                    "opening": open_label, "u": u, "label": f"{frame}, {glazing}{extra}, {open_label}".replace(", ,", ",").strip(", "),
+                                    "options": []})
+        co2 = float(it.get(_COLS["co2"]) or 0) or None
+        area = round(w * h, 3)
+        fam["options"].append({"module": f"{size.group(1)}x{size.group(2)}", "w": w, "h": h, "area_m2": area,
+                               "cost": round(cost, 1), "cost_m2": round(cost / area, 1),
+                               "material": round(float(it.get(_COLS["material"]) or 0), 1),
+                               "labour_h": float(it.get(_COLS["labour"]) or 0),
+                               "co2": co2, "co2_m2": round(co2 / area, 2) if co2 else None,
+                               "row": it.get(_COLS["row"]), "name": name})
+    out = sorted(fams.values(), key=lambda f: (f["u"], f["frame"], f["opening"]))
+    for f in out:
+        f["options"].sort(key=lambda o: o["area_m2"])
+    res = {"available": True, "source": "Wikells Sektionsdata - material register (À-prislista), 2026",
+           "labour_rate_sek_h": _labour_rate(wb), "families": out}
+    cache.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+    return res

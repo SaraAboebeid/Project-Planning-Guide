@@ -10,13 +10,19 @@
    Price per m² = Σ the rows' construction cost + Wikells' overhead (Sektionsdata settings:
    2.72 × labour cost, 10 % on subcontracted work), as the main planner does, so it compares
    with the packaged Sektionsdata items (windows). Carbon = Σ Wikells' kg CO2e per m².
-   The U-value after depends on the building: U = 1 / (1/U_before + Σ thickness/λ). */
+   The U-value after depends on the building: U = 1 / (1/U_before + Σ thickness/λ).
+
+   Windows (2026-12-10): complete window units from the same register (BSAB NSC.11x,
+   GET /api/poseidon/wikells-windows), priced per piece in a Swedish module size; per m² of
+   window = (piece cost + the same overheads) ÷ module area. The Wizard's catalogue holds one
+   measure per window family at a reference module (the size nearest 12x12, a typical apartment
+   window); the Measures designer can pick any module. Sektionsdata windows only as a fallback. */
 import { SEKTIONSDATA } from "./sektionsdata";
 import { bumpCatalogue } from "./catalogueStore";
 
 export interface WkOption { t: number; cost: number; material?: number; labour_h?: number; row: number; name: string; co2: number | null }
 export interface WkFamily { family: string; base: string; lambda: number | null; options: WkOption[] }
-interface WkProducts { available: boolean; source?: string; labour_rate_sek_h?: number | null; categories: { name: string; families: WkFamily[] }[] }
+export interface WkProducts { available: boolean; source?: string; labour_rate_sek_h?: number | null; categories: { name: string; families: WkFamily[] }[] }
 interface WkLayerPrices { available: boolean; labour_rate_sek_h?: number | null; materials: Record<string, { candidates: WkOption[] }> }
 
 export type RegPart = "Walls" | "Roof" | "Floor";
@@ -33,8 +39,8 @@ const S = SEKTIONSDATA.settings ?? {};
 const OH_LABOUR = S["Overhead on labour"] ?? 2.72;
 const OH_UE = S["Overhead on subcontractor (UE)"] ?? 0.1;
 
-/** Register cost + Wikells' overheads, SEK/m². Blown insulation is bought in (UE): no material or labour in its row. */
-function priced(o: WkOption, rate: number): number {
+/** Register cost + Wikells' overheads, SEK/m² (or per piece). Blown insulation is bought in (UE): no material or labour in its row. */
+export function priced(o: { cost: number; material?: number | null; labour_h?: number | null }, rate: number): number {
   if (o.material == null || o.labour_h == null) return o.cost;
   const labour = o.labour_h * rate;
   const ue = Math.max(0, o.cost - o.material - labour);
@@ -43,7 +49,7 @@ function priced(o: WkOption, rate: number): number {
 
 /** λ: the register's, else the λ class in the name ("… 37" → 0.037), else typical for the material. */
 const LAMBDA_DEFAULT: Record<string, number> = { eps: 0.037, xps: 0.034, cellulose: 0.040, woodfibre: 0.040, gw_blown: 0.042, sw: 0.036, gw: 0.035, sw_facade: 0.037, gw_facade: 0.032, sw_roof: 0.036, pir: 0.023 };
-function lambdaOf(f: WkFamily): number | null {
+export function lambdaOf(f: WkFamily): number | null {
   if (f.lambda) return f.lambda;
   const m = /\b(3\d|4\d)\b/.exec(f.family);
   if (m) return Number(m[1]) / 1000;
@@ -51,7 +57,7 @@ function lambdaOf(f: WkFamily): number | null {
 }
 
 /** The boards of one family that together come closest to a thickness (up to three, reaching rather than falling short). */
-function bestCombo(f: WkFamily, t: number): WkOption[] {
+export function bestCombo(f: WkFamily, t: number): WkOption[] {
   const os = f.options;
   let best: WkOption[] = [os[0]!], score = Infinity;
   const consider = (c: WkOption[]) => {
@@ -85,6 +91,47 @@ let measures: RegMeasure[] = [];
 let info: { source: string; loaded: boolean; error: string | null } = { source: "", loaded: false, error: null };
 export const registerMeasures = () => measures;
 export const registerInfo = () => info;
+/* The raw register (for the Measures designer): products by category, and the windows. */
+let products: WkProducts | null = null;
+let windows: WkWindows | null = null;
+let labourRate: number = S["Labour rate (SEK/h)"] ?? 242;
+export const registerProducts = () => products;
+export const registerWindows = () => windows;
+export const registerLabourRate = () => labourRate;
+
+/* ── Windows ── */
+export interface WkWindowOption {
+  module: string; w: number; h: number; area_m2: number;
+  cost: number;            // SEK per piece, construction cost (excl. overheads and VAT)
+  cost_m2: number; material: number; labour_h: number;
+  co2: number | null; co2_m2: number | null; row: number; name: string;
+}
+export interface WkWindowFamily {
+  family: string; subheading: string; bsab: string; frame: string; glazing: string; opening: string; u: number; label: string;
+  options: WkWindowOption[];
+}
+export interface WkWindows { available: boolean; source?: string; labour_rate_sek_h?: number | null; families: WkWindowFamily[] }
+export interface WindowMeasure {
+  code: string; family: WkWindowFamily; option: WkWindowOption;
+  u: number; costPerM2: number; costPerPiece: number; co2PerM2: number | null; label: string;
+}
+/** The reference module of a family: the size nearest a 12x12 window (1.44 m²). */
+export const referenceOption = (f: WkWindowFamily): WkWindowOption =>
+  f.options.reduce((a, o) => (Math.abs(o.area_m2 - 1.44) < Math.abs(a.area_m2 - 1.44) ? o : a), f.options[0]!);
+export const windowCode = (f: WkWindowFamily, o: WkWindowOption) => `wkw:${f.family}:${o.module}:${o.row}`;
+/** A window family at one module size as a measure: per m² of window incl. Wikells' overheads. */
+export function windowMeasure(f: WkWindowFamily, o: WkWindowOption, rate = labourRate): WindowMeasure {
+  const piece = priced(o, rate);
+  return {
+    code: windowCode(f, o), family: f, option: o, u: f.u,
+    costPerPiece: Math.round(piece), costPerM2: Math.round(piece / o.area_m2),
+    co2PerM2: o.co2_m2 ?? (o.co2 != null ? o.co2 / o.area_m2 : null),
+    label: `${f.label} ${o.module}`,
+  };
+}
+/** One measure per window family, at its reference module (what the Wizard's catalogue lists). */
+export const registerWindowMeasures = (): WindowMeasure[] =>
+  windows?.available ? windows.families.filter((f) => f.options.length).map((f) => windowMeasure(f, referenceOption(f))) : [];
 
 function build(p: WkProducts, lp: WkLayerPrices): RegMeasure[] {
   const rate = p.labour_rate_sek_h ?? lp.labour_rate_sek_h ?? S["Labour rate (SEK/h)"] ?? 242;
@@ -130,8 +177,13 @@ export function loadRegister() {
   Promise.all([
     fetch("/api/poseidon/wikells-products").then((r) => (r.ok ? r.json() : null)),
     fetch("/api/poseidon/wikells-layer-prices").then((r) => (r.ok ? r.json() : null)),
-  ]).then(([p, lp]: [WkProducts | null, WkLayerPrices | null]) => {
+    // windows on their own: without them the Wizard falls back to Sektionsdata windows
+    fetch("/api/poseidon/wikells-windows").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]).then(([p, lp, w]: [WkProducts | null, WkLayerPrices | null, WkWindows | null]) => {
+    windows = w?.available ? w : null;
     if (!p?.available || !lp?.available) { info = { source: "", loaded: true, error: "The Wikells material register is not installed on this server." }; bumpCatalogue(); return; }
+    products = p;
+    labourRate = p.labour_rate_sek_h ?? lp.labour_rate_sek_h ?? labourRate;
     measures = build(p, lp);
     info = { source: p.source ?? "Wikells material register 2026", loaded: true, error: null };
     bumpCatalogue();

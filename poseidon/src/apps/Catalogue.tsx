@@ -137,7 +137,7 @@ function RegisterSection() {
         value={key} onPick={setPick} />
       <div className="col grow" style={{ gap: 4, minWidth: 0 }}>
         <div className="hint small">
-          {t("What the Renovation Wizard adds to walls, roof and ground floor, material by material: each layer is one row of the Wikells material register 2026 at a thickness Wikells sells (thick insulation as two or three boards). Price = the rows' construction cost + Wikells' overheads (2.72 × labour, 10 % on subcontracted work), excl. VAT. The insulation is ADDED to the existing part, so the U-value after depends on the building; the column shows it for a typical existing part (U {u}). Windows still come from Sektionsdata.", { u: key ? U_TYPICAL[key.split("|")[0] as MeasureComponent] : "" })}
+          {t("What the Renovation Wizard adds to walls, roof and ground floor, material by material: each layer is one row of the Wikells material register 2026 at a thickness Wikells sells (thick insulation as two or three boards). Price = the rows' construction cost + Wikells' overheads (2.72 × labour, 10 % on subcontracted work), excl. VAT. The insulation is ADDED to the existing part, so the U-value after depends on the building; the column shows it for a typical existing part (U {u}). Windows are complete window units from the same register (Sektionsdata only if the register is missing).", { u: key ? U_TYPICAL[key.split("|")[0] as MeasureComponent] : "" })}
         </div>
         <div className="sunken-panel grow" style={{ padding: 0, overflow: "auto" }}>
           <table className="list sheet">

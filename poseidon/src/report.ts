@@ -60,13 +60,13 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&
 const num = (v: number | null | undefined, d = 0) =>
   v == null || !Number.isFinite(v) ? "–" : new Intl.NumberFormat(locale(), { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
 const sek = (v: number) => (Math.abs(v) >= 1e6 ? `${num(v / 1e6, 1)} MSEK` : Math.abs(v) >= 1e4 ? `${num(v / 1e3)} kSEK` : `${num(v)} SEK`);
-const LEVEL_COLOR: Record<string, string> = { needed: "#c00000", consider: "#b45309", ok: "#2e7d32", unknown: "#808080" };
+const LEVEL_COLOR: Record<string, string> = { needed: "#b3261e", consider: "#f5b800", ok: "#1a8a6e", unknown: "#808080" };   // as the wizard
 
 /** A complete, self-contained HTML document (for an iframe or a print window). */
 export function reportHtml(title: string, c: ReportContent): string {
   const date = new Date(c.createdAt).toLocaleString(locale());
   const parts = (p: Record<string, string>) => Object.entries(p).map(([k, v]) =>
-    `<span class="chip" style="background:${LEVEL_COLOR[v] ?? "#808080"}" title="${esc(t(v))}">${esc(t(k))}</span>`).join(" ");
+    `<span class="chip" style="background:${LEVEL_COLOR[v] ?? "#808080"};color:${v === "consider" ? "#000" : "#fff"}" title="${esc(t(v))}">${esc(t(k))}</span>`).join(" ");
   const rank = c.ranking.map((r) => `<tr${r.flagged ? ' class="flag"' : ""}>
       <td class="n">${r.rank}</td><td>${r.flagged ? "⚑ " : ""}${esc(r.address)}</td><td>${esc(r.area ?? "–")}</td>
       <td class="n">${r.year ?? "–"}</td><td>${esc(r.eclass ?? "–")}</td><td class="n">${num(r.heating, 1)}</td>

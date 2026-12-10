@@ -1,0 +1,48 @@
+/* What the Measures designer saves, shared by every window (2026-12-10).
+
+   - The user's own measures (a layer build-up, or a register window at a module size that is not
+     the catalogue's reference size) are kept in the backend setting "designer-builds" as complete
+     Measure objects, so the Wizard, the optimiser and the report find them after a reload even
+     before the Wikells register has loaded. catalogue.ts lists them (designMeasures()).
+     Only the ones some building uses are kept.
+   - "Use for this building" writes that building's choices into the Wizard's setting "measures"
+     and tells an open Wizard window (onChoicesSaved), so the Measures table updates at once. */
+import type { Measure } from "../catalogue";
+import { bumpCatalogue } from "../catalogueStore";
+import { getSetting, putSetting } from "../stockStore";
+
+export const DESIGNS_KEY = "designer-builds";
+export type Choices = Record<string, Partial<Record<string, string>>>;
+
+let designs: Record<string, Measure> = {};
+export const designMeasures = (): Measure[] => Object.values(designs);
+
+let started = false;
+/** Load the saved designs once; the catalogue rebuilds when they arrive. */
+export function loadDesigns() {
+  if (started) return;
+  started = true;
+  void getSetting<Record<string, Measure>>(DESIGNS_KEY).then((v) => {
+    if (v && typeof v === "object") { designs = { ...v, ...designs }; bumpCatalogue(); }
+  });
+}
+
+const listeners = new Set<(c: Choices) => void>();
+/** The Wizard listens: the designer saved new choices. */
+export function onChoicesSaved(l: (c: Choices) => void) { listeners.add(l); return () => { listeners.delete(l); }; }
+
+/** Save one building's choices from the designer (part → measure code, "Heating" → system id),
+ *  registering the measures it made. Returns the saved choices of every building. */
+export async function applyDesign(rowId: string, parts: Partial<Record<string, string>>, made: Measure[]): Promise<Choices> {
+  for (const m of made) designs[m.code] = m;
+  bumpCatalogue();
+  const cur = (await getSetting<Choices>("measures")) ?? {};
+  const next: Choices = { ...cur, [rowId]: { ...(cur[rowId] ?? {}), ...parts } };
+  await putSetting("measures", next);
+  const used = new Set(Object.values(next).flatMap((c) => Object.values(c ?? {})));
+  designs = Object.fromEntries(Object.entries(designs).filter(([code]) => used.has(code)));
+  await putSetting(DESIGNS_KEY, designs);
+  bumpCatalogue();
+  listeners.forEach((l) => l(next));
+  return next;
+}

@@ -14,6 +14,7 @@ import { About, ReadMe } from "../apps/Small";
 import Viewer3D from "../apps/Viewer3D";
 import { ReportView, ReportsFolder } from "../apps/ReportsApps";
 import { CatalogueWindow } from "../apps/Catalogue";
+import MeasuresDesigner from "../apps/MeasuresDesigner";
 
 const DESKTOP_ICONS = ["stockmap", "stocktable", "wizard", "catalogue", "reports", "readme"] as const;
 
@@ -27,6 +28,7 @@ function renderApp(win: Win): ReactNode {
     case "facade": return <FacadeInspector win={win} />;
     case "report": return <ReportView win={win} />;
     case "catalogue": return <CatalogueWindow />;
+    case "designer": return <MeasuresDesigner win={win} />;
     case "viewer": return <Viewer3D />;
     case "readme": return <ReadMe />;
     case "reports": return <ReportsFolder />;

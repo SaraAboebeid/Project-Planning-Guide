@@ -16,12 +16,17 @@
 
    Since 2026-12-09 Walls, Roof and Floor come from the Wikells MATERIAL REGISTER 2026 instead,
    material by material (wikellsRegister.ts): insulation ADDED to the existing part, so the U-value
-   after depends on the building (uAfter). Sektionsdata stays for Windows, and is the fallback when
-   the register is not installed on the server. */
+   after depends on the building (uAfter). Since 2026-12-10 Windows come from the same register too
+   (complete window units, wikellsRegister.ts); Sektionsdata is the fallback when the register is
+   not installed on the server.
+
+   Plus the user's own build-ups from the Measures designer (designer/designStore.ts): layers or a
+   window module chosen for one building and saved with "Use for this building". */
 import { SEKTIONSDATA } from "./sektionsdata";
 import { BBR_RENOVATION_U } from "./planner/serviceLifeSE";
 import { cellValue, getCatalogueState, subscribeCatalogue, type Part } from "./catalogueStore";
-import { loadRegister, registerMeasures, type RegLayer } from "./wikellsRegister";
+import { loadRegister, registerMeasures, registerWindowMeasures, type RegLayer } from "./wikellsRegister";
+import { designMeasures, loadDesigns } from "./designer/designStore";
 
 export type MeasureComponent = Part;
 export const MEASURE_COMPONENTS: MeasureComponent[] = ["Walls", "Windows", "Roof", "Floor"];
@@ -55,6 +60,10 @@ export interface Measure {
   source: string;         // "Wikells Sektionsdata", "Your rows", or the catalogue's name
   addR?: number;          // added insulation (register measures): m²K/W added to the existing part
   layers?: RegLayer[];    // the register rows it is made of
+  /** Register windows: the module size the price per m² is for. */
+  window?: { family: string; module: string; w: number; h: number; costPerPiece: number; row: number };
+  /** Measures designer: the build-up as edited (layers.ts LayerSpec[]), to open it again. */
+  design?: unknown;
 }
 
 /** A typical existing U-value, for showing an added-insulation measure without a building. */
@@ -105,6 +114,17 @@ function build(): Measure[] {
       costPerM2: m.costPerM2, co2PerM2: m.co2PerM2, unit: "m²", meetsBbr: u <= (BBR_RENOVATION_U[m.part] ?? 0),
       source: "Wikells material register 2026", addR: m.addR, layers: m.layers });
   }
+  // Wikells material register: complete windows, one per family at its reference module
+  for (const w of registerWindowMeasures()) {
+    fromRegister.add("Windows");
+    out.push({ code: w.code, component: "Windows", group: `${w.family.frame}, ${w.family.glazing || "glazing"}`, label: w.label, u: w.u,
+      costPerM2: w.costPerM2, co2PerM2: w.co2PerM2, unit: "SEK/m² of window", meetsBbr: w.u <= (BBR_RENOVATION_U.Windows ?? 0),
+      source: "Wikells material register 2026",
+      window: { family: w.family.family, module: w.option.module, w: w.option.w, h: w.option.h, costPerPiece: w.costPerPiece, row: w.option.row } });
+  }
+  // the user's own designs (Measures designer)
+  const have = new Set(out.map((m) => m.code));
+  for (const m of designMeasures()) if (!have.has(m.code)) out.push(m);
   for (const ch of SEKTIONSDATA.chapters) for (const g of ch.groups) {
     const part = partOfGroup(ch.no, g.name);
     if (!part || fromRegister.has(part)) continue;
@@ -137,6 +157,7 @@ function build(): Measure[] {
 
 // Live bindings: importers always see the current list.
 loadRegister();
+loadDesigns();
 export let CATALOGUE: Measure[] = build();
 export let MEASURE_BY_CODE = new Map(CATALOGUE.map((m) => [m.code, m]));
 subscribeCatalogue(() => {

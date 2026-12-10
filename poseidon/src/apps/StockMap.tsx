@@ -59,8 +59,8 @@ function Legend() {
 const CARTO = "https://{s}.basemaps.cartocdn.com/{style}/{z}/{x}/{y}{r}.png";
 const CARTO_ATTR = "© OpenStreetMap © CARTO";
 export const BASEMAPS: { id: string; label: string; url?: string; attr?: string; sub?: string; bg: string; carto?: boolean }[] = [
-  { id: "osm", label: "Street map", url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", attr: "© OpenStreetMap", bg: "#dfdfdf" },
   { id: "light", label: "Light grey", url: CARTO.replace("{style}", "light_all"), attr: CARTO_ATTR, sub: "abcd", bg: "#f2f2f2", carto: true },
+  { id: "osm", label: "Street map", url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", attr: "© OpenStreetMap", bg: "#dfdfdf" },
   { id: "light-plain", label: "Light grey, no names", url: CARTO.replace("{style}", "light_nolabels"), attr: CARTO_ATTR, sub: "abcd", bg: "#f2f2f2", carto: true },
   { id: "voyager", label: "Soft colours", url: CARTO.replace("{style}", "rastertiles/voyager"), attr: CARTO_ATTR, sub: "abcd", bg: "#f2f2f2", carto: true },
   { id: "dark", label: "Dark", url: CARTO.replace("{style}", "dark_all"), attr: CARTO_ATTR, sub: "abcd", bg: "#262626", carto: true },
@@ -102,7 +102,7 @@ export default function StockMap({ embedded = false }: { embedded?: boolean }) {
   const focus = useFocus();
   const [basemap, setBasemap] = useState(() => {
     const v = localStorage.getItem(BASEMAP_KEY);
-    return BASEMAPS.some((b) => b.id === v) ? v! : "osm";
+    return BASEMAPS.some((b) => b.id === v) ? v! : "light";   // light grey by default (street map if no CARTO key)
   });
   const tiles = useRef<L.TileLayer | null>(null);
   const [carto, setCarto] = useState<string | null | undefined>(undefined);   // undefined = still asking
@@ -163,8 +163,8 @@ export default function StockMap({ embedded = false }: { embedded?: boolean }) {
     if (!m) return;
     localStorage.setItem(BASEMAP_KEY, basemap);
     if (carto === undefined) return;                      // wait for the key
-    let def = BASEMAPS.find((b) => b.id === basemap) ?? BASEMAPS[0];
-    if (def.carto && !carto) def = BASEMAPS[0];
+    let def = BASEMAPS.find((b) => b.id === basemap) ?? BASEMAPS[0];   // [0] = light grey
+    if (def.carto && !carto) def = BASEMAPS.find((b) => b.id === "osm")!;
     const url = def.url && def.carto ? `${def.url}?key=${encodeURIComponent(carto!)}` : def.url;
     tiles.current?.remove();
     tiles.current = url ? L.tileLayer(url, { maxZoom: 19, attribution: def.attr, subdomains: def.sub ?? "abc", detectRetina: false }).addTo(m) : null;
@@ -348,11 +348,6 @@ export default function StockMap({ embedded = false }: { embedded?: boolean }) {
           {drawing && (
             <div className="hint small" style={{ position: "absolute", left: 50, top: 8, zIndex: 501 }}>
               {t("Click the corners of the area. Double-click or press Enter to finish, Esc to cancel.")}
-            </div>
-          )}
-          {data && !drawing && embedded && (
-            <div className="hint small" style={{ position: "absolute", left: 50, bottom: 8, zIndex: 500, maxWidth: "70%" }}>
-              {t("Click a Poseidon building to add it to the list (again to take it off), or draw an area to add all inside.")}
             </div>
           )}
           {data && !drawing && !embedded && showOthers && zoom < OTHER_MIN_ZOOM && (

@@ -1,6 +1,6 @@
 /* Window manager: open/close/focus/minimise/maximise, drag + resize, and
    modal message boxes. Apps get it through useWM(). */
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode, type PointerEvent as RPointerEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as RPointerEvent } from "react";
 import type { IconName } from "../icons/PixelIcon";
 import { PixelIcon } from "../icons/PixelIcon";
 import { t, useLang } from "../i18n";
@@ -9,7 +9,7 @@ import { t, useLang } from "../i18n";
 export const winTitle = (w: Win) => t(w.title) + (w.titleArg ? ` ${w.titleArg}` : "");
 
 export type AppId = "stockmap" | "stocktable" | "csvimport" | "wizard" | "viewer" | "readme" | "about" | "reports"
-  | "history" | "facade" | "report" | "catalogue";
+  | "history" | "facade" | "report" | "catalogue" | "designer";
 
 export interface Win {
   id: string;
@@ -60,8 +60,22 @@ export const useWM = () => {
 
 let seq = 0;
 
+/* Open windows survive a page refresh: kept per browser tab (sessionStorage),
+   so a refresh brings back the same windows, where they were, with their props.
+   A new tab starts with a clean desktop. */
+const WINS_KEY = "poseidon-windows-v1";
+function savedWins(): Win[] {
+  try {
+    const ws = JSON.parse(sessionStorage.getItem(WINS_KEY) ?? "[]") as Win[];
+    if (!Array.isArray(ws)) return [];
+    seq = Math.max(seq, ...ws.map((w) => Number(String(w.id).slice(1)) || 0));
+    return ws.filter((w) => w && w.id && w.app);
+  } catch { return []; }
+}
+
 export function WMProvider({ children }: { children: ReactNode }) {
-  const [wins, setWins] = useState<Win[]>([]);        // array order = stacking order
+  const [wins, setWins] = useState<Win[]>(savedWins);        // array order = stacking order
+  useEffect(() => { try { sessionStorage.setItem(WINS_KEY, JSON.stringify(wins)); } catch { /* full: not restored */ } }, [wins]);
   const [boxes, setBoxes] = useState<MsgBox[]>([]);
 
   const focus = useCallback((id: string) => {

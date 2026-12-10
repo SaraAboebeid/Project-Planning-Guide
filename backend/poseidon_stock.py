@@ -711,6 +711,14 @@ async def get_wikells_layer_prices():
     return await run_in_threadpool(layer_prices)
 
 
+@router.get("/wikells-windows")
+async def get_wikells_windows():
+    """Complete window units from the Wikells material register (BSAB NSC.11x): per family
+    (frame, glazing, opening, U-value) every module size with its price per piece and per m²."""
+    from backend.wikells_layers import wikells_windows
+    return await run_in_threadpool(wikells_windows)
+
+
 @router.get("/building-edits")
 async def get_building_edits():
     return await run_in_threadpool(_get_building_edits)

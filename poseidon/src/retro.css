@@ -161,7 +161,8 @@ input.field, select.field, textarea.field {
 input.field:disabled { background: var(--face); }
 
 fieldset.group { border: 0; box-shadow: var(--groove); padding: 10px 10px 8px; margin: 8px 0 0; }
-fieldset.group > legend { padding: 0 3px; }
+/* the groove is a box-shadow, so its top line would run through the title: mask it */
+fieldset.group > legend { padding: 0 3px; background: var(--face); position: relative; }
 
 .sunken-panel { background: var(--field); box-shadow: var(--sunken); padding: 2px; overflow: auto; }
 .hr { height: 2px; box-shadow: var(--groove); margin: 6px 0; }

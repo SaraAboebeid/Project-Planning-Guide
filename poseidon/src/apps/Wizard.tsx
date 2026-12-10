@@ -21,7 +21,8 @@ import StockTable, { type TableEmbed } from "./StockTable";
 import { useLang, buildingUse, locale } from "../i18n";
 import { PixelIcon } from "../icons/PixelIcon";
 import { EpcChip } from "../ui";
-import { openApp, openFacade, openHistory } from "./launch";
+import { openApp, openDesigner, openFacade, openHistory } from "./launch";
+import { onChoicesSaved } from "../designer/designStore";
 import { useStock, entrances, type Row } from "../useStock";
 import { getSetting, putSetting } from "../stockStore";
 import { inspectStreetView } from "../facadeRun";
@@ -57,7 +58,10 @@ type StepId = (typeof STEPS)[number]["id"];
 const STEP_AT = (id: StepId) => STEPS.findIndex((s) => s.id === id);
 
 const C_LABEL: Record<CriterionKey, string> = { E: "Energy (heating need, energy model)", F: "Façade condition", C: "Building characteristics" };
-const LEVEL_COLOR: Record<RecLevel, string> = { needed: "#c00000", consider: "#b45309", ok: "#2e7d32", unknown: "#808080" };
+/* Part status: red / yellow / green, checked for colour-blind readers (the old
+   red and orange were almost the same). Yellow is light, so its letters are black. */
+const LEVEL_COLOR: Record<RecLevel, string> = { needed: "#b3261e", consider: "#f5b800", ok: "#1a8a6e", unknown: "#808080" };
+const levelText = (bg: string) => (bg === LEVEL_COLOR.consider ? "#000" : "#fff");
 const COMP_SHORT: Record<string, string> = { Walls: "W", Windows: "Wi", Roof: "R", Floor: "F", "Heating system": "H" };
 
 /** Filters for the table in "Buildings & data": they only HIDE rows; the list itself
@@ -76,14 +80,21 @@ export default function Wizard({ win }: { win?: Win }) {
   const wm = useWM();
   const [, t] = useLang();
   const { data, rows, allBodies, st } = useStock();
-  const [step, setStep] = useState(0);
+  // the step survives a page refresh (with the window itself, see desktop/wm.tsx)
+  const [step, setStep] = useState(() => Math.min(STEPS.length - 1, Number(sessionStorage.getItem("poseidon-wizard-step")) || 0));
+  useEffect(() => { sessionStorage.setItem("poseidon-wizard-step", String(step)); }, [step]);
   const cur: StepId = STEPS[step].id;
 
   /* ── the list: buildings picked on the map (here or in the Poseidon Map window).
      Every later step works on exactly these. "Continue" on the Poseidon Map opens step 1. ── */
   const picked = useSelection();
   const openedAt = win?.props?.at;
-  useEffect(() => { if (win?.props?.scope === "selection") setStep(0); }, [openedAt]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // "Continue" on the map opens step 1 - but not when the window is merely restored after a refresh
+  const firstAt = useRef(openedAt);
+  useEffect(() => {
+    const fresh = openedAt !== firstAt.current || Date.now() - Number(openedAt ?? 0) < 5000;
+    if (fresh && win?.props?.scope === "selection") setStep(0);
+  }, [openedAt]);  // eslint-disable-line react-hooks/exhaustive-deps
   const listRows = useMemo(() => rows.filter((r) => r.ids.some((id) => picked.has(id))), [rows, picked]);
   const [pane, setPane] = useState<Pane>("both");
   const allIds = useMemo(() => rows.flatMap((r) => r.ids), [rows]);
@@ -195,7 +206,7 @@ export default function Wizard({ win }: { win?: Win }) {
   }
 
   function exportRanking() {
-    const head = [t("Rank"), t("Address"), t("Priority (0–100)"), "E", "F", "C", t("Confidence"), t("Why"),
+    const head = [t("Rank"), t("Address"), t("Priority (0–100)"), t("Energy"), t("Façade"), t("Building"), t("Data quality"), t("Why"),
       ...ASSESSED_COMPONENTS.map((c) => t(c)), t("RC heating (kWh/m²·yr)"), t("Year"), t("Energy class"),
       t("Past renovations"), t("Façade inspection"), t("Flagged for renovation")];
     const body = ranked.map(({ p, r }, i) => [
@@ -230,6 +241,8 @@ export default function Wizard({ win }: { win?: Win }) {
   const [choices, setChoices] = useState<Record<string, Partial<Record<ChoiceKey, string>>>>({});
   useEffect(() => {
     getSetting<typeof choices>("measures").then((v) => v && setChoices(v));
+    // the Measures designer (its own window) saved a building's design: take the saved choices
+    return onChoicesSaved((c) => setChoices(c as typeof choices));
   }, []);
   const prices: Prices = useMemo(() => ({ district_heating: heatPrice, electricity: elPrice, biomass: hvacPrice("biomass") }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -728,7 +741,7 @@ export default function Wizard({ win }: { win?: Win }) {
         t("{n} buildings use national default U-values for walls, roof or windows because no data exists for them.", { n: stats.defU }),
         t("{a} buildings had floors or height corrected from the energy certificate's heated area (Atemp); {b} have an outline that does not match their certificate and get no energy score.", { a: geoFixed, b: geoBad }),
         t("{n} buildings have façade photos analysed. Street imagery cannot show hairline cracks.", { n: stats.fac }),
-        t("Walls, roof and ground floor: insulation added to the existing part, priced material by material from the Wikells material register 2026 (construction cost + Wikells' overheads, excl. VAT); the U-value after is worked out from each building's own U-value. Scaffolding, removing old render or cladding and moisture repairs are not included. Windows: Wikells Sektionsdata prices for new windows."),
+        t("Walls, roof and ground floor: insulation added to the existing part, priced material by material from the Wikells material register 2026 (construction cost + Wikells' overheads, excl. VAT); the U-value after is worked out from each building's own U-value. Scaffolding, removing old render or cladding and moisture repairs are not included. Windows: complete new windows from the same register (price per window + the same overheads, per m² of window; Sektionsdata only if the register is missing). Build-ups and windows chosen in the Measures designer are priced the same way."),
         t("Energy prices are today's list prices (Göteborg Energi district heating 2024–25, SE3 retail electricity) — replace them with Poseidon's own tariffs."),
         t("The climate goal is city-wide and per inhabitant; scoring it per building with primary energy is the housing companies' translation, not the city's own rule."),
       ],
@@ -879,8 +892,9 @@ export default function Wizard({ win }: { win?: Win }) {
                 <table className="list sheet">
                   <thead><tr>
                     <th className="num">#</th><th title={t("Flagged for renovation")}>⚑</th><th>{t("Address")}</th>
-                    <th>{t("Priority")}</th><th title={t(C_LABEL.E)}>E</th><th title={t(C_LABEL.F)}>F</th><th title={t(C_LABEL.C)}>C</th>
-                    <th>{t("Confidence")}</th><th>{t("Parts")}</th><th>{t("Why")}</th>
+                    <th>{t("Priority")}</th><th title={t(C_LABEL.E)}>{t("Energy")}</th><th title={t(C_LABEL.F)}>{t("Façade")}</th><th title={t(C_LABEL.C)}>{t("Building")}</th>
+                    <th title={t("How much of the score rests on real data rather than defaults")}>{t("Data quality")}</th>
+                    <th title={t("Walls, windows, roof, floor, heating: red = renovation needed, yellow = worth considering, green = OK")}>{t("Parts")}</th><th>{t("Why")}</th>
                   </tr></thead>
                   <tbody>
                     {ranked.map(({ p, r }, i) => (
@@ -946,7 +960,7 @@ export default function Wizard({ win }: { win?: Win }) {
                           const code = chosen(m.r.id, c);
                           return (
                             <td key={c} style={{ whiteSpace: "nowrap" }}>
-                              <span className="part-chip" style={{ background: LEVEL_COLOR[level] }} title={`${t(c)}: ${t(level)}`}>{COMP_SHORT[c]}</span>
+                              <span className="part-chip" style={{ background: LEVEL_COLOR[level], color: levelText(LEVEL_COLOR[level]) }} title={`${t(c)}: ${t(level)}`}>{COMP_SHORT[c]}</span>
                               <MeasureSelect c={c} u0={models.get(m.r.id)?.u0[c] ?? null} value={code} onChange={(v) => setChoice(m.r.id, c, v)} />
                             </td>
                           );
@@ -985,6 +999,9 @@ export default function Wizard({ win }: { win?: Win }) {
                           {m.climate ? `${fmtN(m.climate.pet)} ${m.climate.meetsPet ? "≤" : ">"} ${ASSUMPTIONS.petGoal.value} ${m.climate.meetsPet ? "✓" : "✗"}` : "–"}
                         </td>
                         <td style={{ whiteSpace: "nowrap" }}>
+                          <button className="btn mini" disabled={!models.has(m.r.id)} title={t("Design the measures of this building in 3D, layer by layer, with Wikells products")}
+                            onClick={() => openDesigner(wm, m.r.id, m.r.b.addr ?? m.r.id,
+                              Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, chosen(m.r.id, c)])))}>{t("Design…")}</button>
                           <button className="btn mini" disabled={!!optBusy || !models.has(m.r.id)} title={t("Optimise this building")}
                             onClick={() => runOptimiser([m.r.id], optRule)}>⚙</button>
                           <button className="btn mini" disabled={!!optBusy || !models.has(m.r.id)} title={t("Compare several packages for this building")}
@@ -1550,7 +1567,7 @@ function PartsLogicDialog({ onClose }: { onClose: () => void }) {
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);
-  const chip = (txt: string, color: string) => <span className="part-chip" style={{ background: color }}>{txt}</span>;
+  const chip = (txt: string, color: string) => <span className="part-chip" style={{ background: color, color: levelText(color) }}>{txt}</span>;
   const lifeText = (c: string) => {
     const l = COMPONENT_LIFE[c];
     if (!l || l.minYears == null) return [t("more than 50 years"), t("50 years or older → worth considering (have it inspected)")];
@@ -1612,7 +1629,7 @@ function PartsLogicDialog({ onClose }: { onClose: () => void }) {
 function PartsLegend() {
   const [, t] = useLang();
   const [info, setInfo] = useState(false);
-  const chip = (txt: string, color: string) => <span className="part-chip" style={{ background: color }}>{txt}</span>;
+  const chip = (txt: string, color: string) => <span className="part-chip" style={{ background: color, color: levelText(color) }}>{txt}</span>;
   return (
     <div className="hint small row" style={{ flexWrap: "wrap", gap: 10 }}>
       <button className="btn mini" style={{ padding: "0 6px" }} onClick={() => setInfo(true)} title={t("How the parts are judged")}>ⓘ {t("How are parts judged?")}</button>
@@ -1632,7 +1649,7 @@ function RankRow({ i, p, r, flagged, rec, bar, onFlag, onHistory, onFacade }: {
 }) {
   const [, t] = useLang();
   const sc = (k: CriterionKey) => p.scores[k].available
-    ? <span title={p.scores[k].note}>{bar(p.scores[k].value, CRITERION_COLORS[k], 34)}</span>
+    ? <span title={p.scores[k].note} style={{ whiteSpace: "nowrap" }}>{bar(p.scores[k].value, CRITERION_COLORS[k], 34)} <span className="small">{Math.round(p.scores[k].value)}</span></span>
     : <span className="muted" title={p.scores[k].note}>—</span>;
   return (
     <tr className={flagged ? "flagged" : undefined}>
@@ -1647,7 +1664,7 @@ function RankRow({ i, p, r, flagged, rec, bar, onFlag, onHistory, onFacade }: {
       <td style={{ whiteSpace: "nowrap" }} className="link-cell" onClick={onHistory} title={t("Click to record past renovations")}>
         {ASSESSED_COMPONENTS.map((c) => {
           const v = rec?.[c];
-          return <span key={c} className="part-chip" style={{ background: LEVEL_COLOR[v?.level ?? "unknown"] }}
+          return <span key={c} className="part-chip" style={{ background: LEVEL_COLOR[v?.level ?? "unknown"], color: levelText(LEVEL_COLOR[v?.level ?? "unknown"]) }}
             title={`${t(c)}: ${t(v?.level ?? "unknown")}\n${(v?.reasons ?? []).join("\n")}`}>{COMP_SHORT[c]}</span>;
         })}
       </td>

@@ -47,6 +47,9 @@ app = FastAPI(title="Project Planning Guide API", version="0.1.0")
 app.include_router(accounts.router)
 # Poseidon app: manual corrections to the Poseidon building list (backend/poseidon_stock.py).
 app.include_router(poseidon_stock.router)
+# Send a saved report to Framtiden AB for review (backend/poseidon_review.py, 2026-12-10).
+from backend import poseidon_review  # noqa: E402
+app.include_router(poseidon_review.router)
 # Poseidon catalogue: edits, uploaded and supplier-API catalogues (backend/poseidon_catalogue.py).
 app.include_router(poseidon_catalogue.router)
 # Poseidon staged renovation plan: MILP timing of measures within a budget (backend/poseidon_staged.py).
