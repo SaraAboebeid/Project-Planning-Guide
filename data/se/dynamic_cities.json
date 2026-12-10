@@ -203,5 +203,38 @@
    59.3349,
    18.07013
   ]
+ },
+ "vargarda": {
+  "name": "Vårgårda",
+  "nuts2": "SE23",
+  "bbox4326": [
+   12.55977,
+   57.86277,
+   12.97645,
+   58.11004
+  ],
+  "slug": "vargarda",
+  "eubucco": "data/eubucco/vargarda.gpkg",
+  "kommun": "Vårgårda",
+  "region_kommuns": [
+   "Vårgårda"
+  ],
+  "kommun_codes": {
+   "Vårgårda": "1442"
+  },
+  "kommun_code": "1442",
+  "clip_to_footprints": true,
+  "on_demand": true,
+  "built": true,
+  "epw": "SWE_VG_Molla.025240_TMYx.2011-2025.epw",
+  "stats": {
+   "buildings": 12025,
+   "with_energy": 1069,
+   "epw": "SWE_VG_Molla.025240_TMYx.2011-2025.epw"
+  },
+  "center": [
+   58.03855,
+   12.79646
+  ]
  }
 }

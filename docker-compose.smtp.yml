@@ -1,5 +1,5 @@
-# Send the sign-in emails through the SERVER's own Postfix (which relays to
-# mail.chalmers.se on port 25, no login). Only for the hosted server: it is
+# Send the sign-in emails through the SERVER's own Postfix (port 25, no login),
+# which relays them through mail.chalmers.se. Only for the hosted server: it is
 # merged on top of docker-compose.prod.yml by docker-compose.master.yml, so
 # docker-compose.prod.yml on its own still runs on any machine.
 #
@@ -12,11 +12,15 @@
 #      /etc/postfix/main.cf, e.g.
 #        mynetworks = 127.0.0.0/8 [::ffff:127.0.0.0]/104 [::1]/128 172.22.0.0/16
 #      then: systemctl restart postfix
-#   3. in .env: SMTP_HOST (e.g. mail.chalmers.se), SMTP_PORT=25, SMTP_FROM,
+#   3. in .env: SMTP_HOST=smtp.docker.internal, SMTP_PORT=25, SMTP_FROM,
 #      HOST_GATEWAY=172.22.0.1, SMTP_USER/SMTP_PASSWORD empty.
 #
-# Inside the container SMTP_HOST is pointed at the host (HOST_GATEWAY), so the
-# mail goes to the host's Postfix, which forwards it.
+# SMTP_HOST is NOT the real mail server: it is a name that exists only inside the
+# container and points at the host (HOST_GATEWAY), so the mail goes to the host's
+# Postfix, which relays it through mail.chalmers.se. Use its own name such as
+# smtp.docker.internal - not mail.chalmers.se (that would hijack the real name
+# inside the container) and not host.docker.internal (that name already points
+# at the host for EPSM and the façade detector, and would get two addresses).
 
 services:
   backend:
