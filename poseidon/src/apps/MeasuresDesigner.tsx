@@ -46,9 +46,14 @@ interface WinPick { family: string; module: string }
 interface Draft { layers: Record<LayerPart, LayerSpec[]>; window: WinPick | null; heating: string }
 
 export default function MeasuresDesigner({ win }: { win: Win }) {
+  return <DesignerBody rowId={String(win.props?.rowId ?? "")} initial={win.props?.initial as Partial<Record<string, string>> | undefined} />;
+}
+
+/** The designer itself: in its own window, or embedded in the Wizard's Measures step (embedded). */
+export function DesignerBody({ rowId, initial: initialProp, embedded = false }: {
+  rowId: string; initial?: Partial<Record<string, string>>; embedded?: boolean;
+}) {
   const [, t] = useLang();
-  const rowId = String(win.props?.rowId ?? "");
-  const initialProp = win.props?.initial as Partial<Record<string, string>> | undefined;
   const { data, rows, st } = useStock();
   const catVer = useCatalogueVersion();
   const hvacVer = useHvacVersion();
@@ -226,7 +231,7 @@ export default function MeasuresDesigner({ win }: { win: Win }) {
   const reset = () => { if (fromChoices) { setDraft({ layers: fromChoices.layers, window: fromChoices.window, heating: fromChoices.heating }); setTouched(new Set()); setStatus(null); } };
 
   return (
-    <div className="window-body" style={{ flexDirection: "row", gap: 6, overflow: "hidden" }}>
+    <div className={embedded ? undefined : "window-body"} style={{ display: "flex", flexDirection: "row", gap: 6, overflow: "hidden", ...(embedded ? { flex: 1, minHeight: 0, minWidth: 0 } : {}) }}>
       {/* ── left: the building in 3D ── */}
       <div className="col" style={{ flex: "1.15 1 0", minWidth: 320, gap: 4 }}>
         <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
@@ -438,10 +443,10 @@ function WindowsTab({ u0, area, windows, rate, value, onChange, filter, setFilte
               return (
                 <tr key={f.family} className={on ? "sel" : undefined} onClick={() => pick(o.module)} title={f.subheading}>
                   <td><input type="radio" checked={on} onChange={() => pick(o.module)} /></td>
-                  <td>{f.label.split(", ").map((x) => t(x)).join(", ")}</td>
+                  <td style={{ whiteSpace: "normal", minWidth: 150 }}>{f.label.split(", ").map((x) => t(x)).join(", ")}</td>
                   <td className="num" style={{ color: on ? undefined : f.u <= target ? "var(--good)" : undefined, fontWeight: f.u <= target ? "bold" : undefined }}>{f.u}</td>
                   <td onClick={(e) => e.stopPropagation()}>
-                    <select className="field" style={{ minHeight: 18 }} value={o.module}
+                    <select className="field" style={{ minHeight: 18, width: 108 }} value={o.module}
                       onChange={(e) => { setModOf({ ...modOf, [f.family]: e.target.value }); if (on) pick(e.target.value); }}>
                       {f.options.map((x) => <option key={`${x.module}-${x.row}`} value={x.module}>{x.module} ({nf(x.area_m2, 2)} m²)</option>)}
                     </select>

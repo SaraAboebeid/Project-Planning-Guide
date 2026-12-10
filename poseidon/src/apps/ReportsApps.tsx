@@ -26,10 +26,10 @@ export async function reviewStatus(reportId: string): Promise<ReviewState[]> {
 }
 
 /** "Send to Framtiden for review…" with an optional note, and the review's status. */
-export function ReviewBar({ rep }: { rep: SavedReport | null }) {
+export function ReviewBar({ rep, startOpen = false }: { rep: SavedReport | null; startOpen?: boolean }) {
   const wm = useWM();
   const [, t] = useLang();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [reviews, setReviews] = useState<ReviewState[]>([]);
@@ -75,8 +75,9 @@ export function ReviewBar({ rep }: { rep: SavedReport | null }) {
 
 type WMApi = ReturnType<typeof useWM>;
 
-export function openReport(wm: WMApi, id: string, title: string) {
-  wm.open("report", { key: `report:${id}`, title: "Report –", titleArg: title, icon: "report", w: 1100, h: 720, props: { id } });
+/** review: open with the "Send to Framtiden for review" note already showing. */
+export function openReport(wm: WMApi, id: string, title: string, review = false) {
+  wm.open("report", { key: `report:${id}`, title: "Report –", titleArg: title, icon: "report", w: 1100, h: 720, props: review ? { id, review: true } : { id } });
 }
 
 /* Saved reports refresh whenever one is saved or deleted. */
@@ -145,7 +146,7 @@ export function ReportView({ win }: { win: Win }) {
         <button className="btn default" disabled={!rep} onClick={() => rep && !printReport(rep.title, rep.content)
           && wm.msg({ title: "Print", icon: "warning", text: t("The browser blocked the print window. Allow pop-ups for this site and try again.") })}>{t("Print…")}</button>
         <button className="btn" disabled={!rep} onClick={remove}>{t("Delete")}</button>
-        <ReviewBar rep={rep} />
+        <ReviewBar rep={rep} startOpen={!!win.props?.review} />
       </div>
       <div className="window-body flush sunken-panel" style={{ padding: 0 }}>
         {err ? <div style={{ padding: 16 }}>{err}</div>

@@ -23,6 +23,7 @@ import { PixelIcon } from "../icons/PixelIcon";
 import { EpcChip } from "../ui";
 import { openApp, openDesigner, openFacade, openHistory } from "./launch";
 import { onChoicesSaved } from "../designer/designStore";
+import { DesignerBody } from "./MeasuresDesigner";
 import { useStock, entrances, type Row } from "../useStock";
 import { getSetting, putSetting } from "../stockStore";
 import { inspectStreetView } from "../facadeRun";
@@ -238,23 +239,45 @@ export default function Wizard({ win }: { win?: Win }) {
   const setHeatPrice = (v: number) => setCarrier("prices", "district_heating", v);
   const setElPrice = (v: number) => setCarrier("prices", "electricity", v);
   type ChoiceKey = MeasureComponent | "Heating";
+  const goalPickRef = useRef<Map<string, OptPoint | null>>(new Map());
   const [choices, setChoices] = useState<Record<string, Partial<Record<ChoiceKey, string>>>>({});
   useEffect(() => {
     getSetting<typeof choices>("measures").then((v) => v && setChoices(v));
+    // the saved choices may have changed elsewhere (another tab, the server): re-read them when this
+    // tab gets focus again, so a stale page neither shows nor saves old choices
+    const reload = () => { if (document.visibilityState === "visible") getSetting<typeof choices>("measures").then((v) => v && setChoices(v), () => {}); };
+    window.addEventListener("focus", reload);
+    document.addEventListener("visibilitychange", reload);
     // the Measures designer (its own window) saved a building's design: take the saved choices
-    return onChoicesSaved((c) => setChoices(c as typeof choices));
+    const off = onChoicesSaved((c) => setChoices(c as typeof choices));
+    return () => { off(); window.removeEventListener("focus", reload); document.removeEventListener("visibilitychange", reload); };
   }, []);
   const prices: Prices = useMemo(() => ({ district_heating: heatPrice, electricity: elPrice, biomass: hvacPrice("biomass") }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [heatPrice, elPrice, hvacVer]);
   const measureRows = useMemo(() => ranked.filter(({ r }) => flagged.has(r.id)).map(({ r }) => r), [ranked, flagged]);
+  /* Measures step (2026-12-10): "Design in 3D" (default) = building list + the Measures designer
+     embedded for the chosen building; "Table" = every flagged building's choices in one table. */
+  const [measView, setMeasView] = useState<"design" | "table">(() => (sessionStorage.getItem("poseidon-measures-view") === "table" ? "table" : "design"));
+  useEffect(() => { sessionStorage.setItem("poseidon-measures-view", measView); }, [measView]);
+  const [designId, setDesignId] = useState<string | null>(() => sessionStorage.getItem("poseidon-design-building"));
+  useEffect(() => { if (designId) sessionStorage.setItem("poseidon-design-building", designId); }, [designId]);
   const catVer = useCatalogueVersion();
   /** A building's U-value today for a part (what EPSM RC used) - added insulation builds on it. */
   const U_KEY: Record<MeasureComponent, "wall" | "win" | "roof" | "floor"> = { Walls: "wall", Windows: "win", Roof: "roof", Floor: "floor" };
   const rowOf = useMemo(() => new Map(ranked.map(({ r }) => [r.id, r])), [ranked]);
   const u0Of = (rowId: string, c: MeasureComponent): number | null => rowOf.get(rowId)?.rc?.u_used?.[U_KEY[c]] ?? null;
-  /** The catalogue's suggestion (cheapest meeting BBR on this building) for parts the ranking says need work; heating kept. */
+  /** The starting suggestion (2026-12-10, user: "we want the lowest cost meeting the goal"): the
+      optimiser's cheapest package (life-cycle cost) that meets the climate goal. Until it has run, or
+      if no package reaches the goal: the catalogue's cheapest measure meeting the building regulations
+      for parts the ranking says need work, heating kept. */
   const suggested = (rowId: string, c: ChoiceKey): string => {
+    const g = goalPickRef.current.get(rowId);
+    if (g) return c === "Heating" ? g.pkg.heating : g.pkg.envelope[c as MeasureComponent] ?? "";
+    return bbrSuggested(rowId, c);
+  };
+  /** The catalogue's cheapest measure meeting the building regulations, for parts that need work; heating kept. */
+  const bbrSuggested = (rowId: string, c: ChoiceKey): string => {
     if (c === "Heating") return BASE_SYSTEM;
     const level = recs.get(rowId)?.[c]?.level;
     return level === "needed" || level === "consider" ? recommendedMeasure(c, u0Of(rowId, c))?.code ?? "" : "";
@@ -292,8 +315,21 @@ export default function Wizard({ win }: { win?: Win }) {
   /* Optimiser: Pareto fronts per flagged building (computed on demand, cached per catalogue/prices). */
   const [fronts, setFronts] = useState<Record<string, OptPoint[]>>({});
   const [optBusy, setOptBusy] = useState<{ done: number; total: number } | null>(null);
-  const [optRule, setOptRule] = useState<OptRule>("lcc");
+  const [optRule, setOptRule] = useState<OptRule>("goal");
   useEffect(() => { setFronts({}); }, [catVer, prices]);
+  /* The suggestion = the cheapest package meeting the climate goal: optimise every flagged building
+     in the background once its energy model is there (fronts are cached until prices/catalogue change). */
+  const goalPick = useMemo(() => new Map(Object.entries(fronts).map(([id, f]) => [id, pickFromFront(f, "goal")])), [fronts]);
+  goalPickRef.current = goalPick;
+  const frontsBusy = useRef(false);
+  useEffect(() => {
+    if (step < STEP_AT("measures") || frontsBusy.current || optBusy) return;
+    const todo = measureRows.map((r) => r.id).filter((id) => !fronts[id] && models.has(id));
+    if (!todo.length) return;
+    frontsBusy.current = true;
+    void ensureFronts(todo).finally(() => { frontsBusy.current = false; });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, measureRows, models, fronts]);
   async function ensureFronts(rowIds: string[]): Promise<Record<string, OptPoint[]>> {
     const out: Record<string, OptPoint[]> = { ...fronts };
     const todo = rowIds.filter((id) => !out[id] && models.has(id));
@@ -314,7 +350,7 @@ export default function Wizard({ win }: { win?: Win }) {
     const init: Variant[] = [
       { id: "v0", name: t("Your plan"), pkg: packageOf(r.id) },
       { id: "v1", name: t("Catalogue suggestion"), pkg: {
-        envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, suggested(r.id, c)]).filter(([, v]) => v)) as Envelope, heating: BASE_SYSTEM } },
+        envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, bbrSuggested(r.id, c)]).filter(([, v]) => v)) as Envelope, heating: BASE_SYSTEM } },
     ];
     const names: Record<OptRule, string> = { lcc: "Optimiser: lowest life-cycle cost", carbon: "Optimiser: lowest life-cycle carbon", goal: "Optimiser: cheapest that meets the climate goal" };
     (["lcc", "carbon", "goal"] as OptRule[]).forEach((rule, i) => {
@@ -431,7 +467,7 @@ export default function Wizard({ win }: { win?: Win }) {
       { id: "none", label: "Do nothing (reference)", byRow: from(() => ({ envelope: {}, heating: BASE_SYSTEM })), isBaseline: true },
       { id: "yours", label: "Your plan (Measures step)", byRow: from(packageOf) },
       { id: "suggested", label: "Catalogue suggestion (meets the building regulations), keep district heating", byRow: from((id) => ({
-          envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, suggested(id, c)]).filter(([, v]) => v)) as Envelope, heating: BASE_SYSTEM })) },
+          envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, bbrSuggested(id, c)]).filter(([, v]) => v)) as Envelope, heating: BASE_SYSTEM })) },
       { id: "hp", label: "Ground-source heat pump only, no envelope work", byRow: from(() => ({ envelope: {}, heating: "gshp" })) },
       { id: "lcc", label: "Optimiser: lowest life-cycle cost", byRow: front("lcc") },
       { id: "carbon", label: "Optimiser: lowest life-cycle carbon", byRow: front("carbon") },
@@ -750,11 +786,13 @@ export default function Wizard({ win }: { win?: Win }) {
   }, [ranked, reportRows, flagged, scoped, sc, weights, ws, ahp, recs, measureTable, measureTotals, heatPrice, elPrice, stats, stockClimate, decision, alpha, plan, plans, timeline, stage, stageBuildings, milestoneStatus, stageRegret, doneItems, t]);
   const reportPreview = useMemo(() => (cur === "report" ? reportHtml(reportTitle, reportContent) : ""), [step, reportTitle, reportContent]);
 
-  async function doSaveReport() {
+  /** review: save, then open the saved report with the "send to Framtiden" note showing. */
+  async function doSaveReport(review = false) {
     setSavingReport(true);
     try {
       const saved = await saveReport(reportTitle.trim() || t("Renovation priorities"), reportContent);
       reportsChanged();
+      if (review) { openReport(wm, saved.id, saved.title, true); return; }
       const r = await wm.msg({ title: "Report saved", icon: "info", buttons: ["Open", "OK"],
         text: t("\"{name}\" is saved in the Reports folder.", { name: saved.title }) });
       if (r === "Open") openReport(wm, saved.id, saved.title);
@@ -937,8 +975,43 @@ export default function Wizard({ win }: { win?: Win }) {
                 <div className="small muted">{t("Searches every combination of catalogue measures (keep, or one of the non-dominated options per part) and heating systems, over {n} years. Applying a result replaces your choices; the energy model then checks the heating after renovation.", { n: ASSUMPTIONS.studyPeriodYr.value })}</div>
               </fieldset>
               {measureBusy && <div className="small">{t("Energy model: calculating the effect of the measures…")}</div>}
-              <PartsLegend />
-              <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
+              <div className="row" style={{ gap: 0 }}>
+                <button className={`btn${measView === "design" ? " pressed" : ""}`} onClick={() => setMeasView("design")}
+                  title={t("One building at a time: the building in 3D and its walls, roof, ground floor, windows and heating, layer by layer with Wikells products")}>{t("Design in 3D")}</button>
+                <button className={`btn${measView === "table" ? " pressed" : ""}`} onClick={() => setMeasView("table")}
+                  title={t("All flagged buildings in one table")}>{t("Table")}</button>
+              </div>
+              {measView === "design" && (() => {
+                const selId = measureTable.some((m) => m.r.id === designId) ? designId! : measureTable[0]?.r.id ?? null;
+                const sel = measureTable.find((m) => m.r.id === selId);
+                const initial = sel ? Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, chosen(sel.r.id, c)])) : undefined;
+                return (
+                  <div className="row grow" style={{ minHeight: 0, alignItems: "stretch", gap: 6 }}>
+                    <div className="sunken-panel" style={{ width: 300, flex: "none", padding: 0, overflow: "auto" }}>
+                      <table className="list sheet">
+                        <thead><tr><th>{t("Building")}</th><th className="num">{t("Investment")}</th><th className="num" title={t("Primary energy after renovation (kWh per m² a year, heating and hot water). ✓ = at or below Gothenburg's goal of {g}, ✗ = above it.", { g: ASSUMPTIONS.petGoal.value })}>{t("Climate goal")}</th></tr></thead>
+                        <tbody>
+                          {measureTable.map((m) => (
+                            <tr key={m.r.id} className={m.r.id === selId ? "sel" : undefined} style={{ cursor: "pointer" }} onClick={() => setDesignId(m.r.id)}>
+                              <td>{m.r.b.addr}</td>
+                              <td className="num">{sekShort(m.cost)}</td>
+                              <td className="num" style={{ color: m.climate ? (m.climate.meetsPet ? "var(--good)" : "#a00000") : undefined, fontWeight: "bold" }}>
+                                {m.climate ? `${fmtN(m.climate.pet)} ${m.climate.meetsPet ? "✓" : "✗"}` : "–"}
+                              </td>
+                            </tr>
+                          ))}
+                          {!measureTable.length && <tr><td colSpan={3} className="muted" style={{ padding: 8, whiteSpace: "normal" }}>{t("Flag buildings in the Ranking step to plan measures for them.")}</td></tr>}
+                        </tbody>
+                      </table>
+                    </div>
+                    {sel && (models.has(sel.r.id)
+                      ? <DesignerBody key={`${sel.r.id}|${JSON.stringify(initial)}`} rowId={sel.r.id} initial={initial} embedded />
+                      : <div className="hint grow">{t("Waiting for the energy model of this building (EPSM RC) - it gives today's U-values and areas.")}</div>)}
+                  </div>
+                );
+              })()}
+              {measView === "table" && <PartsLegend />}
+              {measView === "table" && <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
                 <table className="list sheet wrap-head">
                   <thead><tr>
                     <th>{t("Building")}</th>
@@ -1012,7 +1085,7 @@ export default function Wizard({ win }: { win?: Win }) {
                     {!measureTable.length && <tr><td colSpan={15} className="muted" style={{ padding: 10 }}>{t("Flag buildings in the Ranking step to plan measures for them.")}</td></tr>}
                   </tbody>
                 </table>
-              </div>
+              </div>}
               {measureTable.length > 0 && (
                 <div className="row" style={{ gap: 16 }}>
                   <b>{t("Total")}:</b>
@@ -1024,12 +1097,12 @@ export default function Wizard({ win }: { win?: Win }) {
                   <span>{t("Climate goal")} {measureTotals.meetGoal} / {measureTable.length}</span>
                 </div>
               )}
-              <div className="hint small">
+              {measView === "table" && <div className="hint small">
                 <b>{t("How to read the table")}:</b>{" "}
                 {t("Every saving is compared with doing nothing: the building as it is today, still on district heating, over {n} years. Money saved = what doing nothing would cost (energy bills) minus what this package costs (investment, replacements, upkeep and the remaining bills), in today's money; red and negative means the package costs more than it saves on energy. CO₂ saved = emissions avoided in operation minus the carbon embodied in the new materials.", { n: ASSUMPTIONS.studyPeriodYr.value })}{" "}
                 {t("Climate goal: the building's primary energy number (kWh per m² a year for heating and hot water, weighted by energy source) after renovation. ✓ = at or below Gothenburg's {g} kWh/m², so it meets the goal; ✗ = above it. Example: 90 > {g} ✗ misses the goal, 55 ≤ {g} ✓ meets it.", { g: ASSUMPTIONS.petGoal.value })}
-              </div>
-              <div className="small muted">{t("* provisional values in the heating-system catalogue. Heating after renovation with ≈ is an estimate until the energy model has run.")}</div>
+              </div>}
+              {measView === "table" && <div className="small muted">{t("* provisional values in the heating-system catalogue. Heating after renovation with ≈ is an estimate until the energy model has run.")}</div>}
             </>
           )}
 
@@ -1271,7 +1344,9 @@ export default function Wizard({ win }: { win?: Win }) {
                   <option value="all">{t("all buildings in scope")}</option>
                 </select>
                 <span className="grow" />
-                <button className="btn default" disabled={savingReport} onClick={doSaveReport}>{savingReport ? t("Saving…") : t("Save report")}</button>
+                <button className="btn default" disabled={savingReport} onClick={() => doSaveReport()}>{savingReport ? t("Saving…") : t("Save report")}</button>
+                <button className="btn" disabled={savingReport} onClick={() => doSaveReport(true)}
+                  title={t("Saves the report in the Reports folder and opens it, ready to send to Framtiden with a note.")}>{t("Save and send to Framtiden…")}</button>
                 <button className="btn" onClick={() => !printReport(reportTitle, reportContent)
                   && wm.msg({ title: "Print", icon: "warning", text: t("The browser blocked the print window. Allow pop-ups for this site and try again.") })}>{t("Print…")}</button>
                 <button className="btn" onClick={() => openApp(wm, "reports")}>{t("Open Reports")}</button>
@@ -1611,7 +1686,7 @@ function PartsLogicDialog({ onClose }: { onClose: () => void }) {
           <p style={{ margin: "2px 0 6px" }}>{t("Only real U-values count — from the energy certificate or a renovation you recorded with its U-value — never national default values. A poor U-value alone never makes a part 'needed': it is a chance to save energy, not damage.")}</p>
           <b>{t("What the verdict is used for")}</b>
           <ul style={{ margin: "2px 0 6px 18px", padding: 0 }}>
-            <li>{t("Measures step: parts marked 'needed' or 'worth considering' get the catalogue's suggestion (the cheapest option that meets the building regulations); OK parts get no measure. You or the optimiser can change any of them.")}</li>
+            <li>{t("Measures step: each building starts with the cheapest package (life-cycle cost over the study period) that meets the climate goal - measures and heating system together. If no package reaches the goal, parts marked 'needed' or 'worth considering' get the cheapest option that meets the building regulations. You, the designer or the optimiser can change any of them.")}</li>
             <li>{t("Staged plan: 'needed' parts are done first when 'Parts past their service life first' is ticked.")}</li>
             <li>{t("The building ranking (which buildings first) is separate: it uses energy need, façade condition and building characteristics with your weights.")}</li>
           </ul>

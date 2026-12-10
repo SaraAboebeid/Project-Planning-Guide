@@ -120,7 +120,7 @@ ${c.totals?.meetGoal != null ? `<div>${esc(t("With the planned measures: {ok} of
 <ul>${c.method.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>
 <h2>${esc(t("Ranking"))} (${c.ranking.length})</h2>
 <table><thead><tr><th>#</th><th>${esc(t("Address"))}</th><th>${esc(t("Area"))}</th><th>${esc(t("Year"))}</th><th>${esc(t("Energy class"))}</th>
-<th>${esc(t("RC heating (kWh/m²·yr)"))}</th><th>${esc(t("Priority"))}</th><th>E</th><th>F</th><th>C</th><th>${esc(t("Confidence"))}</th><th>${esc(t("Parts"))}</th><th>${esc(t("Why"))}</th></tr></thead>
+<th>${esc(t("RC heating (kWh/m²·yr)"))}</th><th>${esc(t("Priority"))}</th><th>${esc(t("Energy"))}</th><th>${esc(t("Façade"))}</th><th>${esc(t("Building"))}</th><th>${esc(t("Data quality"))}</th><th>${esc(t("Parts"))}</th><th>${esc(t("Why"))}</th></tr></thead>
 <tbody>${rank}</tbody></table>
 ${c.measures.length ? `<h2>${esc(t("Recommended measures"))} (${c.measures.length})</h2>
 <table><thead><tr><th>${esc(t("Building"))}</th><th>${esc(t("Measures"))}</th><th>${esc(t("Heating before (MWh/yr)"))}</th><th>${esc(t("Heating after (MWh/yr)"))}</th>

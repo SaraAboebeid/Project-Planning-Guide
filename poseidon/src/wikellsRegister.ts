@@ -115,9 +115,10 @@ export interface WindowMeasure {
   code: string; family: WkWindowFamily; option: WkWindowOption;
   u: number; costPerM2: number; costPerPiece: number; co2PerM2: number | null; label: string;
 }
-/** The reference module of a family: the size nearest a 12x12 window (1.44 m²). */
+/** The reference module of a family: 12x12 if Wikells sells it, else the size nearest its area (1.44 m²). */
 export const referenceOption = (f: WkWindowFamily): WkWindowOption =>
-  f.options.reduce((a, o) => (Math.abs(o.area_m2 - 1.44) < Math.abs(a.area_m2 - 1.44) ? o : a), f.options[0]!);
+  f.options.find((o) => o.module === "12x12")
+  ?? f.options.reduce((a, o) => (Math.abs(o.area_m2 - 1.44) < Math.abs(a.area_m2 - 1.44) ? o : a), f.options[0]!);
 export const windowCode = (f: WkWindowFamily, o: WkWindowOption) => `wkw:${f.family}:${o.module}:${o.row}`;
 /** A window family at one module size as a measure: per m² of window incl. Wikells' overheads. */
 export function windowMeasure(f: WkWindowFamily, o: WkWindowOption, rate = labourRate): WindowMeasure {
@@ -129,9 +130,11 @@ export function windowMeasure(f: WkWindowFamily, o: WkWindowOption, rate = labou
     label: `${f.label} ${o.module}`,
   };
 }
-/** One measure per window family, at its reference module (what the Wizard's catalogue lists). */
+/** One measure per window family, at its reference module (what the Wizard's catalogue lists).
+ *  Fixed (non-opening) panes are left out here - as the only window of a flat they would win every
+ *  "cheapest" suggestion; the Measures designer still offers them. */
 export const registerWindowMeasures = (): WindowMeasure[] =>
-  windows?.available ? windows.families.filter((f) => f.options.length).map((f) => windowMeasure(f, referenceOption(f))) : [];
+  windows?.available ? windows.families.filter((f) => f.options.length && f.opening !== "fixed").map((f) => windowMeasure(f, referenceOption(f))) : [];
 
 function build(p: WkProducts, lp: WkLayerPrices): RegMeasure[] {
   const rate = p.labour_rate_sek_h ?? lp.labour_rate_sek_h ?? S["Labour rate (SEK/h)"] ?? 242;

@@ -156,8 +156,8 @@ const SV: Record<string, string> = {
   "Only real U-values count — from the energy certificate or a renovation you recorded with its U-value — never national default values. A poor U-value alone never makes a part 'needed': it is a chance to save energy, not damage.":
     "Bara verkliga U-värden räknas – från energideklarationen eller en renovering du registrerat med U-värde – aldrig nationella standardvärden. Ett dåligt U-värde ensamt gör aldrig en del 'behövs': det är en möjlighet att spara energi, inte en skada.",
   "What the verdict is used for": "Vad bedömningen används till",
-  "Measures step: parts marked 'needed' or 'worth considering' get the catalogue's suggestion (the cheapest option that meets the building regulations); OK parts get no measure. You or the optimiser can change any of them.":
-    "Åtgärdssteget: delar markerade 'behövs' eller 'värt att överväga' får katalogens förslag (det billigaste alternativet som klarar byggreglerna); OK-delar får ingen åtgärd. Du eller optimeraren kan ändra vilken som helst.",
+  "Measures step: each building starts with the cheapest package (life-cycle cost over the study period) that meets the climate goal - measures and heating system together. If no package reaches the goal, parts marked 'needed' or 'worth considering' get the cheapest option that meets the building regulations. You, the designer or the optimiser can change any of them.":
+    "Åtgärdssteget: varje byggnad börjar med det billigaste paketet (livscykelkostnad över kalkylperioden) som klarar klimatmålet - åtgärder och uppvärmningssystem tillsammans. Om inget paket når målet får delar markerade 'behövs' eller 'värt att överväga' det billigaste alternativet som klarar byggreglerna. Du, ritverktyget eller optimeraren kan ändra vilken som helst av dem.",
   "Staged plan: 'needed' parts are done first when 'Parts past their service life first' is ticked.": "Etappvis plan: delar som 'behövs' görs först när 'Delar som passerat sin livslängd först' är ikryssat.",
   "The building ranking (which buildings first) is separate: it uses energy need, façade condition and building characteristics with your weights.":
     "Rangordningen av byggnader (vilka byggnader först) är separat: den använder energibehov, fasadskick och byggnadens egenskaper med dina vikter.",
@@ -689,6 +689,15 @@ const SV: Record<string, string> = {
   "Review:": "Granskning:",
   "{n} comments": "{n} kommentarer",
   "1 comment": "1 kommentar",
+  "Design in 3D": "Utforma i 3D",
+  "Render": "Puts",
+  "Primary energy after renovation (kWh per m² a year, heating and hot water). ✓ = at or below Gothenburg's goal of {g}, ✗ = above it.": "Primärenergital efter renovering (kWh per m² och år, uppvärmning och varmvatten). ✓ = på eller under Göteborgs mål {g}, ✗ = över det.",
+  "Table": "Tabell",
+  "Goal": "Mål",
+  "All flagged buildings in one table": "Alla flaggade byggnader i en tabell",
+  "One building at a time: the building in 3D and its walls, roof, ground floor, windows and heating, layer by layer with Wikells products": "En byggnad i taget: byggnaden i 3D och dess väggar, tak, bottenbjälklag, fönster och uppvärmning, skikt för skikt med Wikells produkter",
+  "Save and send to Framtiden…": "Spara och skicka till Framtiden …",
+  "Saves the report in the Reports folder and opens it, ready to send to Framtiden with a note.": "Sparar rapporten i mappen Rapporter och öppnar den, redo att skickas till Framtiden med ett meddelande.",
   "Check the status again": "Kontrollera statusen igen",
   "Note to Framtiden (optional)": "Meddelande till Framtiden (valfritt)",
   "Sending…": "Skickar …",

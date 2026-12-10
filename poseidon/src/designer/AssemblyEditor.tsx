@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import { locale, useLang } from "../i18n";
 import type { WkProducts } from "../wikellsRegister";
 import { LAYER_BY_ID, layerThermals, STUD_FRACTION, type LayerPart, type LayerSpec } from "./layerLib";
-import { PART_CATS, asWikells, famKey, figuresOf, layerCost, type FamRef } from "./layers";
+import { asWikells, famKey, figuresOf, layerCost, partCategories, type FamRef } from "./layers";
 
 const nf = (v: number, d = 0) => new Intl.NumberFormat(locale(), { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
 
@@ -32,19 +32,23 @@ export default function AssemblyEditor({ part, layers, onChange, u0, existingLab
     const j = i + d; if (j < 0 || j >= layers.length) return;
     const ls = [...layers]; [ls[i], ls[j]] = [ls[j]!, ls[i]!]; onChange(ls);
   };
-  /** The product list: the part's own register categories first, then the rest (filtered by the search). */
+  /** The product list: only this part's register categories (walls: wall materials, roof: roof
+      materials, ground floor: floor materials); a layer already using another product keeps it. */
   const cats = useMemo(() => {
-    const all = products?.categories ?? [];
-    const own = PART_CATS[part].map((n) => all.find((c) => c.name === n)).filter(Boolean) as WkProducts["categories"];
-    return [...own, ...all.filter((c) => !own.includes(c))];
-  }, [products, part]);
+    const own = partCategories(products, part);
+    const extra = layers.flatMap((l) => {
+      const ref = l.wikells ? idx.get(famKey(l.wikells.cat, l.wikells.family)) : undefined;
+      return ref && !own.some((c) => c.name === ref.cat && c.families.includes(ref.f)) ? [{ name: ref.cat, families: [ref.f] }] : [];
+    });
+    return [...own, ...extra] as WkProducts["categories"];
+  }, [products, part, layers, idx]);
   const options = (current?: string) => {
     const ql = q.trim().toLowerCase();
     return (<>
       {cats.map((c) => {
         const fs = c.families.filter((f) => !ql || f.family.toLowerCase().includes(ql) || famKey(c.name, f.family) === current);
         return fs.length ? (
-          <optgroup key={c.name} label={`Wikells · ${t(c.name)}`}>
+          <optgroup key={c.name} label={`Wikells · ${t(part === "Walls" && c.name === "Interior plaster" ? "Render" : c.name)}`}>
             {fs.map((f) => <option key={c.name + f.family} value={famKey(c.name, f.family)}>
               {f.family}{f.lambda ? ` (λ ${f.lambda})` : ""} · {f.options.length > 1 ? `${f.options[0]!.t}–${f.options[f.options.length - 1]!.t} mm` : `${f.options[0]!.t} mm`}</option>)}
           </optgroup>

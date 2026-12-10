@@ -26,10 +26,29 @@ export interface FamRef { cat: string; f: WkFamily }
 export const famKey = (cat: string, family: string) => `${cat}|${family}`;
 /** Register categories that belong to each part, in the order they are offered. */
 export const PART_CATS: Record<LayerPart, string[]> = {
-  Walls: ["Wall insulation", "Facade cladding & render", "Facade boards & wind barrier boards", "Membranes, vapour & wind barriers"],
-  Roof: ["Roof & attic insulation", "Roof covering", "Membranes, vapour & wind barriers", "Interior boards & linings"],
+  Walls: ["Wall insulation", "Facade cladding & render", "Interior plaster", "Facade boards & wind barrier boards",
+    "Timber framing, battens & panels", "Masonry", "Membranes, vapour & wind barriers"],
+  Roof: ["Roof & attic insulation", "Roof covering", "Membranes, vapour & wind barriers", "Timber framing, battens & panels", "Interior boards & linings"],
   Floor: ["Floor & joist insulation", "Ground & foundation insulation", "Interior boards & linings"],
 };
+/** Categories that mix parts: only these families are offered for the part (2026-12-10, user:
+    "wall materials only under walls, floor materials for floor, roof materials for roof"). */
+export const PART_FAMILY_FILTER: Partial<Record<LayerPart, Record<string, RegExp>>> = {
+  Walls: { "Interior plaster": /rivputs|spritputs|grovputs|akrylputs/i },          // renders, used outside
+  Roof: { "Interior boards & linings": /^gipsskiva(?! golv)|^gipsskiva brand|takplywood|^gipskortplank/i, "Timber framing, battens & panels": /råspont/i },
+  Floor: { "Interior boards & linings": /golv/i },
+};
+/** The register's categories (and families) offered for a part - nothing from other parts. */
+export function partCategories(p: WkProducts | null, part: LayerPart): WkProducts["categories"] {
+  const cats = p?.categories ?? [];
+  const filt = PART_FAMILY_FILTER[part] ?? {};
+  return PART_CATS[part].flatMap((n) => {
+    const c = cats.find((x) => x.name === n);
+    if (!c) return [];
+    const re = filt[n];
+    return re ? [{ ...c, families: c.families.filter((f) => re.test(f.family)) }] : [c];
+  }).filter((c) => c.families.length > 0);
+}
 export function famIndex(p: WkProducts | null): Map<string, FamRef> {
   const m = new Map<string, FamRef>();
   for (const c of p?.categories ?? []) for (const f of c.families) m.set(famKey(c.name, f.family), { cat: c.name, f });
