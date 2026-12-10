@@ -24,6 +24,8 @@ import { EpcChip } from "../ui";
 import { openApp, openDesigner, openFacade, openHistory } from "./launch";
 import { onChoicesSaved } from "../designer/designStore";
 import { DesignerBody } from "./MeasuresDesigner";
+import ScenarioCompare, { type CompareColumn } from "./ScenarioCompare";
+import { createScenario, deleteScenario, loadScenarios, renameScenario, resetScenarioBuilding, setActiveScenario, setScenarioChoices, useScenarios, type Scenario } from "../scenarios";
 import { useStock, entrances, type Row } from "../useStock";
 import { getSetting, putSetting } from "../stockStore";
 import { inspectStreetView } from "../facadeRun";
@@ -40,7 +42,7 @@ import { useCatalogueVersion } from "../catalogueStore";
 import { price as hvacPrice, setCarrier, useHvacVersion } from "../hvacStore";
 import {
   ASSUMPTIONS, BASE_SYSTEM, CARBON, DEFAULT_PRICES, HEATING_SYSTEMS, PRICE_SCENARIOS, annuityFactor, baselineEval, buildingModel, climateCheck,
-  evaluate, measureOptions, optimise, pickFromFront, stageItems, stageTimeline, stageValue, type StageBuilding, type StageItem, type StageSettings, regretMatrix, scaled, type BuildingModel, type Envelope, type OptPoint, type OptRule, type Package, type Prices,
+  evaluate, measureOptions, optimise, pickFromFront, bestPackage, GOAL_MARGIN, type Objective, stageItems, stageTimeline, stageValue, type StageBuilding, type StageItem, type StageSettings, regretMatrix, scaled, type BuildingModel, type Envelope, type OptPoint, type OptRule, type Package, type Prices,
 } from "../analysis";
 import { printReport, reportHtml, saveReport, type ReportContent, type ReportMeasureRow } from "../report";
 import { openReport, reportsChanged } from "./ReportsApps";
@@ -240,12 +242,19 @@ export default function Wizard({ win }: { win?: Win }) {
   const setElPrice = (v: number) => setCarrier("prices", "electricity", v);
   type ChoiceKey = MeasureComponent | "Heating";
   const goalPickRef = useRef<Map<string, OptPoint | null>>(new Map());
+  /* Scenarios (2026-12-10): the open one is what the whole Wizard shows and edits; Plan = none. */
+  const scn = useScenarios();
+  const scen = scn.active;
   const [choices, setChoices] = useState<Record<string, Partial<Record<ChoiceKey, string>>>>({});
   useEffect(() => {
     getSetting<typeof choices>("measures").then((v) => v && setChoices(v));
     // the saved choices may have changed elsewhere (another tab, the server): re-read them when this
     // tab gets focus again, so a stale page neither shows nor saves old choices
-    const reload = () => { if (document.visibilityState === "visible") getSetting<typeof choices>("measures").then((v) => v && setChoices(v), () => {}); };
+    const reload = () => {
+      if (document.visibilityState !== "visible") return;
+      getSetting<typeof choices>("measures").then((v) => v && setChoices(v), () => {});
+      void loadScenarios();
+    };
     window.addEventListener("focus", reload);
     document.addEventListener("visibilitychange", reload);
     // the Measures designer (its own window) saved a building's design: take the saved choices
@@ -258,7 +267,10 @@ export default function Wizard({ win }: { win?: Win }) {
   const measureRows = useMemo(() => ranked.filter(({ r }) => flagged.has(r.id)).map(({ r }) => r), [ranked, flagged]);
   /* Measures step (2026-12-10): "Design in 3D" (default) = building list + the Measures designer
      embedded for the chosen building; "Table" = every flagged building's choices in one table. */
-  const [measView, setMeasView] = useState<"design" | "table">(() => (sessionStorage.getItem("poseidon-measures-view") === "table" ? "table" : "design"));
+  const [measView, setMeasView] = useState<"design" | "table" | "compare">(() => {
+    const v = sessionStorage.getItem("poseidon-measures-view");
+    return v === "table" || v === "compare" ? v : "design";
+  });
   useEffect(() => { sessionStorage.setItem("poseidon-measures-view", measView); }, [measView]);
   const [designId, setDesignId] = useState<string | null>(() => sessionStorage.getItem("poseidon-design-building"));
   useEffect(() => { if (designId) sessionStorage.setItem("poseidon-design-building", designId); }, [designId]);
@@ -282,8 +294,18 @@ export default function Wizard({ win }: { win?: Win }) {
     const level = recs.get(rowId)?.[c]?.level;
     return level === "needed" || level === "consider" ? recommendedMeasure(c, u0Of(rowId, c))?.code ?? "" : "";
   };
-  /** The user's choice, else the suggestion. */
-  const chosen = (rowId: string, c: ChoiceKey): string => {
+  /** The choice in a scenario: its own change, else the plan's. */
+  const chosenIn = (sc: Scenario | null, rowId: string, c: ChoiceKey): string => {
+    const v = sc?.changes[rowId]?.[c];
+    if (v !== undefined && (!v || c === "Heating" || MEASURE_BY_CODE.get(v))) return v;
+    return planChosen(rowId, c);
+  };
+  /** The open scenario's choice (the plan's when no scenario is open). */
+  const chosen = (rowId: string, c: ChoiceKey): string => chosenIn(scen, rowId, c);
+  /** Does the open scenario change this part of this building (compared with the plan)? */
+  const changedHere = (rowId: string, c: ChoiceKey): boolean => !!scen && chosenIn(scen, rowId, c) !== planChosen(rowId, c);
+  /** The plan: the user's choice, else the suggestion. */
+  const planChosen = (rowId: string, c: ChoiceKey): string => {
     const v = choices[rowId]?.[c];
     // a saved measure that is no longer in the catalogue (e.g. a Sektionsdata wall before the
     // Wikells material register took over, 2026-12-09) falls back to the suggestion; "" = none, kept
@@ -291,14 +313,28 @@ export default function Wizard({ win }: { win?: Win }) {
     return v ?? suggested(rowId, c);
   };
   const saveChoices = (next: typeof choices) => { void putSetting("measures", next).catch(() => {}); return next; };
-  const setChoice = (rowId: string, c: ChoiceKey, code: string) =>
+  const setChoice = (rowId: string, c: ChoiceKey, code: string) => {
+    if (scen) { setScenarioChoices(scen.id, { [rowId]: { [c]: code } }); return; }
     setChoices((s) => saveChoices({ ...s, [rowId]: { ...(s[rowId] ?? {}), [c]: code } }));
+  };
   /** Set a whole package (all parts + heating) on several buildings at once. */
-  const applyPackages = (byRow: Record<string, Package>) => setChoices((s) => {
+  const applyPackages = (byRow: Record<string, Package>) => {
+    if (scen) {
+      setScenarioChoices(scen.id, Object.fromEntries(Object.entries(byRow).map(([rowId, p]) =>
+        [rowId, { ...Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, p.envelope[c] ?? ""])), Heating: p.heating }])));
+      return;
+    }
+    applyPlanPackages(byRow);
+  };
+  const applyPlanPackages = (byRow: Record<string, Package>) => setChoices((s) => {
     const next = { ...s };
     for (const [rowId, p] of Object.entries(byRow))
       next[rowId] = { ...Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, p.envelope[c] ?? ""])), Heating: p.heating };
     return saveChoices(next);
+  });
+  const packageIn = (sc: Scenario | null, rowId: string): Package => ({
+    envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, chosenIn(sc, rowId, c)]).filter(([, v]) => v)) as Envelope,
+    heating: chosenIn(sc, rowId, "Heating") || BASE_SYSTEM,
   });
   const packageOf = (rowId: string): Package => ({
     envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, chosen(rowId, c)]).filter(([, v]) => v)) as Envelope,
@@ -316,6 +352,32 @@ export default function Wizard({ win }: { win?: Win }) {
   const [fronts, setFronts] = useState<Record<string, OptPoint[]>>({});
   const [optBusy, setOptBusy] = useState<{ done: number; total: number } | null>(null);
   const [optRule, setOptRule] = useState<OptRule>("goal");
+  /* "Fill this scenario" (2026-12-10): one objective, optionally only packages meeting the climate goal. */
+  const [fillObj, setFillObj] = useState<Objective>("lcc");
+  const [fillGoal, setFillGoal] = useState(true);
+  const [fillWhich, setFillWhich] = useState<"scope" | "one">("scope");
+  const scopeIds = (sc: Scenario | null) => {
+    const ids = measureRows.map((r) => r.id);
+    return sc?.buildings ? ids.filter((id) => sc.buildings!.includes(id)) : ids;
+  };
+  async function fillScenario(ids: string[]) {
+    const byRow: Record<string, Package> = {};
+    const none: string[] = [];
+    for (let i = 0; i < ids.length; i++) {
+      setOptBusy({ done: i, total: ids.length });
+      await new Promise((res) => setTimeout(res, 0));          // keep the window responsive
+      const bm = models.get(ids[i]!);
+      const p = bm ? bestPackage(bm, prices, fillObj, fillGoal) : null;
+      if (p) byRow[ids[i]!] = p.pkg; else none.push(rowOf.get(ids[i]!)?.b.addr ?? ids[i]!);
+    }
+    setOptBusy(null);
+    applyPackages(byRow);
+    if (none.length) await wm.msg({ title: "Fill this scenario", icon: "info", text: <>{fillGoal
+      ? t("No package in the catalogue brings these buildings to the climate goal ({goal} kWh/m² primary energy); their measures were left unchanged:", { goal: ASSUMPTIONS.petGoal.value })
+      : t("These buildings have no energy model result yet; their measures were left unchanged:")}<br /><span className="small">{none.join(", ")}</span></> });
+  }
+  /* New scenario form */
+  const [newScen, setNewScen] = useState<{ name: string; scope: "all" | "pick"; pick: Set<string>; copy: boolean } | null>(null);
   useEffect(() => { setFronts({}); }, [catVer, prices]);
   /* The suggestion = the cheapest package meeting the climate goal: optimise every flagged building
      in the background once its energy model is there (fronts are cached until prices/catalogue change). */
@@ -429,7 +491,7 @@ export default function Wizard({ win }: { win?: Win }) {
     const annual = ev && base ? base.opCostYr - ev.opCostYr : 0;
     return { r, parts, cost, before, after: afterKwh, payback: annual > 0 && cost > 0 ? cost / annual : null, annual, ev, base, climate, pkg };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [measureRows, after, prices, runKey, choices, models]);
+  }), [measureRows, after, prices, runKey, choices, models, scen]);
   const measureTotals = useMemo(() => ({
     cost: measureTable.reduce((s, m) => s + m.cost, 0),
     savingMWh: measureTable.reduce((s, m) => s + (m.after == null ? 0 : (m.before - m.after) / 1000), 0),
@@ -474,7 +536,7 @@ export default function Wizard({ win }: { win?: Win }) {
       { id: "goal", label: "Optimiser: cheapest that meets the climate goal", byRow: front("goal") },
     ];
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [measureRows, models, fronts, choices, recs, catVer]);
+  }, [measureRows, models, fronts, choices, recs, catVer, scen]);
   useEffect(() => { if (cur === "goal") void ensureFronts(measureRows.map((r) => r.id)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [step, measureRows, fronts]);
 
   const decision = useMemo(() => {
@@ -819,6 +881,7 @@ export default function Wizard({ win }: { win?: Win }) {
           ))}
           <div className="small" style={{ marginTop: 12, opacity: 0.9 }}>
             {t(scoped.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: scoped.length })}<br />{stats.fac} {t("façades inspected")}<br />{flagged.size} {t("flagged")}
+            <br /><span title={t("The scenario the Wizard shows and edits - change it in the Measures step")}>{t("Scenario:")} <b>{scen ? scen.name : t("Plan")}</b></span>
           </div>
           <div style={{ marginTop: "auto", alignSelf: "center" }}><PixelIcon name="wizard" size={64} /></div>
         </div>
@@ -960,19 +1023,76 @@ export default function Wizard({ win }: { win?: Win }) {
                 <input className="field" style={{ width: 58 }} type="number" step={0.05} value={elPrice}
                   onChange={(e) => setElPrice(Number(e.target.value))} />
               </div>
+              {/* ── scenario bar: what everything below shows and edits ── */}
+              <div className="row scenario-bar" style={{ flexWrap: "wrap", gap: 6, padding: "4px 6px", background: scen ? "#fff8d6" : undefined, border: "1px solid var(--shadow, #808080)" }}>
+                <b>{t("Scenario:")}</b>
+                <select className="field" value={scen?.id ?? ""} onChange={(e) => setActiveScenario(e.target.value || null)} style={{ minWidth: 180 }}>
+                  <option value="">{t("Plan")}</option>
+                  {scn.list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </select>
+                <button className="btn" onClick={() => setNewScen({ name: t("Scenario {n}", { n: scn.list.length + 1 }), scope: "all", pick: new Set(), copy: false })}>{t("New scenario…")}</button>
+                {scen && <button className="btn" onClick={async () => { const n = window.prompt(t("New name for the scenario"), scen.name); if (n) renameScenario(scen.id, n); }}>{t("Rename…")}</button>}
+                {scen && <button className="btn" onClick={async () => {
+                  const r = await wm.msg({ title: "Delete scenario", icon: "warning", buttons: ["Yes", "No"], text: t("Delete the scenario \"{name}\"? The plan is not changed.", { name: scen.name }) });
+                  if (r === "Yes") deleteScenario(scen.id);
+                }}>{t("Delete")}</button>}
+                <span className="small muted grow">
+                  {scen
+                    ? t("You are editing \"{name}\": changes go into this scenario only; the plan stays as it is. {n} buildings changed.", { name: scen.name, n: Object.keys(scen.changes).filter((id) => measureRows.some((r) => r.id === id) && ([...MEASURE_COMPONENTS, "Heating"] as ChoiceKey[]).some((c) => changedHere(id, c))).length })
+                    : t("You are editing the plan. Make a scenario to try something else without changing the plan, then compare.")}
+                </span>
+              </div>
+              {newScen && (
+                <fieldset className="group" style={{ marginTop: 0 }}>
+                  <legend>{t("New scenario")}</legend>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+                    <label>{t("Name:")} <input className="field" value={newScen.name} onChange={(e) => setNewScen({ ...newScen, name: e.target.value })} style={{ width: 200 }} /></label>
+                    <label><input type="radio" checked={newScen.scope === "all"} onChange={() => setNewScen({ ...newScen, scope: "all" })} /> {t("About all {n} flagged buildings", { n: measureRows.length })}</label>
+                    <label><input type="radio" checked={newScen.scope === "pick"} onChange={() => setNewScen({ ...newScen, scope: "pick" })} /> {t("About some buildings only")}</label>
+                    {scen && <label title={t("Start from the open scenario's changes instead of the plan")}><input type="checkbox" checked={newScen.copy} onChange={(e) => setNewScen({ ...newScen, copy: e.target.checked })} /> {t("Copy \"{name}\"", { name: scen.name })}</label>}
+                    <span className="grow" />
+                    <button className="btn default" disabled={!newScen.name.trim() || (newScen.scope === "pick" && !newScen.pick.size)} onClick={() => {
+                      const s2 = createScenario(newScen.name, newScen.scope === "pick" ? [...newScen.pick] : null, newScen.copy ? scen : null);
+                      setActiveScenario(s2.id); setNewScen(null);
+                    }}>{t("Create")}</button>
+                    <button className="btn" onClick={() => setNewScen(null)}>{t("Cancel")}</button>
+                  </div>
+                  {newScen.scope === "pick" && (
+                    <div className="row" style={{ flexWrap: "wrap", gap: "2px 12px", marginTop: 4 }}>
+                      {measureRows.map((r) => (
+                        <label key={r.id}><input type="checkbox" checked={newScen.pick.has(r.id)} onChange={(e) => {
+                          const pick = new Set(newScen.pick); if (e.target.checked) pick.add(r.id); else pick.delete(r.id); setNewScen({ ...newScen, pick });
+                        }} /> {r.b.addr}</label>
+                      ))}
+                    </div>
+                  )}
+                  <div className="small muted">{t("A scenario starts as a copy of the plan and stores only what you change; everything else follows the plan. The scenario's buildings are the ones \"Fill this scenario\" works on; you can still change any building.")}</div>
+                </fieldset>
+              )}
+              {/* ── fill the open scenario (or the plan) with the optimiser ── */}
               <fieldset className="group" style={{ marginTop: 0 }}>
-                <legend>{t("Optimiser")}</legend>
-                <div className="row" style={{ flexWrap: "wrap" }}>
-                  <span>{t("Find for each flagged building the package (envelope measures + heating system) with")}</span>
-                  <select className="field" value={optRule} onChange={(e) => setOptRule(e.target.value as OptRule)}>
-                    <option value="lcc">{t("the lowest life-cycle cost")}</option>
-                    <option value="carbon">{t("the lowest life-cycle carbon")}</option>
-                    <option value="goal">{t("the lowest cost that meets the climate goal")}</option>
+                <legend>{scen ? t("Fill this scenario") : t("Fill the plan")}</legend>
+                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  <span>{t("Find for")}</span>
+                  <select className="field" value={fillWhich} onChange={(e) => setFillWhich(e.target.value as "scope" | "one")}>
+                    <option value="scope">{scen?.buildings ? t("the scenario's {n} buildings", { n: scopeIds(scen).length }) : t("all {n} flagged buildings", { n: measureRows.length })}</option>
+                    <option value="one" disabled={!designId}>{t("only the building open in Design in 3D")}</option>
                   </select>
-                  <button className="btn default" disabled={!!optBusy || !measureRows.length} onClick={() => runOptimiser(measureRows.map((r) => r.id), optRule)}>{t("Optimise all")}</button>
+                  <span>{t("the package with the lowest")}</span>
+                  <select className="field" value={fillObj} onChange={(e) => setFillObj(e.target.value as Objective)}>
+                    <option value="lcc">{t("life-cycle cost")}</option>
+                    <option value="embodied">{t("embodied carbon")}</option>
+                    <option value="lifeCarbon">{t("life-cycle carbon")}</option>
+                    <option value="invest">{t("investment today")}</option>
+                  </select>
+                  <label title={t("Only packages whose primary energy is at least {m} kWh/m² below the goal: the optimiser's quick estimate can come out a little lower than the full energy model.", { m: GOAL_MARGIN })}>
+                    <input type="checkbox" checked={fillGoal} onChange={(e) => setFillGoal(e.target.checked)} /> {t("that meets the climate goal (≤ {g})", { g: ASSUMPTIONS.petGoal.value })}
+                  </label>
+                  <button className="btn default" disabled={!!optBusy || !measureRows.length}
+                    onClick={() => fillScenario(fillWhich === "one" && designId ? [designId] : scopeIds(scen))}>{t("Fill")}</button>
                   {optBusy && <span className="small">{t("Optimising {d} / {n}…", { d: optBusy.done + 1, n: optBusy.total })}</span>}
                 </div>
-                <div className="small muted">{t("Searches every combination of catalogue measures (keep, or one of the non-dominated options per part) and heating systems, over {n} years. Applying a result replaces your choices; the energy model then checks the heating after renovation.", { n: ASSUMPTIONS.studyPeriodYr.value })}</div>
+                <div className="small muted">{t("Searches every combination of catalogue measures (keep, or one of the non-dominated options per part) and heating systems, over {n} years. Filling replaces the choices of those buildings in {where}; the energy model then checks the heating after renovation.", { n: ASSUMPTIONS.studyPeriodYr.value, where: scen ? t("this scenario") : t("the plan") })}</div>
               </fieldset>
               {measureBusy && <div className="small">{t("Energy model: calculating the effect of the measures…")}</div>}
               <div className="row" style={{ gap: 0 }}>
@@ -980,7 +1100,16 @@ export default function Wizard({ win }: { win?: Win }) {
                   title={t("One building at a time: the building in 3D and its walls, roof, ground floor, windows and heating, layer by layer with Wikells products")}>{t("Design in 3D")}</button>
                 <button className={`btn${measView === "table" ? " pressed" : ""}`} onClick={() => setMeasView("table")}
                   title={t("All flagged buildings in one table")}>{t("Table")}</button>
+                <button className={`btn${measView === "compare" ? " pressed" : ""}`} onClick={() => setMeasView("compare")}
+                  title={t("The plan and the scenarios side by side, and what each scenario changes")}>{t("Compare")}</button>
               </div>
+              {measView === "compare" && (
+                <ScenarioCompare
+                  columns={[{ id: "plan", name: "Plan", pkgOf: (id) => packageIn(null, id) } as CompareColumn,
+                    ...scn.list.map((x) => ({ id: x.id, name: x.name, pkgOf: (id: string) => packageIn(x, id) }))]}
+                  rows={measureRows.map((r) => ({ id: r.id, addr: r.b.addr ?? r.id, bm: models.get(r.id) }))}
+                  prices={prices} studyYears={ASSUMPTIONS.studyPeriodYr.value} goal={ASSUMPTIONS.petGoal.value} />
+              )}
               {measView === "design" && (() => {
                 const selId = measureTable.some((m) => m.r.id === designId) ? designId! : measureTable[0]?.r.id ?? null;
                 const sel = measureTable.find((m) => m.r.id === selId);
@@ -993,7 +1122,8 @@ export default function Wizard({ win }: { win?: Win }) {
                         <tbody>
                           {measureTable.map((m) => (
                             <tr key={m.r.id} className={m.r.id === selId ? "sel" : undefined} style={{ cursor: "pointer" }} onClick={() => setDesignId(m.r.id)}>
-                              <td>{m.r.b.addr}</td>
+                              <td>{m.r.b.addr}{scen && ([...MEASURE_COMPONENTS, "Heating"] as ChoiceKey[]).some((c) => changedHere(m.r.id, c)) && (
+                                <span title={t("Changed in this scenario")} style={{ color: "#8a5a00", fontWeight: "bold" }}> ●</span>)}</td>
                               <td className="num">{sekShort(m.cost)}</td>
                               <td className="num" style={{ color: m.climate ? (m.climate.meetsPet ? "var(--good)" : "#a00000") : undefined, fontWeight: "bold" }}>
                                 {m.climate ? `${fmtN(m.climate.pet)} ${m.climate.meetsPet ? "✓" : "✗"}` : "–"}
@@ -1032,13 +1162,14 @@ export default function Wizard({ win }: { win?: Win }) {
                           const level = recs.get(m.r.id)?.[c]?.level ?? "unknown";
                           const code = chosen(m.r.id, c);
                           return (
-                            <td key={c} style={{ whiteSpace: "nowrap" }}>
+                            <td key={c} style={{ whiteSpace: "nowrap", background: changedHere(m.r.id, c) ? "#fff2a8" : undefined }}
+                              title={changedHere(m.r.id, c) ? t("Changed in this scenario") : undefined}>
                               <span className="part-chip" style={{ background: LEVEL_COLOR[level], color: levelText(LEVEL_COLOR[level]) }} title={`${t(c)}: ${t(level)}`}>{COMP_SHORT[c]}</span>
                               <MeasureSelect c={c} u0={models.get(m.r.id)?.u0[c] ?? null} value={code} onChange={(v) => setChoice(m.r.id, c, v)} />
                             </td>
                           );
                         })}
-                        <td>
+                        <td style={{ background: changedHere(m.r.id, "Heating") ? "#fff2a8" : undefined }}>
                           <select className="field" style={{ width: 104, minHeight: 18 }} value={chosen(m.r.id, "Heating")}
                             title={recs.get(m.r.id)?.["Heating system"]?.reasons.join(" ")}
                             onChange={(e) => setChoice(m.r.id, "Heating", e.target.value)}>
@@ -1079,6 +1210,8 @@ export default function Wizard({ win }: { win?: Win }) {
                             onClick={() => runOptimiser([m.r.id], optRule)}>⚙</button>
                           <button className="btn mini" disabled={!!optBusy || !models.has(m.r.id)} title={t("Compare several packages for this building")}
                             onClick={() => openCompare(m.r)}>{t("Compare…")}</button>
+                          {scen && scen.changes[m.r.id] && <button className="btn mini" title={t("Back to the plan's choices for this building")}
+                            onClick={() => resetScenarioBuilding(scen.id, m.r.id)}>↺</button>}
                         </td>
                       </tr>
                     ))}

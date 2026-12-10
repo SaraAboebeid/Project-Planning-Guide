@@ -303,12 +303,12 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false }: 
             const f = ls.length ? figuresOf(u0, ls, p, idx, rate) : null;
             return <>
               <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
-                <span className="small muted">{t("Build-up")}</span>
+                <span className="small muted" title={t("A starting point: fills in the layers below (sized to the regulations' U-value), which you can then change. The optimiser in the Wizard picks whole packages instead.")}>{t("Start from:")}</span>
                 {systems.map((s) => (
                   <button key={s.id} className={`btn mini${sys.id === s.id && ls.length ? " pressed" : ""}`} title={t(s.note)}
                     onClick={() => { setSysOf({ ...sysOf, [p]: s.id }); editLayers(p, sizeSystem(s, u0, target, products) ?? systemLayers(s, products)); }}>{t(s.label)}</button>
                 ))}
-                <button className={`btn mini${!ls.length ? " pressed" : ""}`} onClick={() => editLayers(p, [])}>{t("Leave as it is")}</button>
+                <button className={`btn mini${!ls.length ? " pressed" : ""}`} onClick={() => editLayers(p, [])}>{t("No change")}</button>
               </div>
               <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
                 <span className="small muted">{t("Size the insulation of \"{s}\" to", { s: t(sys.label) })}</span>

@@ -10,6 +10,7 @@
 import type { Measure } from "../catalogue";
 import { bumpCatalogue } from "../catalogueStore";
 import { getSetting, putSetting } from "../stockStore";
+import { activeScenario, scenarios, setScenarioChoices } from "../scenarios";
 
 export const DESIGNS_KEY = "designer-builds";
 export type Choices = Record<string, Partial<Record<string, string>>>;
@@ -37,9 +38,15 @@ export async function applyDesign(rowId: string, parts: Partial<Record<string, s
   for (const m of made) designs[m.code] = m;
   bumpCatalogue();
   const cur = (await getSetting<Choices>("measures")) ?? {};
-  const next: Choices = { ...cur, [rowId]: { ...(cur[rowId] ?? {}), ...parts } };
-  await putSetting("measures", next);
-  const used = new Set(Object.values(next).flatMap((c) => Object.values(c ?? {})));
+  // a scenario is open in the Wizard: the design goes into that scenario, the plan stays as it is
+  const scen = activeScenario();
+  let next: Choices = cur;
+  if (scen) setScenarioChoices(scen.id, { [rowId]: parts });
+  else {
+    next = { ...cur, [rowId]: { ...(cur[rowId] ?? {}), ...parts } };
+    await putSetting("measures", next);
+  }
+  const used = new Set([next, ...scenarios().map((x) => x.changes)].flatMap((ch) => Object.values(ch).flatMap((c) => Object.values(c ?? {}))));
   designs = Object.fromEntries(Object.entries(designs).filter(([code]) => used.has(code)));
   await putSetting(DESIGNS_KEY, designs);
   bumpCatalogue();

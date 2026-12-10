@@ -361,22 +361,51 @@ function candidates(bm: BuildingModel, c: MeasureComponent, cap = 8): (Measure |
 }
 
 /** Pareto front over (LCC, life-cycle carbon, delivered energy) for one building. */
-export function optimise(bm: BuildingModel, prices: Prices = DEFAULT_PRICES): OptPoint[] {
+/** Every package the optimiser considers (per part: keep or a non-dominated measure) × every heating system. */
+function* allPackages(bm: BuildingModel): Generator<Package> {
   const lists = MEASURE_COMPONENTS.map((c) => candidates(bm, c));
-  const points: OptPoint[] = [];
   const idx = lists.map(() => 0);
   for (;;) {
     const envelope: Envelope = {};
     MEASURE_COMPONENTS.forEach((c, i) => { const m = lists[i]![idx[i]!]; if (m) envelope[c] = m.code; });
     for (const sys of HEATING_SYSTEMS) {
       if (!Object.keys(envelope).length && sys.id === BASE_SYSTEM) continue;   // that is "do nothing"
-      const pkg = { envelope, heating: sys.id };
-      const e = evaluate(bm, pkg, prices);
-      points.push({ pkg, e, meetsGoal: climateCheck(bm, e).meetsPet });
+      yield { envelope, heating: sys.id };
     }
     let k = 0;
     while (k < idx.length && ++idx[k]! >= lists[k]!.length) { idx[k] = 0; k++; }
     if (k === idx.length) break;
+  }
+}
+
+/* "Fill this scenario" (2026-12-10): the package that minimises one objective, optionally only among
+   packages that meet the climate goal. The goal is checked GOAL_MARGIN kWh/m² below the limit: the
+   optimiser uses the quick degree-day estimate and the full energy model (EPSM RC) came out up to
+   ~3 kWh/m² higher on some buildings, which turned a ✓ into "84 ✗". */
+export type Objective = "lcc" | "embodied" | "lifeCarbon" | "invest";
+export const GOAL_MARGIN = 3;
+export const meetsGoalWithMargin = (e: PackageEval) => e.petKwhM2 <= ASSUMPTIONS.petGoal.value - GOAL_MARGIN;
+const OBJ: Record<Objective, (e: PackageEval) => number> = {
+  lcc: (e) => e.lcc, embodied: (e) => e.embodiedKg, lifeCarbon: (e) => e.lifeCarbonKg, invest: (e) => e.invest,
+};
+export function bestPackage(bm: BuildingModel, prices: Prices, objective: Objective, mustMeetGoal: boolean): OptPoint | null {
+  let best: OptPoint | null = null, bestV = Infinity, bestTie = Infinity;
+  for (const pkg of allPackages(bm)) {
+    const e = evaluate(bm, pkg, prices);
+    if (mustMeetGoal && !meetsGoalWithMargin(e)) continue;
+    const v = OBJ[objective](e), tie = e.lcc;      // ties (e.g. no embodied carbon): the cheaper one
+    if (v < bestV - 1e-9 || (Math.abs(v - bestV) <= 1e-9 && tie < bestTie)) {
+      best = { pkg, e, meetsGoal: climateCheck(bm, e).meetsPet }; bestV = v; bestTie = tie;
+    }
+  }
+  return best;
+}
+
+export function optimise(bm: BuildingModel, prices: Prices = DEFAULT_PRICES): OptPoint[] {
+  const points: OptPoint[] = [];
+  for (const pkg of allPackages(bm)) {
+    const e = evaluate(bm, pkg, prices);
+    points.push({ pkg, e, meetsGoal: climateCheck(bm, e).meetsPet });
   }
   points.sort((a, b) => a.e.lcc - b.e.lcc || a.e.lifeCarbonKg - b.e.lifeCarbonKg);
   const front: OptPoint[] = [];
@@ -390,7 +419,7 @@ export function optimise(bm: BuildingModel, prices: Prices = DEFAULT_PRICES): Op
 export function pickFromFront(front: OptPoint[], rule: OptRule): OptPoint | null {
   if (!front.length) return null;
   if (rule === "carbon") return front.reduce((a, b) => (b.e.lifeCarbonKg < a.e.lifeCarbonKg ? b : a));
-  if (rule === "goal") return front.filter((p) => p.meetsGoal).sort((a, b) => a.e.lcc - b.e.lcc)[0] ?? null;
+  if (rule === "goal") return front.filter((p) => meetsGoalWithMargin(p.e)).sort((a, b) => a.e.lcc - b.e.lcc)[0] ?? null;
   return front[0]!;   // sorted by LCC
 }
 
