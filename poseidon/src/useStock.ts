@@ -13,7 +13,7 @@ import { effective, initTableEdits, useTableEdits, type CellVal } from "./tableE
 /** Building Table columns whose typed value replaces the open-data value everywhere (table, wizard, maps). */
 const B_FIELDS: Record<string, keyof MapBuilding> = {
   addr: "addr", year: "year", atemp: "atemp", energy: "energy", eclass: "eclass", period: "period",
-  bpn: "bp_listings", rent: "bp_rent", rentm2: "bp_rent_m2",
+  bpn: "bp_listings", rent: "bp_rent", rentm2: "bp_rent_m2", register: "register", area: "area",
 };
 const EPC_FIELDS: Record<string, keyof EpcInfo> = { prop: "property", issued: "issued", expires: "expires", heat: "system" };
 const NUM_FIELDS = new Set(["year", "atemp", "energy", "bpn", "rent", "rentm2"]);

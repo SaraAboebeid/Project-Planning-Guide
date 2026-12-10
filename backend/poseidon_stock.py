@@ -619,6 +619,31 @@ def _report_delete(rid: str) -> dict:
 router = APIRouter(prefix="/api/poseidon")
 
 
+def _env_key(name: str) -> str:
+    """A key from the environment, else from .env (re-read, so adding it needs no restart)."""
+    import os
+    v = (os.environ.get(name) or "").strip()
+    if v:
+        return v
+    try:
+        for line in (Path(__file__).resolve().parent.parent / ".env").read_text(encoding="utf-8").splitlines():
+            k, sep, val = line.strip().partition("=")
+            if sep and k.strip().removeprefix("export ").strip() == name:
+                return val.split(" #", 1)[0].strip().strip("\"'")
+    except OSError:
+        pass
+    return ""
+
+
+@router.get("/map-config")
+def map_config():
+    """Background-map keys for the Poseidon Map. CARTO stamps "API KEY REQUIRED"
+    on every tile without one; the key stays in .env (CARTO_API), out of the
+    source, and reaches the browser only here (CARTO's tile URLs carry it anyway,
+    as in the main planner's /api/viewer-config). No key = no CARTO maps offered."""
+    return {"carto_key": _env_key("CARTO_API") or None}
+
+
 @router.get("/history")
 async def get_history():
     return await run_in_threadpool(_kv_all, "history")

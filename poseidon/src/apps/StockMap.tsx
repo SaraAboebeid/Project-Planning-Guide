@@ -1,6 +1,10 @@
 /* "Poseidon Map": Gothenburg with Poseidon's buildings (the 2025 property
-   register) in one colour, every other apartment block as a faint outline, and
-   tools to add a building the register misses or take one off the list. */
+   register) in one colour, every other apartment block as a faint outline.
+   Clicking a Poseidon building adds it to the list (or takes it off); drawing an
+   area adds every Poseidon building inside (src/mapSelection.ts).
+   Two forms: its own window (with the stock tools: take a building off the
+   register list, 3D view, export, Continue), and `embedded` inside the Renovation
+   Wizard's "Buildings & data" step - map and selection tools only. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -9,7 +13,7 @@ import { PixelIcon } from "../icons/PixelIcon";
 import { useWM } from "../desktop/wm";
 import { EpcChip, fmt } from "../ui";
 import { openApp, openWizard } from "./launch";
-import { useSelection, toggleSelected, addSelected, clearSelection, inside } from "../mapSelection";
+import { useSelection, toggleSelected, addSelected, clearSelection, inside, useFocus } from "../mapSelection";
 import {
   exportEdits, loadMapData, loadServerEdits, revertEdits, saveEdits, statusOf, toggle, useEdits, useSync,
   type MapBuilding, type MapData, type Status,
@@ -21,6 +25,15 @@ const STYLE: Record<Status, L.PathOptions> = {
   removed: { color: "#3a3a3a", weight: 1, dashArray: "3 3", fillColor: "#808080", fillOpacity: 0.18 },
   other:   { color: "#3a3a3a", weight: 1, fillColor: "#808080", fillOpacity: 0.18 },
 };
+/** On the dark and aerial backgrounds the dark teal disappears: a light teal instead. */
+const STYLE_DARK: Record<Status, L.PathOptions> = {
+  ...STYLE,
+  boplats: { color: "#e0fbff", weight: 1, fillColor: "#3cc8d6", fillOpacity: 0.85 },
+  added:   { color: "#e0fbff", weight: 1, fillColor: "#3cc8d6", fillOpacity: 0.85 },
+  removed: { color: "#c8c8c8", weight: 1, dashArray: "3 3", fillColor: "#c8c8c8", fillOpacity: 0.2 },
+  other:   { color: "#c8c8c8", weight: 1, fillColor: "#c8c8c8", fillOpacity: 0.2 },
+};
+const DARK_BASEMAPS = new Set(["dark", "satellite"]);
 const SELECTED: L.PathOptions = { color: "#000000", weight: 2, fillColor: "#ffc400", fillOpacity: 0.9 };
 const OTHER_MIN_ZOOM = 14;
 const isPos = (s: Status) => s === "boplats" || s === "added";
@@ -42,7 +55,27 @@ function Legend() {
   );
 }
 
-export default function StockMap() {
+/** Background maps. "white" has no tiles at all, just the buildings on white. */
+const CARTO = "https://{s}.basemaps.cartocdn.com/{style}/{z}/{x}/{y}{r}.png";
+const CARTO_ATTR = "© OpenStreetMap © CARTO";
+export const BASEMAPS: { id: string; label: string; url?: string; attr?: string; sub?: string; bg: string; carto?: boolean }[] = [
+  { id: "osm", label: "Street map", url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", attr: "© OpenStreetMap", bg: "#dfdfdf" },
+  { id: "light", label: "Light grey", url: CARTO.replace("{style}", "light_all"), attr: CARTO_ATTR, sub: "abcd", bg: "#f2f2f2", carto: true },
+  { id: "light-plain", label: "Light grey, no names", url: CARTO.replace("{style}", "light_nolabels"), attr: CARTO_ATTR, sub: "abcd", bg: "#f2f2f2", carto: true },
+  { id: "voyager", label: "Soft colours", url: CARTO.replace("{style}", "rastertiles/voyager"), attr: CARTO_ATTR, sub: "abcd", bg: "#f2f2f2", carto: true },
+  { id: "dark", label: "Dark", url: CARTO.replace("{style}", "dark_all"), attr: CARTO_ATTR, sub: "abcd", bg: "#262626", carto: true },
+  { id: "satellite", label: "Aerial photo", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    attr: "Imagery © Esri, Maxar, Earthstar Geographics", bg: "#333" },
+  { id: "white", label: "Plain white", bg: "#ffffff" },
+];
+const BASEMAP_KEY = "poseidon-basemap";
+/** CARTO needs its key (CARTO_API in .env, via the backend); without one it stamps
+    "API KEY REQUIRED" on every tile, so its maps are then not offered. */
+let cartoKey: Promise<string | null> | null = null;
+const getCartoKey = () => (cartoKey ??= fetch("/api/poseidon/map-config")
+  .then((r) => (r.ok ? r.json() : {})).then((j: { carto_key?: string | null }) => j.carto_key ?? null).catch(() => null));
+
+export default function StockMap({ embedded = false }: { embedded?: boolean }) {
   const wm = useWM();
   const [, t] = useLang();
   const edits = useEdits();
@@ -66,6 +99,15 @@ export default function StockMap() {
   const drawPts = useRef<L.LatLng[]>([]);
   const drawShape = useRef<L.Polygon | null>(null);
   const finishRef = useRef<() => void>(() => {});
+  const focus = useFocus();
+  const [basemap, setBasemap] = useState(() => {
+    const v = localStorage.getItem(BASEMAP_KEY);
+    return BASEMAPS.some((b) => b.id === v) ? v! : "osm";
+  });
+  const tiles = useRef<L.TileLayer | null>(null);
+  const [carto, setCarto] = useState<string | null | undefined>(undefined);   // undefined = still asking
+  useEffect(() => { getCartoKey().then(setCarto); }, []);
+  const choices = BASEMAPS.filter((b) => !b.carto || carto);
 
   useEffect(() => {
     loadMapData().then(setData, (e) => setErr(String(e.message || e)));
@@ -77,9 +119,6 @@ export default function StockMap() {
     if (!data || !box.current || map.current) return;
     const m = L.map(box.current, { preferCanvas: true, zoomControl: true, attributionControl: true })
       .setView([57.71, 11.97], 12);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19, attribution: "© OpenStreetMap",
-    }).addTo(m);
     const renderer = L.canvas({ padding: 0.3 });
     const grpPos = L.layerGroup().addTo(m);
     const grpOther = L.layerGroup();
@@ -111,12 +150,26 @@ export default function StockMap() {
     m.on("dblclick", () => { if (drawRef.current) finishRef.current(); });
     setZoom(m.getZoom());
     map.current = m;
-    if (import.meta.env.DEV) (window as unknown as { __stockMap: L.Map }).__stockMap = m;  // for scripted checks
+    if (import.meta.env.DEV) (window as unknown as Record<string, L.Map>)[embedded ? "__wizardMap" : "__stockMap"] = m;  // for scripted checks
     // Keep tiles filling the window when it is resized or maximised.
     const ro = new ResizeObserver(() => m.invalidateSize());
     ro.observe(box.current);
     return () => { ro.disconnect(); m.remove(); map.current = null; shapes.current.clear(); };
   }, [data]);
+
+  // Background map: swap the tile layer (none for plain white), remember the choice.
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    localStorage.setItem(BASEMAP_KEY, basemap);
+    if (carto === undefined) return;                      // wait for the key
+    let def = BASEMAPS.find((b) => b.id === basemap) ?? BASEMAPS[0];
+    if (def.carto && !carto) def = BASEMAPS[0];
+    const url = def.url && def.carto ? `${def.url}?key=${encodeURIComponent(carto!)}` : def.url;
+    tiles.current?.remove();
+    tiles.current = url ? L.tileLayer(url, { maxZoom: 19, attribution: def.attr, subdomains: def.sub ?? "abc", detectRetina: false }).addTo(m) : null;
+    m.getContainer().style.background = def.bg;
+  }, [basemap, data, carto]);
 
   // Restyle when the user's corrections change; move buildings between layers.
   useEffect(() => {
@@ -125,12 +178,26 @@ export default function StockMap() {
       const p = shapes.current.get(b.id);
       if (!p) continue;
       const s = statusOf(b, edits);
-      p.setStyle(isPos(s) && picked.has(b.id) ? SELECTED : STYLE[s]);
+      p.setStyle(isPos(s) && picked.has(b.id) ? SELECTED : (DARK_BASEMAPS.has(basemap) ? STYLE_DARK : STYLE)[s]);
       const inOther = others.current!.hasLayer(p);
       if (s === "other" && !inOther) { p.remove(); others.current!.addLayer(p); }
       if (s !== "other" && inOther) { others.current!.removeLayer(p); p.addTo(map.current); }
     }
-  }, [edits, data, picked]);
+  }, [edits, data, picked, basemap]);
+
+  // A table row was clicked: show that building (zoom to it and flash its outline).
+  useEffect(() => {
+    const m = map.current;
+    if (!focus || !m || !data) return;
+    const hit = data.buildings.filter((b) => focus.ids.includes(b.id) && shapes.current.has(b.id));
+    if (!hit.length) return;
+    const ps = hit.map((b) => shapes.current.get(b.id)!);
+    m.fitBounds(L.featureGroup(ps).getBounds(), { padding: [60, 60], maxZoom: 17 });
+    ps.forEach((p) => p.setStyle({ color: "#c00000", weight: 4 }));
+    const restore = () => hit.forEach((b) => { const s = statusOf(b); shapes.current.get(b.id)?.setStyle(isPos(s) && picked.has(b.id) ? SELECTED : (DARK_BASEMAPS.has(basemap) ? STYLE_DARK : STYLE)[s]); });
+    const t0 = setTimeout(restore, 1600);
+    return () => { clearTimeout(t0); restore(); };
+  }, [focus]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   function startDraw() {
     const m = map.current;
@@ -229,25 +296,37 @@ export default function StockMap() {
       <div className="row" style={{ padding: "4px 4px 2px", flexWrap: "wrap" }}>
         <button className="btn" disabled={!data} onClick={zoomToPoseidon}>{t("Zoom to Poseidon")}</button>
         <label className="row" style={{ gap: 4 }}>
+          {t("Background:")}
+          <select className="field" value={basemap} onChange={(e) => setBasemap(e.target.value)}>
+            {choices.map((b) => <option key={b.id} value={b.id}>{t(b.label)}</option>)}
+          </select>
+        </label>
+        <label className="row" style={{ gap: 4 }}>
           <input type="checkbox" checked={showOthers} onChange={(e) => setShowOthers(e.target.checked)} />
           {t("Show other apartment blocks")}
         </label>
-        <label className="row" style={{ gap: 4 }} title={t("Each click takes a Poseidon building off the list or puts it back")}>
-          <input type="checkbox" checked={quick} onChange={(e) => setQuick(e.target.checked)} />
-          {t("Quick select")}
-        </label>
+        {!embedded && (
+          <label className="row" style={{ gap: 4 }} title={t("Each click takes a Poseidon building off the list or puts it back")}>
+            <input type="checkbox" checked={quick} onChange={(e) => setQuick(e.target.checked)} />
+            {t("Quick select")}
+          </label>
+        )}
         <span className="tb-sep" />
         <button className="btn" disabled={!data} onClick={() => drawing ? finishRef.current() : startDraw()}
           title={t("Click corners on the map; double-click or press Enter to select the Poseidon buildings inside")}>
           {drawing ? t("Finish area") : t("Draw area")}
         </button>
         {drawing && <button className="btn" onClick={stopDraw}>{t("Cancel")}</button>}
-        <button className="btn" disabled={!nPicked} onClick={clearSelection}>{t("Clear selection")}</button>
-        <button className="btn default" disabled={!nPicked} onClick={() => openWizard(wm, "selection")}
-          title={t("Open the Renovation Wizard with only the selected buildings")}>
-          {t("Continue")} ({nPicked}) ▶
-        </button>
+        {/* in the wizard the list count and "Clear list" sit above the map and table */}
+        {!embedded && <button className="btn" disabled={!nPicked} onClick={clearSelection}>{t("Clear selection")}</button>}
+        {!embedded && (
+          <button className="btn default" disabled={!nPicked} onClick={() => openWizard(wm, "selection")}
+            title={t("Open the Renovation Wizard with the buildings on the list")}>
+            {t("Continue")} ({nPicked}) ▶
+          </button>
+        )}
         <span className="grow" />
+        {!embedded && <>
         <button className="btn default" disabled={!data || (sync !== "unsaved" && sync !== "offline")} onClick={save}>
           {sync === "saving" ? t("Saving…") : t("Save")}
         </button>
@@ -256,6 +335,7 @@ export default function StockMap() {
         <button className="btn" onClick={() => openApp(wm, "viewer")} title={t("Open the Poseidon buildings in the 3D map of Gothenburg")}>{t("3D view…")}</button>
         <button className="btn" onClick={() => openApp(wm, "stocktable")}>{t("Table…")}</button>
         <button className="btn" onClick={() => openApp(wm, "csvimport")}>{t("Import CSV…")}</button>
+        </>}
       </div>
       <div className="row grow" style={{ alignItems: "stretch", gap: 4, padding: "0 2px", minHeight: 0 }}>
         <div className="sunken-panel grow" style={{ padding: 2, position: "relative" }}>
@@ -270,17 +350,22 @@ export default function StockMap() {
               {t("Click the corners of the area. Double-click or press Enter to finish, Esc to cancel.")}
             </div>
           )}
-          {data && !drawing && showOthers && zoom < OTHER_MIN_ZOOM && (
+          {data && !drawing && embedded && (
+            <div className="hint small" style={{ position: "absolute", left: 50, bottom: 8, zIndex: 500, maxWidth: "70%" }}>
+              {t("Click a Poseidon building to add it to the list (again to take it off), or draw an area to add all inside.")}
+            </div>
+          )}
+          {data && !drawing && !embedded && showOthers && zoom < OTHER_MIN_ZOOM && (
             <div className="hint small" style={{ position: "absolute", left: 50, top: 8, zIndex: 500 }}>
               {t("Zoom in to see other apartment blocks you can add.")}
             </div>
           )}
         </div>
-        <div className="col" style={{ width: 210, flex: "none", overflow: "auto" }}>
+        {!embedded && <div className="col" style={{ width: 210, flex: "none", overflow: "auto" }}>
           <fieldset className="group" style={{ marginTop: 0 }}>
             <legend>{t("Building")}</legend>
             {!sel ? (
-              <div className="small muted">{t("Click Poseidon buildings to select them, or draw an area around them, then press Continue.")}</div>
+              <div className="small muted">{t("Click Poseidon buildings to add them to the list, or draw an area around them, then press Continue.")}</div>
             ) : (
               <div className="col" style={{ gap: 4 }}>
                 <b style={{ wordBreak: "break-word" }}>{sel.addr ?? "–"}</b>
@@ -320,15 +405,15 @@ export default function StockMap() {
             <legend>{t("Legend")}</legend>
             <Legend />
           </fieldset>
-        </div>
+        </div>}
       </div>
-      <div className="status-bar">
+      {!embedded && <div className="status-bar">
         <div className="fixed">{counts ? `${counts.boplats + counts.added} ${t("Poseidon buildings")}` : "…"}</div>
         <div>{counts ? `${counts.boplats} ${t("from the property register")} · ${counts.removed} ${t("taken off")} · ${nPicked} ${t("selected")}` : ""}</div>
         <div className="fixed" style={{ minWidth: 170, color: sync === "unsaved" || sync === "offline" ? "var(--bad)" : undefined }}>
           {sync === "unsaved" ? "● " : ""}{syncText}
         </div>
-      </div>
+      </div>}
     </>
   );
 }

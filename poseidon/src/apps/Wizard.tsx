@@ -15,7 +15,8 @@
    Everything recomputes live: new history, photos, edits or weights. */
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useWM, type Win } from "../desktop/wm";
-import { useSelection } from "../mapSelection";
+import { useSelection, addSelected, removeSelected, clearSelection, showOnMap } from "../mapSelection";
+import StockMap from "./StockMap";
 import StockTable, { type TableEmbed } from "./StockTable";
 import { useLang, buildingUse, locale } from "../i18n";
 import { PixelIcon } from "../icons/PixelIcon";
@@ -45,7 +46,7 @@ import { openReport, reportsChanged } from "./ReportsApps";
 type ReportRows = "flagged" | "top20" | "all";
 
 const STEPS = [
-  { id: "data", title: "Buildings & data", blurb: "Which of Poseidon's buildings to rank, and what we know about each. Filter by area, address, year or class; untick a building to leave it out. Adding past renovations or façade photos updates the ranking." },
+  { id: "data", title: "Buildings & data", blurb: "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. The ranking and the later steps use every building on the list." },
   { id: "ranking", title: "Ranking", blurb: "Which buildings to renovate first, why, and which parts of each. Flag the buildings to plan measures for." },
   { id: "measures", title: "Measures", blurb: "Measures and heating system for each flagged building: pick them yourself or let the optimiser find the lowest life-cycle cost, the lowest carbon, or the cheapest package that meets the climate goal. The energy model (EPSM) recalculates the heating after renovation." },
   { id: "goal", title: "Climate goal & robustness", blurb: "Do the plans meet Gothenburg's climate goal, and which plan holds up best if energy prices change (minimax regret)?" },
@@ -59,11 +60,13 @@ const C_LABEL: Record<CriterionKey, string> = { E: "Energy (heating need, energy
 const LEVEL_COLOR: Record<RecLevel, string> = { needed: "#c00000", consider: "#b45309", ok: "#2e7d32", unknown: "#808080" };
 const COMP_SHORT: Record<string, string> = { Walls: "W", Windows: "Wi", Roof: "R", Floor: "F", "Heating system": "H" };
 
+/** Filters for the table in "Buildings & data": they only HIDE rows; the list itself
+    is the selection (src/mapSelection.ts). Saved, shared ("wizard-scope"). */
 interface ScopeSettings {
   q: string; area: string; yearFrom: string; yearTo: string; classes: string[];
-  excluded: string[];   // row ids ticked off by hand
 }
-const DEFAULT_SCOPE: ScopeSettings = { q: "", area: "", yearFrom: "", yearTo: "", classes: [], excluded: [] };
+const DEFAULT_SCOPE: ScopeSettings = { q: "", area: "", yearFrom: "", yearTo: "", classes: [] };
+type Pane = "both" | "map" | "table";
 
 /** Saaty slider: −8…8 ↦ 1/9…9 (0 = equally important). */
 const toSaaty = (s: number) => (s >= 0 ? s + 1 : 1 / (1 - s));
@@ -76,18 +79,14 @@ export default function Wizard({ win }: { win?: Win }) {
   const [step, setStep] = useState(0);
   const cur: StepId = STEPS[step].id;
 
-  /* ── "Continue" on the Poseidon Map: only the buildings picked there (read live, so
-     going back to the map and adding or unselecting buildings updates the wizard);
-     opened from the desktop: the whole stock ── */
+  /* ── the list: buildings picked on the map (here or in the Poseidon Map window).
+     Every later step works on exactly these. "Continue" on the Poseidon Map opens step 1. ── */
   const picked = useSelection();
-  const [fromMap, setFromMap] = useState(win?.props?.scope === "selection");
   const openedAt = win?.props?.at;
-  useEffect(() => {
-    if (openedAt == null) return;
-    setFromMap(win?.props?.scope === "selection");
-    if (win?.props?.scope === "selection") setStep(0);
-  }, [openedAt]);  // eslint-disable-line react-hooks/exhaustive-deps
-  const stockRows = useMemo(() => fromMap ? rows.filter((r) => r.ids.some((id) => picked.has(id))) : rows, [fromMap, rows, picked]);
+  useEffect(() => { if (win?.props?.scope === "selection") setStep(0); }, [openedAt]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const listRows = useMemo(() => rows.filter((r) => r.ids.some((id) => picked.has(id))), [rows, picked]);
+  const [pane, setPane] = useState<Pane>("both");
+  const allIds = useMemo(() => rows.flatMap((r) => r.ids), [rows]);
 
   /* ── scope: filters + buildings ticked off by hand (saved, shared) ── */
   const [sc, setSc] = useState<ScopeSettings>(DEFAULT_SCOPE);
@@ -98,9 +97,8 @@ export default function Wizard({ win }: { win?: Win }) {
     return next;
   });
   const classes = useMemo(() => new Set(sc.classes), [sc.classes]);
-  const excluded = useMemo(() => new Set(sc.excluded), [sc.excluded]);
-  /** Buildings matching the filters (before the hand-ticked exclusions). */
-  const filtered = useMemo(() => stockRows.filter((r) => {
+  const filtersOn = !!(sc.q.trim() || sc.area || sc.yearFrom || sc.yearTo || sc.classes.length);
+  const matches = (r: Row) => {
     const ql = sc.q.trim().toLowerCase();
     if (ql && !(`${r.b.addrs ?? r.b.addr ?? ""} ${r.epc.property ?? ""} ${r.b.area ?? ""}`.toLowerCase().includes(ql))) return false;
     if (sc.area && (r.b.area ?? "") !== sc.area) return false;
@@ -108,25 +106,32 @@ export default function Wizard({ win }: { win?: Win }) {
     if (sc.yearTo && (r.b.year ?? 9999) > Number(sc.yearTo)) return false;
     if (classes.size && !classes.has(r.b.eclass ?? "–")) return false;
     return true;
-  }), [stockRows, sc.q, sc.area, sc.yearFrom, sc.yearTo, classes]);
-  const scoped = useMemo(() => filtered.filter((r) => !excluded.has(r.id)), [filtered, excluded]);
+  };
+  /** Rows of the list the filters leave visible in the table (display only). */
+  const filtered = useMemo(() => listRows.filter(matches), [listRows, sc, classes]);  // eslint-disable-line react-hooks/exhaustive-deps
+  /** Every Poseidon building matching the filters - "Add all that match". */
+  const stockMatches = useMemo(() => filtersOn ? rows.filter(matches) : [], [rows, sc, classes, filtersOn]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const toAdd = stockMatches.filter((r) => !r.ids.some((id) => picked.has(id)));
+  /** What the ranking, measures, plans and report use: the whole list. */
+  const scoped = listRows;
   const tableEmbed = useMemo<TableEmbed>(() => {
     const ids = new Set(filtered.map((r) => r.id));
-    return { only: (r) => ids.has(r.id), isOn: (id) => !excluded.has(id), setOn: (list, on) => toggleExcluded(list, on) };
-  }, [filtered, excluded]);  // eslint-disable-line react-hooks/exhaustive-deps
-  /** Areas and streets in the stock, for the drop-downs. */
+    const byId = new Map(listRows.map((r) => [r.id, r]));
+    return {
+      only: (r) => ids.has(r.id),
+      isOn: () => true,                       // every row shown is on the list
+      setOn: (list, on) => { if (!on) removeSelected(list.flatMap((id) => byId.get(id)?.ids ?? [id])); },
+      onRowClick: (r) => showOnMap(r.ids),
+    };
+  }, [filtered, listRows]);
+  /** Areas and streets in the whole stock, for the drop-downs. */
   const areas = useMemo(() => {
     const c = new Map<string, number>();
-    stockRows.forEach((r) => { if (r.b.area) c.set(r.b.area, (c.get(r.b.area) ?? 0) + 1); });
+    rows.forEach((r) => { if (r.b.area) c.set(r.b.area, (c.get(r.b.area) ?? 0) + 1); });
     return [...c].sort((a, b) => a[0].localeCompare(b[0], "sv"));
-  }, [stockRows]);
-  const streets = useMemo(() => [...new Set(stockRows.flatMap((r) => entrances(r.b).map((a) => a.replace(/\s+\d.*$/, ""))))]
-    .sort((a, b) => a.localeCompare(b, "sv")), [stockRows]);
-  const toggleExcluded = (ids: string[], include: boolean) => {
-    const n = new Set(excluded);
-    ids.forEach((id) => (include ? n.delete(id) : n.add(id)));
-    updateSc({ excluded: [...n] });
-  };
+  }, [rows]);
+  const streets = useMemo(() => [...new Set(rows.flatMap((r) => entrances(r.b).map((a) => a.replace(/\s+\d.*$/, ""))))]
+    .sort((a, b) => a.localeCompare(b, "sv")), [rows]);
 
   /* ── weights (shared, saved on the backend) ── */
   const [ws, setWs] = useState<WeightSettings>(DEFAULT_WEIGHT_SETTINGS);
@@ -647,8 +652,11 @@ export default function Wizard({ win }: { win?: Win }) {
       .filter(({ r, i }) => reportRows === "all" || flagged.has(r.id) || (reportRows === "top20" && i < 20));
     const geoFixed = scoped.filter((r) => r.rc?.geometry && r.rc.geometry !== "ok" && r.rc.geometry !== "outline_mismatch").length;
     const geoBad = scoped.filter((r) => r.rc?.geometry === "outline_mismatch").length;
-    const scopeBits = [fromMap && t("{n} buildings picked on the Poseidon Map", { n: stockRows.length }), sc.area || t("All areas"), sc.q && `"${sc.q}"`, (sc.yearFrom || sc.yearTo) && `${t("built")} ${sc.yearFrom || "…"}–${sc.yearTo || "…"}`,
-      sc.classes.length && `${t("class")} ${sc.classes.join(", ")}`].filter(Boolean).join(" · ");
+    // the list's areas, most buildings first
+    const areaCount = new Map<string, number>();
+    scoped.forEach((r) => { const a = r.b.area ?? "–"; areaCount.set(a, (areaCount.get(a) ?? 0) + 1); });
+    const topAreas = [...areaCount].sort((a, b) => b[1] - a[1]);
+    const scopeBits = `${t("{n} buildings picked on the Poseidon Map", { n: scoped.length })}: ${topAreas.slice(0, 4).map(([a]) => a).join(", ")}${topAreas.length > 4 ? ` ${t("and {n} more areas", { n: topAreas.length - 4 })}` : ""}`;
     return {
       createdAt: new Date().toISOString(),
       scope: { description: scopeBits, buildings: scoped.length, atempM2: Math.round(scoped.reduce((s, r) => s + (r.b.atemp ?? 0), 0)) },
@@ -759,7 +767,7 @@ export default function Wizard({ win }: { win?: Win }) {
             </button>
           ))}
           <div className="small" style={{ marginTop: 12, opacity: 0.9 }}>
-            {scoped.length} {t("buildings in scope")}<br />{stats.fac} {t("façades inspected")}<br />{flagged.size} {t("flagged")}
+            {t(scoped.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: scoped.length })}<br />{stats.fac} {t("façades inspected")}<br />{flagged.size} {t("flagged")}
           </div>
           <div style={{ marginTop: "auto", alignSelf: "center" }}><PixelIcon name="wizard" size={64} /></div>
         </div>
@@ -773,25 +781,30 @@ export default function Wizard({ win }: { win?: Win }) {
 
           {!loading && cur === "data" && (
             <>
-              {fromMap ? (
-                <div className="row small" style={{ gap: 6, padding: "3px 6px", background: "#ffffe1", border: "1px solid #808080" }}>
-                  <b>{t("The buildings you picked on the Poseidon Map: {n}.", { n: stockRows.length })}</b>
-                  <span className="grow" />
-                  <button className="btn" onClick={() => openApp(wm, "stockmap")}>{t("◀ Back to map")}</button>
-                  <button className="btn" onClick={() => setFromMap(false)}>{t("Show all Poseidon buildings")}</button>
-                </div>
-              ) : (
-                <div className="row small muted" style={{ gap: 6 }}>
-                  <span>{t("All Poseidon buildings. To work on some of them, pick them on the Poseidon Map and press Continue.")}</span>
-                  <button className="btn" onClick={() => openApp(wm, "stockmap")}>{t("Open map")}</button>
+              <div className="row small" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span><b>{t(listRows.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: listRows.length })}</b></span>
+                <button className="btn" disabled={picked.size >= allIds.length} onClick={() => addSelected(allIds)}>{t("Select all Poseidon buildings")}</button>
+                <button className="btn" disabled={!picked.size} onClick={() => { if (confirm(t("Take every building off the list?"))) clearSelection(); }}>{t("Clear list")}</button>
+                <span className="grow" />
+                <span className="muted">{t("Show:")}</span>
+                {([["both", "Map and table"], ["map", "Map only"], ["table", "Table only"]] as [Pane, string][]).map(([k, l]) => (
+                  <button key={k} className={`btn${pane === k ? " default" : ""}`} aria-pressed={pane === k} onClick={() => setPane(k)}>{t(l)}</button>
+                ))}
+              </div>
+              <div className="row grow" style={{ gap: 6, minHeight: 0, alignItems: "stretch" }}>
+              {pane !== "table" && (
+                <div className="col" style={{ flex: pane === "map" ? "1 1 auto" : "0 0 42%", minWidth: 0, minHeight: 360, border: "1px solid #808080", position: "relative" }}>
+                  <StockMap embedded />
                 </div>
               )}
+              {pane !== "map" && (
+              <div className="col grow" style={{ gap: 6, minWidth: 0, minHeight: 0 }}>
               <fieldset className="group" style={{ marginTop: 0 }}>
                 <legend>{t("Filter")}</legend>
                 <div className="row" style={{ flexWrap: "wrap" }}>
                   <label>{t("Area:")}</label>
                   <select className="field" value={sc.area} onChange={(e) => updateSc({ area: e.target.value })}>
-                    <option value="">{t("All areas")} ({stockRows.length})</option>
+                    <option value="">{t("All areas")} ({rows.length})</option>
                     {areas.map(([a, n]) => <option key={a} value={a}>{a} ({n})</option>)}
                   </select>
                   <label>{t("Address:")}</label>
@@ -817,17 +830,32 @@ export default function Wizard({ win }: { win?: Win }) {
                   <button className="btn" onClick={() => updateSc({ ...DEFAULT_SCOPE })}>{t("Reset")}</button>
                 </div>
               </fieldset>
+              <div className="row small" style={{ gap: 6, flexWrap: "wrap" }}>
+                {filtersOn && (
+                  <button className="btn" disabled={!toAdd.length} onClick={() => addSelected(toAdd.flatMap((r) => r.ids))}
+                    title={t("Adds every Poseidon building that matches the filters, also ones not on the list yet")}>
+                    {t("Select all that match the filters ({n})", { n: toAdd.length })}
+                  </button>
+                )}
+                {filtersOn && listRows.length > filtered.length && (
+                  <span className="muted">{t("{n} on the list hidden by the filters", { n: listRows.length - filtered.length })}</span>
+                )}
+              </div>
               <div className="row" style={{ gap: 14, flexWrap: "wrap" }}>
-                <span><b>{scoped.length}</b> {t("of")} {stockRows.length} {t("buildings in scope")} · {new Intl.NumberFormat(locale()).format(Math.round(scoped.reduce((s, r) => s + (r.b.atemp ?? 0), 0)))} m² Atemp</span>
-                {filtered.length > scoped.length && <span className="muted">({filtered.length - scoped.length} {t("unticked")})</span>}
+                <span>{new Intl.NumberFormat(locale()).format(Math.round(scoped.reduce((s, r) => s + (r.b.atemp ?? 0), 0)))} m² Atemp</span>
                 <span>{t("Energy model result:")} <b>{stats.rc}</b></span>
                 <span className="u-default">{t("National default U-values:")} <b>{stats.defU}</b></span>
                 <span>{t("Renovations recorded:")} <b>{stats.hist}</b></span>
                 <span>{t("Façades inspected:")} <b>{stats.fac}</b></span>
               </div>
-              {/* the full Building Table (every column, editing, Excel), limited to these buildings */}
+              {/* the full Building Table (every column, editing, Excel), limited to the list;
+                  unticking a row takes it off the list, clicking a row shows it on the map */}
               <div className="col grow" style={{ minHeight: 0, border: "1px solid #808080" }}>
-                <StockTable embed={tableEmbed} />
+                {listRows.length ? <StockTable embed={tableEmbed} />
+                  : <div className="muted" style={{ padding: 12 }}>{t("The list is empty. Click Poseidon buildings on the map or draw an area around them, or use Select all Poseidon buildings.")}</div>}
+              </div>
+              </div>
+              )}
               </div>
             </>
           )}

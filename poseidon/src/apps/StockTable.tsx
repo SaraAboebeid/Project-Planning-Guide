@@ -185,34 +185,35 @@ function useColumns(custom: CustomCol[]): Col[] {
 }
 
 /** Inline editor for one cell. Empty = back to the open-data value. */
-function EditCell({ col, row, onCommit, onCancel }: {
-  col: Col; row: Row; onCommit: (v: string) => void; onCancel: () => void;
+/** start = the key typed to begin editing (Excel: typing replaces the cell). */
+function EditCell({ col, row, start, onCommit, onCancel }: {
+  col: Col; row: Row; start?: string; onCommit: (v: string) => void; onCancel: () => void;
 }) {
   const [, t] = useLang();
   if (!col.edit) {
     const cur0 = row.cells[col.key] ?? col.get(row);
-    return <FreeCell num={!!col.num} cur={cur0 == null ? "" : String(cur0)} onCommit={onCommit} onCancel={onCancel} />;
+    return <FreeCell num={!!col.num} cur={start ?? (cur0 == null ? "" : String(cur0))} typed={start != null} onCommit={onCommit} onCancel={onCancel} />;
   }
-  return <ModelCell col={col} row={row} onCommit={onCommit} onCancel={onCancel} t={t} />;
+  return <ModelCell col={col} row={row} start={start} onCommit={onCommit} onCancel={onCancel} t={t} />;
 }
 
 /** Any other cell: free text, or a number for number columns. */
-function FreeCell({ num, cur, onCommit, onCancel }: { num: boolean; cur: string; onCommit: (v: string) => void; onCancel: () => void }) {
+function FreeCell({ num, cur, typed, onCommit, onCancel }: { num: boolean; cur: string; typed?: boolean; onCommit: (v: string) => void; onCancel: () => void }) {
   const [val, setVal] = useState(cur);
   const done = useRef(false);
   const commit = () => { if (!done.current) { done.current = true; onCommit(val); } };
   return (
     <input className="field cell-input" type={num ? "number" : "text"} step="any" autoFocus value={val}
-      onChange={(e) => setVal(e.target.value)} onBlur={commit} onFocus={(e) => e.target.select()}
-      onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") { done.current = true; onCancel(); } }} />
+      onChange={(e) => setVal(e.target.value)} onBlur={commit} onFocus={(e) => { if (!typed) e.target.select(); }}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); commit(); } if (e.key === "Escape") { done.current = true; onCancel(); } }} />
   );
 }
 
-function ModelCell({ col, row, onCommit, onCancel, t }: {
-  col: Col; row: Row; onCommit: (v: string) => void; onCancel: () => void; t: (k: string) => string;
+function ModelCell({ col, row, start, onCommit, onCancel, t }: {
+  col: Col; row: Row; start?: string; onCommit: (v: string) => void; onCancel: () => void; t: (k: string) => string;
 }) {
   const cur = row.v[col.edit!.field];
-  const [val, setVal] = useState(cur == null ? "" : String(cur));
+  const [val, setVal] = useState(start != null && col.edit!.kind !== "use" ? start : cur == null ? "" : String(cur));
   const done = useRef(false);
   const commit = () => { if (!done.current) { done.current = true; onCommit(val); } };
   if (col.edit!.kind === "use") {
@@ -229,9 +230,9 @@ function ModelCell({ col, row, onCommit, onCancel, t }: {
   return (
     <input className="field cell-input" type="number" step={col.edit!.step} autoFocus value={val}
       onChange={(e) => setVal(e.target.value)} onBlur={commit}
-      onFocus={(e) => e.target.select()}
+      onFocus={(e) => { if (start == null) e.target.select(); }}
       onKeyDown={(e) => {
-        if (e.key === "Enter") commit();
+        if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); commit(); }
         if (e.key === "Escape") { done.current = true; onCancel(); }
       }} />
   );
@@ -242,6 +243,8 @@ export interface TableEmbed {
   only: (r: Row) => boolean;
   isOn: (id: string) => boolean;
   setOn: (ids: string[], on: boolean) => void;
+  /** Row clicked (the wizard shows it on its map). */
+  onRowClick?: (r: Row) => void;
 }
 
 export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmbed }) {
@@ -265,11 +268,15 @@ export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmb
   useEffect(() => { if (typeof asked === "string") setFilter(asked); }, [asked]);
   const [sort, setSort] = useState<{ key: string; asc: boolean }>({ key: "addr", asc: true });
   const [sel, setSel] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ row: string; col: string } | null>(null);
-  const [lockedHint, setLockedHint] = useState<string | null>(null);   // last non-editable column clicked
+  // Excel-like: one click selects a cell, double-click / Enter / F2 / typing edits it.
+  const [editing, setEditing] = useState<{ row: string; col: string; start?: string } | null>(null);
+  const [cur, setCur] = useState<{ row: string; col: string } | null>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const refocus = () => setTimeout(() => sheetRef.current?.focus({ preventScroll: true }), 0);
 
   async function commitEdit(row: Row, col: Col, raw: string) {
     setEditing(null);
+    refocus();
     // typed rows, and every cell that is not an RC input: kept as the cell's value
     if (!col.edit || row.source === "manual") {
       const v = raw.trim() === "" ? null : col.num ? Number(raw) : raw.trim();
@@ -392,20 +399,6 @@ export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmb
         <input id="flt" className="field" style={{ width: 200 }} value={filter} onChange={(e) => setFilter(e.target.value)}
           placeholder={t("address, year, class…")} />
       </div>
-      <div className="hint small" style={{ margin: "0 4px 4px" }}>
-        {lockedHint
-          ? <><b>{lockedHint}</b>: {t("this column is calculated (EPSM RC results, counts) or opens its own window, so it can't be typed over. Change the inputs instead.")}</>
-          : t("Click any cell to change it; leave it empty to go back to the open data. Changes are kept for this session (orange) and used straight away - Use, Height, Floors, Footprint and the U-values re-run EPSM RC for that building. \"Save to database\" overwrites the database; \"Discard changes\" drops them.")}
-        {sync === "unsaved" && <> <b>{t("The list includes changes you have not saved yet on the Poseidon Map.")}</b></>}
-        <div style={{ marginTop: 3 }}>
-          {t("U-values show what EPSM RC used:")}{" "}
-          <span>{t("black = open data (TABULA / certificate)")}</span>{" · "}
-          <span className="u-default">{t("orange")}<sup>d</sup> = {t("national default, no data for this building")}</span>{" · "}
-          <span className="u-epsm">{t("purple")}<sup>a</sup> = {t("EPSM archetype (2006+)")}</span>{" · "}
-          <span className="edited" style={{ padding: "0 2px" }}>{t("yellow = your value, saved")}</span>{" · "}
-          <span className="pending" style={{ padding: "0 2px" }}>{t("orange = this session, not saved yet")}</span>
-        </div>
-      </div>
       {prog.running && (
         <div className="row small" style={{ margin: "0 4px 4px", gap: 6 }}>
           <span>{t("EPSM RC:")} {prog.done} / {prog.total} {t("building bodies")}</span>
@@ -414,7 +407,27 @@ export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmb
           </div>
         </div>
       )}
-      <div className="sunken-panel grow" style={{ margin: "0 2px", padding: 0 }}>
+      <div className="sunken-panel grow" style={{ margin: "0 2px", padding: 0, outline: "none" }} ref={sheetRef} tabIndex={0}
+        onKeyDown={(e) => {
+          if (editing || !cur) return;
+          const ri = shown.findIndex((r) => r.id === cur.row), ci = visibleCols.findIndex((c) => c.key === cur.col);
+          if (ri < 0 || ci < 0) return;
+          const r = shown[ri], c = visibleCols[ci];
+          const move = (dr: number, dc: number) => {
+            e.preventDefault();
+            const nr = shown[Math.max(0, Math.min(shown.length - 1, ri + dr))], nc = visibleCols[Math.max(0, Math.min(visibleCols.length - 1, ci + dc))];
+            setCur({ row: nr.id, col: nc.key }); setSel(nr.id);
+            document.querySelector(`[data-cell="${CSS.escape(nr.id + "|" + nc.key)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+          };
+          if (e.key === "ArrowDown") return move(1, 0);
+          if (e.key === "ArrowUp") return move(-1, 0);
+          if (e.key === "ArrowRight" || (e.key === "Tab" && !e.shiftKey)) return move(0, 1);
+          if (e.key === "ArrowLeft" || (e.key === "Tab" && e.shiftKey)) return move(0, -1);
+          if (!editableCol(c, r)) return;
+          if (e.key === "Enter" || e.key === "F2") { e.preventDefault(); setEditing({ row: r.id, col: c.key }); }
+          else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); void commitEdit(r, c, ""); }
+          else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); setEditing({ row: r.id, col: c.key, start: e.key }); }
+        }}>
         {!data ? (
           <div className="col" style={{ padding: 24, alignItems: "center" }}>{err ?? t("Loading…")}</div>
         ) : (
@@ -440,7 +453,7 @@ export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmb
             </thead>
             <tbody>
               {shown.map((r, i) => (
-                <tr key={r.id} className={r.id === sel ? "sel" : ""} onClick={() => setSel(r.id)}
+                <tr key={r.id} className={r.id === sel ? "sel" : ""} onClick={() => { setSel(r.id); embed?.onRowClick?.(r); }}
                   style={embed && !embed.isOn(r.id) ? { color: "#808080" } : undefined}>
                   <td className="rownum">{i + 1}{r.source === "manual" && <button className="col-x" title={t("Remove row")} onClick={(e) => { e.stopPropagation(); void dropRow(r); }}>×</button>}</td>
                   {embed && (
@@ -455,23 +468,27 @@ export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmb
                     const pend = isPending(te, r.id, c.key, manual ? undefined : c.edit?.field);
                     const baseV = c.edit ? r.base[c.edit.field] : null;
                     const canEdit = editableCol(c, r);
+                    const isCur = cur?.row === r.id && cur.col === c.key;
                     return (
-                      <td key={c.key}
-                        className={[c.num ? "num" : "", canEdit ? "input" : "", pend ? "pending" : changed ? "edited" : "", c.key.startsWith("rc_") ? "rc-col" : ""].join(" ")}
+                      <td key={c.key} data-cell={`${r.id}|${c.key}`}
+                        className={[c.num ? "num" : "", canEdit ? "input" : "", pend ? "pending" : changed ? "edited" : "", c.key.startsWith("rc_") ? "rc-col" : "", isCur ? "cur" : ""].join(" ")}
                         title={pend ? t("Changed in this session - not saved to the database yet")
                           : changed && c.edit ? `${t("Your value. Open data:")} ${baseV == null ? "–" : c.key === "use" ? buildingUse(String(baseV)) : baseV}`
                           : changed ? t("Your value, saved in the database. Empty the cell to go back to the open data.")
                           : c.cellTitle?.(r) ? c.cellTitle(r)
                           : c.key === "entr" ? entrances(r.b).join(", ")
-                          : c.key.startsWith("rc_") && r.rc?.model_address ? `${t("Modelled outline:")} ${r.rc.model_address}` : undefined}
+                          : c.key.startsWith("rc_") && r.rc?.model_address ? `${t("Modelled outline:")} ${r.rc.model_address}`
+                          : !canEdit && !c.open ? t("Calculated - change the inputs instead") : undefined}
                         onClick={() => {
-                          if (c.open && manual) setLockedHint(c.label);
-                          else if (c.open) { setLockedHint(null); c.open(r); }
-                          else if (canEdit) { setLockedHint(null); if (!isEditing) setEditing({ row: r.id, col: c.key }); }
-                          else setLockedHint(c.label);
-                        }}>
+                          if (isEditing) return;
+                          setCur({ row: r.id, col: c.key });
+                          if (editing) setEditing(null);
+                          if (c.open && !manual) c.open(r);
+                          else sheetRef.current?.focus({ preventScroll: true });
+                        }}
+                        onDoubleClick={() => { if (canEdit && !isEditing) setEditing({ row: r.id, col: c.key }); }}>
                         {isEditing
-                          ? <EditCell col={c} row={r} onCommit={(v) => commitEdit(r, c, v)} onCancel={() => setEditing(null)} />
+                          ? <EditCell col={c} row={r} start={editing?.start} onCommit={(v) => commitEdit(r, c, v)} onCancel={() => { setEditing(null); refocus(); }} />
                           : manual && c.open ? "–"
                           : c.show ? c.show(r) : (c.get(r) ?? "–")}
                       </td>

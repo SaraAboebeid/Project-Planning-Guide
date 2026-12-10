@@ -194,6 +194,7 @@ table.sheet .rownum {
 table.sheet th.rownum { z-index: 2; }
 table.sheet tr.sel td:not(.rownum) { background: var(--select); color: var(--select-text); }
 /* EPSM RC inputs: dotted underline = double-click to edit; edited = the user's value */
+table.sheet td.cur { outline: 2px solid #000; outline-offset: -2px; }
 table.sheet td.input { text-decoration: underline dotted #808080; text-underline-offset: 3px; cursor: text; }
 table.sheet td.edited { background: #fff6c8; color: #0000a0; font-weight: bold; }
 table.sheet th.input-col { text-decoration: underline dotted #404040; text-underline-offset: 3px; }
