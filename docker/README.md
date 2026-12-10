@@ -84,15 +84,15 @@ Don't replace `data/` itself with a link: git would see its tracked files as del
 - **Updating data** (new `buildings.json` etc.): just replace the file in the
   project folder — it's mounted, no rebuild.
 
-## Energy simulation (EPSM) — optional, separate stack
-EPSM runs as its own compose so it can be started/stopped independently:
-```bash
-docker compose -f docker-compose.epsm.yml up -d
-```
-The backend reaches it at `host.docker.internal:8010`. Its images are pulled
-from a registry and its database initializes fresh, so it travels fine via git.
-If EPSM isn't running, the simulation endpoints degrade gracefully — the rest of
-the tool is unaffected.
+## Energy simulation
+Every country (Sweden, UK, Belgium) is simulated inside the backend on EPSM's
+RC model (`backend/rc_engine.py`), so the hosted server needs no separate
+simulation service, database or Redis.
+
+The EnergyPlus service (`docker-compose.epsm.yml`) is kept only for local
+comparison runs: start it with `docker compose -f docker-compose.epsm.yml up -d`
+and set `SIM_ENGINE=epsm` for the backend. It is not part of
+`docker-compose.master.yml`.
 
 ## What travels via git vs. separately
 Everything the **core tool** needs is committed, including the big

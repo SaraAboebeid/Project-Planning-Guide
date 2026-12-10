@@ -4,14 +4,16 @@ import { useWizardStore } from "../store/wizard";
 
 /* Which simulation engine a project's runs use, for the words on screen.
  *
- * Swedish buildings run on EPSM's RC model in-process (backend SIM_ENGINE=rc,
- * batch ids "rc-…"); the UK and Belgium still run EnergyPlus. The UI was
- * written when everything was EnergyPlus, so its texts say "EnergyPlus" —
- * rather than fork every string (and its Swedish translation), the translated
- * text is rewritten here for Swedish projects. */
+ * Every country runs on EPSM's RC model in-process (backend SIM_ENGINE=rc,
+ * batch ids "rc-…"): Sweden since 2026-11, the UK and Belgium since 2026-12-10.
+ * The UI was written when everything was EnergyPlus, so its texts say
+ * "EnergyPlus" — rather than fork every string (and its Swedish translation),
+ * the translated text is rewritten here. Kept per country so a server started
+ * with SIM_ENGINE=epsm could be labelled again by listing countries below. */
 
+const ENERGYPLUS_COUNTRIES: string[] = [];
 export const usesEnergyPlus = (country: string | null | undefined) =>
-  country === "United Kingdom" || country === "Belgium";
+  ENERGYPLUS_COUNTRIES.includes(country ?? "");
 
 export function engineLabel(country: string | null | undefined): "EPSM" | "EnergyPlus" {
   return usesEnergyPlus(country) ? "EnergyPlus" : "EPSM";

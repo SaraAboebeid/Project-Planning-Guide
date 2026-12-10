@@ -27,8 +27,9 @@
 #               folder, so recipients update data without rebuilding an image.
 #
 # Cesium is loaded from its CDN by the viewer, so no Cesium files are shipped.
-# EPSM (energy simulation) is a separate stack (docker-compose.epsm.yml); if it
-# isn't running, the endpoints that use it degrade gracefully.
+# Energy simulations run inside the backend (EPSM's RC model, every country).
+# The EnergyPlus service (docker-compose.epsm.yml) is optional and only used
+# when SIM_ENGINE=epsm is set; the hosted server does not run it.
 
 services:
   backend:

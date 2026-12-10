@@ -11,10 +11,14 @@ the two engines describe the same building:
              fabric, ground floor, air change, WWR and setpoint instead of the
              defaults (backend/epsm_archetypes.py; policy in tools/idf/defaults.py)
   air        infiltration 0.5 ach (UK homes 1.25), no mechanical ventilation
+  UK homes   (2026-12-10, same as the shoebox) uninsulated-wall U × 0.7, SAP intermittent
+             heating 18.9 °C / 10 °C setback (2 K cooler in uninsulated-wall houses),
+             SAP Appendix J hot water per dwelling
+  Belgium    hot water by building use (the shoebox's per-use intensities)
   gains      Sveby 2.0 for Swedish homes (35 m²/person × 50 W sensible when home,
              household electricity 21 kWh/m² with its monthly shape, 70 % as heat);
              otherwise the per-use People/Lights/Equipment intensities and day patterns
-  setpoint   21 °C continuous
+  setpoint   21 °C continuous (UK homes: the SAP timetable above)
   ground     18 °C all year — EnergyPlus's default for a "Ground" surface, which is
              what the shoebox uses (it sets no ground temperatures)
   solar      g 0.6 glazing with no frame (SimpleGlazingSystem), absorptance 0.7
@@ -108,6 +112,13 @@ def _day_pattern_hourly(pattern: list[tuple[str, float]]) -> np.ndarray:
     return np.tile(day, 365)
 
 
+def _week_pattern_hourly(weekday: list[tuple[str, float]], weekend: list[tuple[str, float]]) -> np.ndarray:
+    """Weekday/weekend Schedule:Compact days → 8760 hourly values. The year starts
+    on a Sunday, as the shoebox's RunPeriod does."""
+    wd, we = _day_pattern_hourly(weekday)[:24], _day_pattern_hourly(weekend)[:24]
+    return np.concatenate([we if d % 7 in (0, 6) else wd for d in range(365)])
+
+
 def _monthly_hourly(values: list[float]) -> np.ndarray:
     return np.concatenate([np.full(d * 24, v) for v, d in zip(values, _MONTH_DAYS)])
 
@@ -163,6 +174,13 @@ def model_inputs(building: dict, country: str, overrides: Optional[dict] = None,
         "win": o.get("u_win_override") or today("win", D.DEFAULT_U_WIN),
         "floor": o.get("u_floor_override") or today("floor", D.DEFAULT_U_FLOOR),
     }
+    uk_home = country == "gb" and use_cat in ("bostad_enfamilj", "bostad_flerfamilj")
+    # UK: an uninsulated wall's certificate U is a generic default, not a
+    # measurement (defaults.UK_UNINSULATED_WALL_FACTOR; same rule as generate_idf).
+    uninsulated_wall = bool(uk_home and not o.get("u_wall_override") and building.get("u_wall_recorded") is None
+                            and building.get("u_wall_epc") and u["wall"] >= D.UK_UNINSULATED_WALL_U_THRESHOLD)
+    if uninsulated_wall:
+        u["wall"] *= D.UK_UNINSULATED_WALL_FACTOR
     # Vertical extension (backend _with_extension): the added storeys' walls and
     # windows have their own U; one-zone model → area-weighted by height share.
     ext_h = float(o.get("extension_height_m") or 0.0)
@@ -208,7 +226,6 @@ def model_inputs(building: dict, country: str, overrides: Optional[dict] = None,
 
     se_home = (D.SE_HOME_LOADS == "sveby2" and country == "se"
                and use_cat in ("bostad_enfamilj", "bostad_flerfamilj"))
-    uk_home = country == "gb" and use_cat in ("bostad_enfamilj", "bostad_flerfamilj")
     if se_home:
         presence = _day_pattern_hourly(D.SVEBY_PRESENCE_PATTERN)
         people_w = floor_area / D.SE_HOME_M2_PER_PERSON * D.SVEBY_PERSON_W * D.SVEBY_PERSON_SENSIBLE_FRACTION * presence
@@ -237,7 +254,24 @@ def model_inputs(building: dict, country: str, overrides: Optional[dict] = None,
         equip_w = g["equipment_w_m2"] * floor_area * pat
         elec_w = lights_w + equip_w
         gains = people_w + elec_w
-        dhw_kwh_m2 = 0.0 if country == "gb" and not uk_home else (float(building.get("dhw_kwh_m2_epc") or D.SVEBY_DHW_KWH_M2_YR) if country == "se" else 0.0)
+        if uk_home:        # SAP 2012 Appendix J per dwelling (as the shoebox)
+            homes = int(building.get("dwellings_est") or 1)
+            dhw_kwh_m2 = D.uk_sap_dhw_kwh_per_dwelling(floor_area / homes) * homes / floor_area if floor_area else 0.0
+        elif country == "gb":
+            dhw_kwh_m2 = 0.0
+        elif country == "se":
+            dhw_kwh_m2 = float(building.get("dhw_kwh_m2_epc") or D.SVEBY_DHW_KWH_M2_YR)
+        else:              # Belgium: per-use intensity, as the shoebox
+            dhw_kwh_m2 = D.DHW_KWH_M2_YR_BY_USE.get(use_cat or "", D.DEFAULT_DHW_KWH_M2_YR)
+
+    # UK homes heat on the SAP intermittent timetable, not continuously; poor-fabric
+    # HOUSES 2 K cooler (prebound effect, calibrated on houses only - generate_idf).
+    heating_on = None
+    setpoint = arch["setpoint_c"] if use_arch("setpoint") else D.HEATING_SETPOINT_C
+    if uk_home:
+        drop = D.UK_PREBOUND_SETPOINT_DROP_K if (uninsulated_wall and use_cat == "bostad_enfamilj") else 0.0
+        setpoint = round(D.UK_SAP_HEATING_C - drop, 1)
+        heating_on = _week_pattern_hourly(D.UK_SAP_WEEKDAY_HEATING, D.UK_SAP_WEEKEND_HEATING) > D.UK_SAP_SETBACK_C
 
     # A building that is still being designed (the new-development pipeline) states
     # its own airtightness and ventilation instead of an archetype's.
@@ -267,7 +301,10 @@ def model_inputs(building: dict, country: str, overrides: Optional[dict] = None,
         "gains_w": gains, "electricity_w": elec_w, "dhw_kwh_m2_yr": dhw_kwh_m2,
         "lighting_w": np.broadcast_to(np.asarray(lights_w, dtype=float), (HOURS,)),
         "equipment_w": np.broadcast_to(np.asarray(equip_w, dtype=float), (HOURS,)),
-        "setpoint_c": arch["setpoint_c"] if use_arch("setpoint") else D.HEATING_SETPOINT_C,
+        "setpoint_c": setpoint,
+        "setback_c": D.UK_SAP_SETBACK_C if heating_on is not None else None,
+        "heating_on": heating_on,             # 8760 bools (None = continuous)
+        "uninsulated_wall": uninsulated_wall,
         "capacitance_j_m2k": (SE_HOME_CAPACITANCE_J_M2K.get(use_cat or "", RC_CAPACITANCE_J_M2K)
                               if country == "se" else RC_CAPACITANCE_J_M2K),
         "archetype": (arch["key"] if arch is not None else None) if parts else None,
@@ -296,6 +333,8 @@ def simulate(building: dict, country: str, epw_path: str, overrides: Optional[di
         g_value=m["shgc"], frame_factor=1.0, t_set_heating=m["setpoint_c"], t_set_cooling=D.COOLING_SETPOINT_C,
         ground_temps_monthly=[m["ground_c"] if m["ground_c"] is not None else float(w["t_out"].mean())] * 12,
         latitude=w["lat"], longitude=w["lon"],
+        t_set_heating_setback=m["setback_c"],
+        occupancy_schedule=m["heating_on"],
     )
     solar = sum(w["win"][o] * win[o] for o in ORIENTS) * m["shgc"] * bld.non_perpendicular_incidence_factor
     opaque = 0.7 * (w["wall"] * m["wall_area_m2"] * m["u"]["wall"] + w["roof"] * m["roof_area_m2"] * m["u"]["roof"])
@@ -318,7 +357,7 @@ def simulate(building: dict, country: str, epw_path: str, overrides: Optional[di
         "peak_heating_w_m2": round(float(heat_kwh.max()) * 1000 / area, 1),
         "inputs": {"u": {k: round(v, 3) for k, v in m["u"].items()}, "archetype": m["archetype"],
                    "ach": round(m["ach_infiltration"] + m["ach_ventilation"] * (1 - m["heat_recovery"]), 3),
-                   "setpoint_c": m["setpoint_c"], "wall_area_m2": round(m["wall_area_m2"]),
+                   "setpoint_c": m["setpoint_c"], "setback_c": m["setback_c"], "wall_area_m2": round(m["wall_area_m2"]),
                    "window_area_m2": round(m["window_area_m2"]), "roof_area_m2": round(m["roof_area_m2"])},
     }
     cool_kwh = np.maximum(-np.asarray(res["heating_demand"], dtype=float), 0.0) / 1000.0

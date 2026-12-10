@@ -5,13 +5,17 @@
 #   - docker-compose.prod.yml  the planner (nginx on :8080 + the backend)
 #   - docker-compose.smtp.yml  sign-in emails through the host's Postfix
 #                              (one-time server setup: see that file)
-#   - docker-compose.epsm.yml  the EPSM energy-simulation service
 #
 # Without the Postfix setup (e.g. on a laptop) use docker-compose.prod.yml on its own.
+#
+# Energy simulations for every country (Sweden, UK, Belgium) run inside the
+# backend on EPSM's RC model, so the server needs no separate simulation
+# service. docker-compose.epsm.yml (EnergyPlus through EPSM, with its own
+# Postgres and Redis) is kept only for local comparison runs with
+# SIM_ENGINE=epsm; it is not part of the hosted server.
 
 name: renovation-planner
 include:
   - path:
       - docker-compose.prod.yml
       - docker-compose.smtp.yml
-  - docker-compose.epsm.yml

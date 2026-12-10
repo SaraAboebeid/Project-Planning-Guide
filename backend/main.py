@@ -4590,8 +4590,12 @@ class SimulationBatchSubmitRequest(BaseModel):
 # Results are stored completed at submit, in the same shape EnergyPlus results
 # use (incl. an 8760-hour trace under the same series names), so the status /
 # results / timeseries / peaks endpoints and the UI work unchanged.
-# SIM_ENGINE=epsm sends Swedish buildings to EnergyPlus again. UK and Belgium
-# always use EnergyPlus: their gas-boiler plant and metered-gas calibration need it.
+# Since 2026-12-10 UK and Belgian buildings run on it too, so the hosted server
+# needs no EPSM/EnergyPlus service at all. rc_engine reproduces the shoebox's UK
+# rules (uninsulated-wall factor, SAP intermittent heating and prebound drop, SAP
+# hot water) and _rc_result adds the gas boiler (fuel = heat / seasonal
+# efficiency), so the metered-gas and per-home figures keep working.
+# SIM_ENGINE=epsm sends every country to EnergyPlus (EPSM service) again.
 SIM_ENGINE = os.environ.get("SIM_ENGINE", "rc").strip().lower()
 _RC_ID_PREFIX = "rc-"
 _RC_SERIES_KEYS = {
@@ -4616,7 +4620,7 @@ def _centroids_of(source: list) -> list:
 
 
 def _use_rc(country: Optional[str]) -> bool:
-    return SIM_ENGINE == "rc" and (country or "").lower() == "se"
+    return SIM_ENGINE == "rc"
 
 
 def _rc_overrides(wwr_override: Optional[float], wwr_by_orientation: Optional[dict],
@@ -4849,7 +4853,7 @@ def newdev_simulate(req: NewDevRequest):
 
 def _rc_result(building: dict, country: str, epw_path: Path, wwr_override: Optional[float],
                wwr_by_orientation: Optional[dict], envelope: dict, ext_kwargs: dict,
-               r: Optional[dict] = None) -> dict:
+               r: Optional[dict] = None, heating_system: str = "ideal") -> dict:
     """One building on the RC model, as a stored simulation result (r = an
     rc_engine.simulate result already computed, e.g. by the process pool)."""
     from backend import rc_engine
@@ -4863,10 +4867,22 @@ def _rc_result(building: dict, country: str, epw_path: Path, wwr_override: Optio
     energy = {"Heating": {"total": r["heating_kwh"]}, "Cooling": {"total": 0.0},
               "Interior Lighting": {"total": r["lighting_kwh"]}, "Interior Equipment": {"total": r["equipment_kwh"]},
               "Water Systems": {"total": r["dhw_kwh"]}}
-    result = _normalize_energy(energy, None, building, None)
-    result["engine"] = "rc"
     series = {key: [round(v * 3.6e6, 1) for v in r["hourly"][end_use].tolist()]
               for end_use, key in _RC_SERIES_KEYS.items()}
+    if heating_system == "gas_boiler":
+        # UK gas-heated homes: the shoebox's boiler and water heater burn gas at the
+        # certificate's seasonal efficiency (else 0.85). Same series names as the
+        # EnergyPlus plant, so _normalize_energy reports gas_kwh / dhw_gas_kwh alike.
+        from tools.idf import defaults as D
+        eff = float(building.get("boiler_efficiency_epc") or D.UK_BOILER_EFFICIENCY)
+        heat_j, dhw_j = series[_RC_SERIES_KEYS["heating"]], series[_RC_SERIES_KEYS["dhw"]]
+        series.update({
+            "RC_Boiler_Heating_Energy_J": heat_j,
+            "RC_Boiler_NaturalGas_Energy_J": [round(v / eff, 1) for v in heat_j],
+            "RC_Water_Heater_NaturalGas_Energy_J": [round(v / eff, 1) for v in dhw_j],
+        })
+    result = _normalize_energy(energy, None, building, {"series": series})
+    result["engine"] = "rc"
     result["raw"] = {"engine": r["engine"], "inputs": r["inputs"],
                      "hourly_timeseries": {"is_hourly": True, "rows": 8760, "series": series}}
     return result
@@ -4907,7 +4923,8 @@ def _rc_store(rows: list[dict], country: str, city_id: Optional[str], package_id
             if isinstance(r, Exception):
                 raise r
             res = _rc_result(rb["building"], country, epw_path, wwr_override, rb.get("wwr_by_orientation"),
-                             {}, {}, r=r)
+                             {}, {}, r=r, heating_system=_heating_system_for(
+                                 rb["building"], country, getattr(req, "heating_system", None)))
             simdb.update_by_epsm_id(sim_id, idf_idx=i, status="completed",
                                     completed_at=datetime.datetime.utcnow().isoformat() + "Z", results=res)
         except Exception as exc:  # noqa: BLE001 — one odd outline must not sink the batch
@@ -5204,7 +5221,9 @@ async def simulation_inputs(req: SimulationBatchSubmitRequest):
     """What the energy model will use for each building, and where each value
     comes from - the Step 3 "model inputs" panel (2026-12-01). Resolved exactly as
     a run is (same request as /simulation-batch-submit, same rules), without
-    simulating. RC engine (Sweden) only; other countries get the building record."""
+    simulating. RC engine (every country unless SIM_ENGINE=epsm)."""
+    cc = (req.country or "").lower()
+    tabula_country = {"se": "Sweden", "gb": "GB", "be": "Belgium"}.get(cc, cc.upper())
     city_id, epw_path, resolved = await run_in_threadpool(_resolve_batch_buildings, req)
     out = []
     for rb in resolved:
@@ -5218,7 +5237,8 @@ async def simulation_inputs(req: SimulationBatchSubmitRequest):
         m = await run_in_threadpool(rc_engine.model_inputs, b, req.country, ov)
         edited = set((b.get("user_edits_applied") or {}).keys())
         try:
-            recent = int(b.get("year") or 0) >= D.EPSM_ARCHETYPE_MIN_YEAR and b.get("use_cat") not in D.EPSM_ARCHETYPE_EXCLUDE_USES
+            recent = (cc == "se" and int(b.get("year") or 0) >= D.EPSM_ARCHETYPE_MIN_YEAR
+                      and b.get("use_cat") not in D.EPSM_ARCHETYPE_EXCLUDE_USES)   # archetypes are Swedish
         except (TypeError, ValueError):
             recent = False
 
@@ -5226,12 +5246,15 @@ async def simulation_inputs(req: SimulationBatchSubmitRequest):
             if b.get(f"u_{part}_recorded") is not None:
                 return "your edit" if table_field in edited else "recorded renovation"
             if b.get(f"u_{part}_epc") is not None:
+                if cc != "se":
+                    return ("energy certificate, uninsulated wall × 0.7" if part == "wall" and m.get("uninsulated_wall")
+                            else "energy certificate")
                 m_ = b.get("declared_measures") or {}
                 return f"energy declaration: measure carried out{(' ' + str(m_.get('year'))) if m_.get('year') else ''}"
-            if recent and part != "floor":
+            if recent and part != "floor" and cc == "se":
                 return "EPSM archetype (built 2006 or later)"
             if b.get(f"tabula_u_{part}") is not None:
-                return f"TABULA Sweden, {b.get('tabula_period') or 'era'}"
+                return f"TABULA {tabula_country}, {b.get('tabula_period') or 'era'}"
             return "default"
         wall_area, win_area = m["wall_area_m2"], m["window_area_m2"]
         reason = {"house_unheated_attic": "unheated attic: walls to the eaves",
@@ -5263,8 +5286,12 @@ async def simulation_inputs(req: SimulationBatchSubmitRequest):
                             "heat_recovery": m["heat_recovery"],
                             "effective_ach": round(m["ach_infiltration"] + m["ach_ventilation"] * (1 - m["heat_recovery"]), 3)},
             "hot_water_kwh_m2": round(float(m["dhw_kwh_m2_yr"]), 1),
-            "hot_water_source": ("your edit" if "dhw_kwh_m2" in edited else b.get("dhw_source")) or "Sveby standard",
-            "setpoint_c": m["setpoint_c"], "thermal_mass_j_m2k": m["capacitance_j_m2k"], "weather_file": epw_path.name,
+            "hot_water_source": ("your edit" if "dhw_kwh_m2" in edited else b.get("dhw_source")) or {
+                "se": "Sveby standard", "gb": "SAP 2012 hot water per home" if m["heating_on"] is not None else "none (not a home)",
+            }.get(cc, "typical for the use"),
+            "setpoint_c": m["setpoint_c"],
+            # UK homes: SAP intermittent heating (setpoint while on, setback otherwise).
+            "setback_c": m["setback_c"], "thermal_mass_j_m2k": m["capacitance_j_m2k"], "weather_file": epw_path.name,
             "edited": sorted(edited),
         })
     return {"city_id": city_id, "buildings": out}
