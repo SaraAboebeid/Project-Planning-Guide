@@ -22,8 +22,10 @@ cp .env.example .env     # fill in whatever keys you have (all optional)
 ```bash
 docker compose -f docker-compose.prod.yml up --build -d
 ```
-Open **http://localhost:8080** (or `http://<server-ip>:8080` from another
-machine — because every URL is relative, it just works remotely too).
+Open **http://localhost:8080**. The port listens on localhost only
+(`127.0.0.1:8080` in `docker-compose.prod.yml`), so other machines can't reach it
+directly: on the server, people come in through the host's nginx reverse proxy.
+Every URL is relative, so the tool works the same behind the proxy.
 
 nginx serves the pre-built SPA + viewer and proxies `/api` to the backend, all
 on the single port 8080. Stop with

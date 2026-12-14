@@ -5,7 +5,9 @@
 # when sharing with someone else or deploying to a server — the whole tool is
 # reachable on ONE port and works the same locally or behind a domain.
 #
-#   Whole app : http://localhost:8080   (or  http://<server-ip>:8080)
+#   Whole app : http://localhost:8080
+#   Port 8080 listens on localhost only: on the server, people reach the tool
+#   through the host's nginx reverse proxy, never on :8080 directly.
 #
 #   Build + start :  docker compose -f docker-compose.prod.yml up --build -d
 #   Stop          :  docker compose -f docker-compose.prod.yml down
@@ -83,7 +85,7 @@ services:
     container_name: renovation-planner-web
     restart: unless-stopped
     ports:
-      - "8080:8080"                     # the single public port for the whole tool
+      - "127.0.0.1:8080:8080"           # the single public port for the whole tool
     volumes:
       # Big JSON is excluded from the image (.dockerignore) and served from here.
       - ./frontend/public/buildings.json:/usr/share/nginx/html/buildings.json:ro
