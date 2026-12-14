@@ -8,28 +8,15 @@ There are two stacks:
 
 | Stack | File | Use it for |
 |---|---|---|
-| **Dev** (hot reload) | `docker-compose.yml` | Working on the code locally |
-| **Prod** (shareable) | `docker-compose.prod.yml` | Sharing with someone / deploying to a server |
+| **Prod** (shareable) | `docker-compose.prod.yml` | Sharing with someone / running on a laptop |
+| **Master** (hosted server) | `docker-compose.master.yml` | The server: prod + sign-in emails through the host's Postfix |
+
+For working on the code, run the backend (uvicorn) and Vite directly, without Docker.
 
 ## First-time setup
 ```bash
 cp .env.example .env     # fill in whatever keys you have (all optional)
 ```
-
-## Dev — hot reload
-```bash
-docker compose up            # first run builds the backend image (geo stack)
-```
-| URL | What |
-|---|---|
-| http://localhost:5180 | The whole app (wizard, calculator, reports) |
-| http://localhost:5180/gothenburg_3d.html | The 3D viewer directly |
-| http://localhost:8000/docs | Backend API (FastAPI) |
-
-Vite serves the React app **and** the 3D viewer and proxies `/api` to the
-backend — one origin, port 5180 (chosen instead of Vite's default 5173 so this
-can run alongside another local project's dev server). Editing `.py` / `.tsx` /
-viewer JS hot-reloads live. Stop with `docker compose down`.
 
 ## Prod — shareable / server
 ```bash
@@ -65,8 +52,6 @@ Don't replace `data/` itself with a link: git would see its tracked files as del
 ## How it works
 - **backend** — FastAPI/uvicorn (`docker/Dockerfile.backend`). Deps are baked;
   code + data are bind-mounted from the project folder.
-- **dev frontend** — `node:20` running Vite with HMR, sharing the backend's
-  network namespace so `/api` resolves with zero config changes.
 - **prod web** — `docker/Dockerfile.web`: builds the SPA (`npx vite build`) and
   serves it + the viewer assets from nginx (`docker/nginx.conf`), proxying
   `/api` → backend.
@@ -76,9 +61,7 @@ Don't replace `data/` itself with a link: git would see its tracked files as del
   travels with the folder and can be refreshed without rebuilding an image.
 
 ## Making changes later
-- **Dev — editing code** (`.py`, `.tsx`, viewer JS): saves hot-reload inside the
-  containers, no rebuild.
-- **Prod — editing code**: re-run the prod command with `--build`.
+- **Editing code**: re-run the prod command with `--build`.
 - **New dependency** (`requirements.txt` / `frontend/package.json`): rebuild with
   `--build` once.
 - **Updating data** (new `buildings.json` etc.): just replace the file in the
@@ -102,8 +85,8 @@ The one asset that can't go in git (461 MB, over GitHub's 100 MB limit) is the
 national EPC register `data/sensitivity/epc_sweden.duckdb`, which powers the
 AI-chat "ask about the whole EPC dataset" feature (1.88M records × 262 fields).
 It ships as a **zip** (`data/sensitivity/epc_sweden.duckdb.zip`, ~193 MB) plus an
-auto-fetch script `scripts/fetch_epc_db.py`, which runs on every
-`docker compose up` and makes the DB appear from whichever source is available:
+auto-fetch script `scripts/fetch_epc_db.py`, which runs every time the
+backend container starts and makes the DB appear from whichever source is available:
 
 1. **Already unpacked** → nothing to do.
 2. **Local zip present** (`data/sensitivity/epc_sweden.duckdb.zip`) → unzips it.

@@ -219,8 +219,8 @@ one batched `Primitive` with per-instance colour.
 
 ### EUBUCCO acquisition
 
-[download_eubucco_sweden.py](download_eubucco_sweden.py) then `_v2.py` (Zenodo)
-then `_v3.py` (DuckDB + S3). **v3 is current**; v1/v2 are superseded.
+[download_eubucco_sweden_v3.py](download_eubucco_sweden_v3.py) (DuckDB + S3) is the
+current download script; the earlier v1/v2 were removed.
 [convert_eubucco_to_parquet.py](convert_eubucco_to_parquet.py) and
 [plot_eubucco_gothenburg.py](plot_eubucco_gothenburg.py) are ad-hoc helpers.
 
@@ -330,7 +330,6 @@ Build outputs in `assets/`: `buildings.json` (**57 MB** — fetch with
 
 | Stack | File | Ports |
 |---|---|---|
-| Dev | [docker-compose.yml](docker-compose.yml) | backend 8000, Vite **5180** (single origin) |
 | Prod | [docker-compose.prod.yml](docker-compose.prod.yml) | nginx **8080** public; backend internal only |
 | EPSM | [docker-compose.epsm.yml](docker-compose.epsm.yml) | 8010 (+ postgres, redis, worker) |
 
@@ -388,8 +387,7 @@ them now would edit a generated file. Superseded.
 ### Backup files
 
 `viewer/js/_facade_inspector_pre_revert.js.bak`,
-`assets/gothenburg_3d.html.backup_facade`,
-`boplats_apartments.db.bak-20260730`, `boplats_apartments.db-journal.bak-20260730`.
+`assets/gothenburg_3d.html.backup_facade`.
 
 ---
 
