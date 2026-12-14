@@ -21,11 +21,11 @@ import StockTable, { type TableEmbed } from "./StockTable";
 import { useLang, buildingUse, locale } from "../i18n";
 import { PixelIcon } from "../icons/PixelIcon";
 import { EpcChip } from "../ui";
-import { openApp, openDesigner, openFacade, openHistory } from "./launch";
+import { openApp, openFacade, openHistory } from "./launch";
 import { onChoicesSaved } from "../designer/designStore";
 import { DesignerBody } from "./MeasuresDesigner";
-import ScenarioCompare, { type CompareColumn } from "./ScenarioCompare";
-import { createScenario, deleteScenario, loadScenarios, renameScenario, resetScenarioBuilding, setActiveScenario, setScenarioChoices, useScenarios, type Scenario } from "../scenarios";
+import { OptimiserPanel } from "./OptimiserPanel";
+import { createScenario, deleteScenario, loadScenarios, renameScenario, setActiveScenario, setScenarioChoices, useScenarios, type Scenario } from "../scenarios";
 import { useStock, entrances, type Row } from "../useStock";
 import { getSetting, putSetting } from "../stockStore";
 import { inspectStreetView } from "../facadeRun";
@@ -41,7 +41,7 @@ import { BBR_RENOVATION_U, COMPONENT_LIFE } from "../planner/serviceLifeSE";
 import { useCatalogueVersion } from "../catalogueStore";
 import { price as hvacPrice, setCarrier, useHvacVersion } from "../hvacStore";
 import {
-  ASSUMPTIONS, BASE_SYSTEM, CARBON, DEFAULT_PRICES, HEATING_SYSTEMS, PRICE_SCENARIOS, annuityFactor, baselineEval, buildingModel, climateCheck,
+  ASSUMPTIONS, BASE_SYSTEM, CARBON, DEFAULT_PRICES, HEATING_SYSTEMS, PRICE_SCENARIOS, annuityFactor, baselineEval, buildingModel, climateCheck, goalPet,
   evaluate, measureOptions, optimise, pickFromFront, bestPackage, GOAL_MARGIN, type Objective, stageItems, stageTimeline, stageValue, type StageBuilding, type StageItem, type StageSettings, regretMatrix, scaled, type BuildingModel, type Envelope, type OptPoint, type OptRule, type Package, type Prices,
 } from "../analysis";
 import { printReport, reportHtml, saveReport, type ReportContent, type ReportMeasureRow } from "../report";
@@ -52,7 +52,7 @@ type ReportRows = "flagged" | "top20" | "all";
 const STEPS = [
   { id: "data", title: "Buildings & data", blurb: "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. The ranking and the later steps use every building on the list." },
   { id: "ranking", title: "Ranking", blurb: "Which buildings to renovate first, why, and which parts of each. Flag the buildings to plan measures for." },
-  { id: "measures", title: "Measures", blurb: "Measures and heating system for each flagged building: pick them yourself or let the optimiser find the lowest life-cycle cost, the lowest carbon, or the cheapest package that meets the climate goal. The energy model (EPSM) recalculates the heating after renovation." },
+  { id: "measures", title: "Measures", blurb: "Design the renovation of each flagged building in 3D: choose only the parts you want to renovate (walls, roof, ground floor, windows, heating) and press \"Use for this building\". A building starts with nothing chosen. Or let the tool suggest the cheapest package that meets the climate goal, and use the optimiser to weigh more goals. The energy model (EPSM) recalculates the heating after renovation." },
   { id: "goal", title: "Climate goal & robustness", blurb: "Do the plans meet Gothenburg's climate goal, and which plan holds up best if energy prices change (minimax regret)?" },
   { id: "staged", title: "Staged plan", blurb: "Spread your plan over the years within a budget. Enter the number of years and the budget; the optimiser decides which measure is done in which year and recalculates the timeline." },
   { id: "report", title: "Report", blurb: "Save the ranking and measures as a report in the Reports folder, or print it." },
@@ -241,7 +241,6 @@ export default function Wizard({ win }: { win?: Win }) {
   const setHeatPrice = (v: number) => setCarrier("prices", "district_heating", v);
   const setElPrice = (v: number) => setCarrier("prices", "electricity", v);
   type ChoiceKey = MeasureComponent | "Heating";
-  const goalPickRef = useRef<Map<string, OptPoint | null>>(new Map());
   /* Scenarios (2026-12-10): the open one is what the whole Wizard shows and edits; Plan = none. */
   const scn = useScenarios();
   const scen = scn.active;
@@ -265,13 +264,8 @@ export default function Wizard({ win }: { win?: Win }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [heatPrice, elPrice, hvacVer]);
   const measureRows = useMemo(() => ranked.filter(({ r }) => flagged.has(r.id)).map(({ r }) => r), [ranked, flagged]);
-  /* Measures step (2026-12-10): "Design in 3D" (default) = building list + the Measures designer
-     embedded for the chosen building; "Table" = every flagged building's choices in one table. */
-  const [measView, setMeasView] = useState<"design" | "table" | "compare">(() => {
-    const v = sessionStorage.getItem("poseidon-measures-view");
-    return v === "table" || v === "compare" ? v : "design";
-  });
-  useEffect(() => { sessionStorage.setItem("poseidon-measures-view", measView); }, [measView]);
+  /* Measures step (2026-12-14): the building list + the Measures designer embedded for the chosen
+     building; the "Table" and "Compare" views were removed (user: too much). */
   const [designId, setDesignId] = useState<string | null>(() => sessionStorage.getItem("poseidon-design-building"));
   useEffect(() => { if (designId) sessionStorage.setItem("poseidon-design-building", designId); }, [designId]);
   const catVer = useCatalogueVersion();
@@ -279,15 +273,6 @@ export default function Wizard({ win }: { win?: Win }) {
   const U_KEY: Record<MeasureComponent, "wall" | "win" | "roof" | "floor"> = { Walls: "wall", Windows: "win", Roof: "roof", Floor: "floor" };
   const rowOf = useMemo(() => new Map(ranked.map(({ r }) => [r.id, r])), [ranked]);
   const u0Of = (rowId: string, c: MeasureComponent): number | null => rowOf.get(rowId)?.rc?.u_used?.[U_KEY[c]] ?? null;
-  /** The starting suggestion (2026-12-10, user: "we want the lowest cost meeting the goal"): the
-      optimiser's cheapest package (life-cycle cost) that meets the climate goal. Until it has run, or
-      if no package reaches the goal: the catalogue's cheapest measure meeting the building regulations
-      for parts the ranking says need work, heating kept. */
-  const suggested = (rowId: string, c: ChoiceKey): string => {
-    const g = goalPickRef.current.get(rowId);
-    if (g) return c === "Heating" ? g.pkg.heating : g.pkg.envelope[c as MeasureComponent] ?? "";
-    return bbrSuggested(rowId, c);
-  };
   /** The catalogue's cheapest measure meeting the building regulations, for parts that need work; heating kept. */
   const bbrSuggested = (rowId: string, c: ChoiceKey): string => {
     if (c === "Heating") return BASE_SYSTEM;
@@ -304,19 +289,14 @@ export default function Wizard({ win }: { win?: Win }) {
   const chosen = (rowId: string, c: ChoiceKey): string => chosenIn(scen, rowId, c);
   /** Does the open scenario change this part of this building (compared with the plan)? */
   const changedHere = (rowId: string, c: ChoiceKey): boolean => !!scen && chosenIn(scen, rowId, c) !== planChosen(rowId, c);
-  /** The plan: the user's choice, else the suggestion. */
+  /** The plan: what the user saved for the building (2026-12-14: nothing until they design it -
+      no automatic suggestion; a part left alone is not renovated). */
   const planChosen = (rowId: string, c: ChoiceKey): string => {
     const v = choices[rowId]?.[c];
-    // a saved measure that is no longer in the catalogue (e.g. a Sektionsdata wall before the
-    // Wikells material register took over, 2026-12-09) falls back to the suggestion; "" = none, kept
-    if (v && c !== "Heating" && !MEASURE_BY_CODE.get(v)) return suggested(rowId, c);
-    return v ?? suggested(rowId, c);
+    // a saved measure that is no longer in the catalogue counts as none
+    return v && (c === "Heating" || MEASURE_BY_CODE.get(v)) ? v : "";
   };
   const saveChoices = (next: typeof choices) => { void putSetting("measures", next).catch(() => {}); return next; };
-  const setChoice = (rowId: string, c: ChoiceKey, code: string) => {
-    if (scen) { setScenarioChoices(scen.id, { [rowId]: { [c]: code } }); return; }
-    setChoices((s) => saveChoices({ ...s, [rowId]: { ...(s[rowId] ?? {}), [c]: code } }));
-  };
   /** Set a whole package (all parts + heating) on several buildings at once. */
   const applyPackages = (byRow: Record<string, Package>) => {
     if (scen) {
@@ -331,10 +311,6 @@ export default function Wizard({ win }: { win?: Win }) {
     for (const [rowId, p] of Object.entries(byRow))
       next[rowId] = { ...Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, p.envelope[c] ?? ""])), Heating: p.heating };
     return saveChoices(next);
-  });
-  const packageIn = (sc: Scenario | null, rowId: string): Package => ({
-    envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, chosenIn(sc, rowId, c)]).filter(([, v]) => v)) as Envelope,
-    heating: chosenIn(sc, rowId, "Heating") || BASE_SYSTEM,
   });
   const packageOf = (rowId: string): Package => ({
     envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, chosen(rowId, c)]).filter(([, v]) => v)) as Envelope,
@@ -351,38 +327,42 @@ export default function Wizard({ win }: { win?: Win }) {
   /* Optimiser: Pareto fronts per flagged building (computed on demand, cached per catalogue/prices). */
   const [fronts, setFronts] = useState<Record<string, OptPoint[]>>({});
   const [optBusy, setOptBusy] = useState<{ done: number; total: number } | null>(null);
-  const [optRule, setOptRule] = useState<OptRule>("goal");
-  /* "Fill this scenario" (2026-12-10): one objective, optionally only packages meeting the climate goal. */
-  const [fillObj, setFillObj] = useState<Objective>("lcc");
-  const [fillGoal, setFillGoal] = useState(true);
-  const [fillWhich, setFillWhich] = useState<"scope" | "one">("scope");
+  /* Multi-objective optimiser (2026-12-14): its packages are SUGGESTIONS per building, shown
+     unsaved in the designer until the user saves them (one by one, or all at once). */
+  const [optOpen, setOptOpen] = useState(false);
+  const [proposals, setProposals] = useState<Record<string, Package>>({});
   const scopeIds = (sc: Scenario | null) => {
     const ids = measureRows.map((r) => r.id);
     return sc?.buildings ? ids.filter((id) => sc.buildings!.includes(id)) : ids;
   };
-  async function fillScenario(ids: string[]) {
+  const partsOf = (p: Package): Record<string, string> =>
+    ({ ...Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, p.envelope[c] ?? ""])), Heating: p.heating });
+  const dropProposal = (id: string) => setProposals((x) => { const n = { ...x }; delete n[id]; return n; });
+  /* The default (2026-12-14): Framtiden's drivers - the cheapest package that meets the climate goal.
+     The multi-goal optimiser is the extra for weighing carbon, primary energy or disruption too. */
+  const [cheapBy, setCheapBy] = useState<Objective>("lcc");
+  const [cheapWhich, setCheapWhich] = useState<"scope" | "one">("scope");
+  const [cheapBusy, setCheapBusy] = useState<{ done: number; total: number } | null>(null);
+  async function suggestCheapest(ids: string[]) {
     const byRow: Record<string, Package> = {};
     const none: string[] = [];
     for (let i = 0; i < ids.length; i++) {
-      setOptBusy({ done: i, total: ids.length });
+      setCheapBusy({ done: i, total: ids.length });
       await new Promise((res) => setTimeout(res, 0));          // keep the window responsive
       const bm = models.get(ids[i]!);
-      const p = bm ? bestPackage(bm, prices, fillObj, fillGoal) : null;
+      const p = bm ? bestPackage(bm, prices, cheapBy, true) : null;
       if (p) byRow[ids[i]!] = p.pkg; else none.push(rowOf.get(ids[i]!)?.b.addr ?? ids[i]!);
     }
-    setOptBusy(null);
-    applyPackages(byRow);
-    if (none.length) await wm.msg({ title: "Fill this scenario", icon: "info", text: <>{fillGoal
-      ? t("No package in the catalogue brings these buildings to the climate goal ({goal} kWh/m² primary energy); their measures were left unchanged:", { goal: ASSUMPTIONS.petGoal.value })
-      : t("These buildings have no energy model result yet; their measures were left unchanged:")}<br /><span className="small">{none.join(", ")}</span></> });
+    setCheapBusy(null);
+    setProposals((x) => ({ ...x, ...byRow }));
+    if (ids.length === 1 && byRow[ids[0]!]) setDesignId(ids[0]!);
+    if (none.length) await wm.msg({ title: t("Suggest packages"), icon: "info", text: <>{t("No package in the catalogue cuts these buildings' primary energy by {c} % from today, or their energy model is not ready; nothing was suggested for them:", { c: ASSUMPTIONS.cityCutPct.value })}<br /><span className="small">{none.join(", ")}</span></> });
   }
   /* New scenario form */
   const [newScen, setNewScen] = useState<{ name: string; scope: "all" | "pick"; pick: Set<string>; copy: boolean } | null>(null);
   useEffect(() => { setFronts({}); }, [catVer, prices]);
-  /* The suggestion = the cheapest package meeting the climate goal: optimise every flagged building
-     in the background once its energy model is there (fronts are cached until prices/catalogue change). */
-  const goalPick = useMemo(() => new Map(Object.entries(fronts).map(([id, f]) => [id, pickFromFront(f, "goal")])), [fronts]);
-  goalPickRef.current = goalPick;
+  /* Optimise every flagged building in the background once its energy model is there, for the
+     optimiser's plans in the robustness step (fronts are cached until prices/catalogue change). */
   const frontsBusy = useRef(false);
   useEffect(() => {
     if (step < STEP_AT("measures") || frontsBusy.current || optBusy) return;
@@ -405,7 +385,8 @@ export default function Wizard({ win }: { win?: Win }) {
     setFronts(out);
     return out;
   }
-  /* Compare window for one building: your plan, the suggestion and the optimiser's three picks. */
+  /* Compare window for one building: your plan, the suggestion and the optimiser's three picks.
+     (No button opens it since the Measures table was removed, 2026-12-14; kept for the robustness step.) */
   const [compare, setCompare] = useState<{ row: Row; initial: Variant[] } | null>(null);
   async function openCompare(r: Row) {
     const fr = await ensureFronts([r.id]);
@@ -420,20 +401,6 @@ export default function Wizard({ win }: { win?: Win }) {
       if (p) init.push({ id: `v${2 + i}`, name: t(names[rule]), pkg: p.pkg });
     });
     setCompare({ row: r, initial: init });
-  }
-
-  async function runOptimiser(rowIds: string[], rule: OptRule) {
-    const fr = await ensureFronts(rowIds);
-    const byRow: Record<string, Package> = {};
-    const none: string[] = [];
-    for (const id of rowIds) {
-      const p = fr[id] ? pickFromFront(fr[id]!, rule) : null;
-      if (p) byRow[id] = p.pkg; else none.push(measureRows.find((r) => r.id === id)?.b.addr ?? id);
-    }
-    applyPackages(byRow);
-    if (none.length) await wm.msg({ title: "Optimiser", icon: "info", text: <>{rule === "goal"
-      ? t("No package in the catalogue brings these buildings to the climate goal ({goal} kWh/m² primary energy); their measures were left unchanged:", { goal: ASSUMPTIONS.petGoal.value })
-      : t("These buildings have no energy model result yet; their measures were left unchanged:")}<br /><span className="small">{none.join(", ")}</span></> });
   }
 
   // EPSM RC with the measures' U-values, recalculated automatically (debounced).
@@ -501,15 +468,16 @@ export default function Wizard({ win }: { win?: Win }) {
     lccSavingSEK: measureTable.reduce((s, m) => s + (m.base && m.ev ? m.base.lcc - m.ev.lcc : 0), 0),
     opCo2BeforeT: measureTable.reduce((s, m) => s + (m.base?.opCarbonYr ?? 0) / 1000, 0),
     opCo2AfterT: measureTable.reduce((s, m) => s + (m.ev?.opCarbonYr ?? 0) / 1000, 0),
-    meetGoal: measureTable.filter((m) => m.climate?.meetsPet).length,
+    meetGoal: measureTable.filter((m) => m.parts.length && m.climate?.meets).length,
+    designed: measureTable.filter((m) => m.parts.length).length,
   }), [measureTable]);
 
   /* ── climate goal & robustness ──────────────────────────────────────────── */
   // Today's stock in scope against the goal (Atemp-weighted PET).
   const stockClimate = useMemo(() => {
-    let a = 0, pet = 0, ok = 0, n = 0;
-    for (const bm of models.values()) { const b = baselineEval(bm, prices); a += bm.areaM2; pet += b.petKwhM2 * bm.areaM2; n++; if (b.petKwhM2 <= ASSUMPTIONS.petGoal.value) ok++; }
-    return { n, ok, pet: a ? pet / a : null };
+    let a = 0, pet = 0, n = 0;
+    for (const bm of models.values()) { const b = baselineEval(bm, prices); a += bm.areaM2; pet += b.petKwhM2 * bm.areaM2; n++; }
+    return { n, pet: a ? pet / a : null, target: a ? goalPet(pet / a) : null };
   }, [models, prices]);
 
   // Portfolio strategies for the regret analysis, all on the same anchored
@@ -550,7 +518,7 @@ export default function Wizard({ win }: { win?: Win }) {
         const bm = models.get(id)!;
         const e0 = evaluate(bm, pkg, prices);
         invest += e0.invest; life += e0.invest + e0.replacementsPV + e0.omYr * af; carbon += e0.lifeCarbonKg;
-        if (climateCheck(bm, e0).meetsPet) meet++;
+        if (climateCheck(bm, e0).meets) meet++;
         PRICE_SCENARIOS.forEach((sc, k) => {
           const p = scaled(prices, sc.mult);
           benefits[k]! += (baselineEval(bm, p).opCostYr - evaluate(bm, pkg, p).opCostYr) * af;
@@ -572,15 +540,17 @@ export default function Wizard({ win }: { win?: Win }) {
      fits, then the best timing. The plan is solved for each energy-price future;
      minimax regret says which timing holds up best. Steps already carried out are
      kept fixed ("Advance one year" = a rolling-horizon re-plan). */
-  type Milestone = { id: string; year: number; kind: "building" | "portfolio"; value: number | null; enabled: boolean };
+  /* kinds: building = every building ≤ value kWh/m²; buildingCut = every building −value % vs today;
+     portfolio = the plan's buildings together −value % vs today */
+  type Milestone = { id: string; year: number; kind: "building" | "buildingCut" | "portfolio"; value: number | null; enabled: boolean };
   const MILESTONE_INFO: Record<string, { label: string; source: string }> = {
-    gbg2030: { label: "Gothenburg 2030: every building's primary energy ≤ {v} kWh/m²", source: "Göteborgs Stad miljö- och klimatprogram 2021–2030: homes 84 kWh/m² primary energy (95 kWh/m² final energy) by 2030" },
+    gbg2030: { label: "Gothenburg 2030: every building's primary energy −{v} % vs today", source: "Göteborgs Stad miljö- och klimatprogram 2021–2030: primary energy use in homes and premises −30 % by 2030, applied to each building against its use today" },
     epbd2030: { label: "EU 2030: average primary energy of the plan's buildings −{v} % vs today", source: "EU Energy Performance of Buildings Directive (2024/1275), Article 9: residential stock average primary energy −16 % by 2030 vs 2020 (today's level stands in for 2020)" },
     epbd2035: { label: "EU 2035: average primary energy −{v} % vs today", source: "EU Energy Performance of Buildings Directive (2024/1275), Article 9: −20 to 22 % by 2035 vs 2020" },
     zeb2050: { label: "2050: every building's primary energy ≤ {v} kWh/m²", source: "EU Energy Performance of Buildings Directive: a zero-emission building stock by 2050. Sweden has not set its zero-emission threshold yet and no Gothenburg 2050 target was found — enter Poseidon's own level" },
   };
   const DEFAULT_MILESTONES: Milestone[] = [
-    { id: "gbg2030", year: 2030, kind: "building", value: ASSUMPTIONS.petGoal.value, enabled: true },
+    { id: "gbg2030", year: 2030, kind: "buildingCut", value: ASSUMPTIONS.cityCutPct.value, enabled: true },
     { id: "epbd2030", year: 2030, kind: "portfolio", value: 16, enabled: false },
     { id: "epbd2035", year: 2035, kind: "portfolio", value: 20, enabled: false },
     { id: "zeb2050", year: 2050, kind: "building", value: null, enabled: false },
@@ -594,7 +564,11 @@ export default function Wizard({ win }: { win?: Win }) {
   useEffect(() => {
     getSetting<Partial<StageState>>("staged-settings").then((v) => {
       if (!v) return;
-      const ms = DEFAULT_MILESTONES.map((d) => ({ ...d, ...(v.milestones ?? []).find((m) => m.id === d.id) }));
+      // a saved milestone of another kind (the 84 kWh/m² Gothenburg goal before 2026-12-14) keeps only its on/off and year
+      const ms = DEFAULT_MILESTONES.map((d) => {
+        const sv = (v.milestones ?? []).find((m) => m.id === d.id);
+        return !sv ? d : sv.kind === d.kind ? { ...d, ...sv } : { ...d, enabled: sv.enabled, year: sv.year };
+      });
       setStage({ ...DEFAULT_STAGE, ...v, milestones: ms, done: v.done ?? {} });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -625,9 +599,10 @@ export default function Wizard({ win }: { win?: Win }) {
       if (!m.enabled || m.value == null || m.year < stage.startYear) continue;
       const by = Math.min(stage.years, m.year - stage.startYear + 1);
       const unreachable: string[] = [];
-      if (m.kind === "building") {
+      if (m.kind === "building" || m.kind === "buildingCut") {
         for (const b of stageBuildings) {
-          const total = (b.base.petKwhM2 - m.value) * b.areaM2;
+          const tgt = m.kind === "building" ? m.value : b.base.petKwhM2 * (1 - m.value / 100);
+          const total = (b.base.petKwhM2 - tgt) * b.areaM2;
           if (total <= 0) continue;
           const doneSave = b.items.filter((i) => isDone(i.id)).reduce((s, i) => s + i.savePetKwh, 0);
           const open = b.items.filter((i) => !isDone(i.id));
@@ -654,7 +629,7 @@ export default function Wizard({ win }: { win?: Win }) {
   const [planErr, setPlanErr] = useState<string | null>(null);
   const planKey = JSON.stringify([{ ...stage, scenario: undefined }, Object.entries(scenarioStages).map(([k, bs]) => [k, bs.map((b) => b.items.map((i) => [i.id, Math.round(i.cost), Math.round(i.saveSekYr)]))])]);
   useEffect(() => {
-    if (step !== 5 || !stageBuildings.length || !(stage.years >= 1) || !(stage.budget >= 0)) return;
+    if (step !== STEP_AT("staged") || !stageBuildings.length || !(stage.years >= 1) || !(stage.budget >= 0)) return;
     let live = true;
     const h = setTimeout(async () => {
       setPlanBusy(true); setPlanErr(null);
@@ -711,11 +686,12 @@ export default function Wizard({ win }: { win?: Win }) {
     if (!fullSchedule) return [];
     return milestonePlan.info.map(({ m, unreachable }) => {
       const doneBy = (i: StageItem) => { const y = fullSchedule[i.id]; return y != null && stage.startYear + y <= m.year; };
-      if (m.kind === "building") {
+      if (m.kind === "building" || m.kind === "buildingCut") {
         let ok = 0;
         for (const b of stageBuildings) {
           const pet = b.base.petKwhM2 * b.areaM2 - b.items.filter(doneBy).reduce((s, i) => s + i.savePetKwh, 0);
-          if (pet / b.areaM2 <= (m.value ?? 0) + 1e-9) ok++;
+          const tgt = m.kind === "building" ? (m.value ?? 0) : b.base.petKwhM2 * (1 - (m.value ?? 0) / 100);
+          if (pet / b.areaM2 <= tgt + 1e-9) ok++;
         }
         return { m, unreachable, text: t("{ok} of {n} buildings meet it by {y}", { ok, n: stageBuildings.length, y: m.year }), met: ok === stageBuildings.length };
       }
@@ -792,15 +768,15 @@ export default function Wizard({ win }: { win?: Win }) {
         heating: m.ev?.system.name, embodiedT: m.ev ? m.ev.embodiedKg / 1000 : undefined,
         opCo2BeforeT: m.base ? m.base.opCarbonYr / 1000 : undefined, opCo2AfterT: m.ev ? m.ev.opCarbonYr / 1000 : undefined,
         lccSavingSEK: m.base && m.ev ? m.base.lcc - m.ev.lcc : undefined,
-        petBefore: m.climate?.petBase, petAfter: m.climate?.pet, meetsGoal: m.climate?.meetsPet,
+        petBefore: m.climate?.petBase, petAfter: m.climate?.pet, cutPct: m.climate?.cutPct, meetsGoal: m.climate?.meets,
       })),
       totals: measureTable.some((m) => m.parts.length) ? measureTotals : null,
       heatPriceSEK: heatPrice,
       elPriceSEK: elPrice,
       studyPeriodYr: ASSUMPTIONS.studyPeriodYr.value,
       climate: {
-        goal: "Gothenburg's climate goal for homes", basis: "Primary energy number of heating and hot water (weighted by energy source) at or below 84 kWh/m² — the city's housing companies' translation of the city's −30 % primary energy goal for 2030.",
-        source: ASSUMPTIONS.petGoal.source, petGoal: ASSUMPTIONS.petGoal.value, stockPet: stockClimate.pet, stockOk: stockClimate.ok, stockN: stockClimate.n,
+        goal: "Gothenburg's climate goal", basis: "Each building's primary energy number of heating and hot water (weighted by energy source) cut by at least 30 % from today - the city's −30 % primary energy goal for 2030.",
+        source: ASSUMPTIONS.cityCutPct.source, cutPct: ASSUMPTIONS.cityCutPct.value, stockPet: stockClimate.pet, stockTarget: stockClimate.target, stockN: stockClimate.n,
       },
       decision: decision ? {
         scenarios: PRICE_SCENARIOS.map((s) => s.label),
@@ -1066,51 +1042,44 @@ export default function Wizard({ win }: { win?: Win }) {
                       ))}
                     </div>
                   )}
-                  <div className="small muted">{t("A scenario starts as a copy of the plan and stores only what you change; everything else follows the plan. The scenario's buildings are the ones \"Fill this scenario\" works on; you can still change any building.")}</div>
+                  <div className="small muted">{t("A scenario starts as a copy of the plan and stores only what you change; everything else follows the plan. The scenario's buildings are the ones the optimiser suggests packages for; you can still change any building.")}</div>
                 </fieldset>
               )}
-              {/* ── fill the open scenario (or the plan) with the optimiser ── */}
+              {/* ── suggestions: by default the cheapest package meeting the climate goal; the
+                   multi-goal optimiser as the extra. Never saved by itself. ── */}
               <fieldset className="group" style={{ marginTop: 0 }}>
-                <legend>{scen ? t("Fill this scenario") : t("Fill the plan")}</legend>
+                <legend>{t("Suggest packages")}</legend>
                 <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                  <span>{t("Find for")}</span>
-                  <select className="field" value={fillWhich} onChange={(e) => setFillWhich(e.target.value as "scope" | "one")}>
-                    <option value="scope">{scen?.buildings ? t("the scenario's {n} buildings", { n: scopeIds(scen).length }) : t("all {n} flagged buildings", { n: measureRows.length })}</option>
-                    <option value="one" disabled={!designId}>{t("only the building open in Design in 3D")}</option>
-                  </select>
-                  <span>{t("the package with the lowest")}</span>
-                  <select className="field" value={fillObj} onChange={(e) => setFillObj(e.target.value as Objective)}>
+                  <span>{t("The package with the lowest")}</span>
+                  <select className="field" value={cheapBy} onChange={(e) => setCheapBy(e.target.value as Objective)}>
                     <option value="lcc">{t("life-cycle cost")}</option>
-                    <option value="embodied">{t("embodied carbon")}</option>
-                    <option value="lifeCarbon">{t("life-cycle carbon")}</option>
                     <option value="invest">{t("investment today")}</option>
                   </select>
-                  <label title={t("Only packages whose primary energy is at least {m} kWh/m² below the goal: the optimiser's quick estimate can come out a little lower than the full energy model.", { m: GOAL_MARGIN })}>
-                    <input type="checkbox" checked={fillGoal} onChange={(e) => setFillGoal(e.target.checked)} /> {t("that meets the climate goal (≤ {g})", { g: ASSUMPTIONS.petGoal.value })}
-                  </label>
-                  <button className="btn default" disabled={!!optBusy || !measureRows.length}
-                    onClick={() => fillScenario(fillWhich === "one" && designId ? [designId] : scopeIds(scen))}>{t("Fill")}</button>
-                  {optBusy && <span className="small">{t("Optimising {d} / {n}…", { d: optBusy.done + 1, n: optBusy.total })}</span>}
+                  <span title={t("Only packages whose primary energy is at least {m} kWh/m² below the goal: the quick estimate can come out a little lower than the full energy model.", { m: GOAL_MARGIN })}>
+                    {t("that meets the climate goal (−{c} % primary energy from today), for", { c: ASSUMPTIONS.cityCutPct.value })}</span>
+                  <select className="field" value={cheapWhich} onChange={(e) => setCheapWhich(e.target.value as "scope" | "one")}>
+                    <option value="scope">{scen?.buildings ? t("the scenario's {n} buildings", { n: scopeIds(scen).length }) : t("all {n} flagged buildings", { n: measureRows.length })}</option>
+                    <option value="one" disabled={!designId}>{t("only the building open in the designer")}</option>
+                  </select>
+                  <button className="btn default" disabled={!!cheapBusy || !measureRows.length}
+                    onClick={() => void suggestCheapest(cheapWhich === "one" && designId ? [designId] : scopeIds(scen))}>{t("Suggest")}</button>
+                  {cheapBusy && <span className="small">{t("Searching {d} / {n}…", { d: cheapBusy.done + 1, n: cheapBusy.total })}</span>}
+                  <span className="grow" />
+                  <button className={`btn${optOpen ? " pressed" : ""}`} disabled={!measureRows.length} onClick={() => setOptOpen(!optOpen)}
+                    title={t("Weigh more goals at once - embodied carbon, carbon from energy use, primary energy, disruption - and compare the best trade-offs")}>
+                    {optOpen ? t("Back to the design") : t("More goals (optimiser)…")}</button>
                 </div>
-                <div className="small muted">{t("Searches every combination of catalogue measures (keep, or one of the non-dominated options per part) and heating systems, over {n} years. Filling replaces the choices of those buildings in {where}; the energy model then checks the heating after renovation.", { n: ASSUMPTIONS.studyPeriodYr.value, where: scen ? t("this scenario") : t("the plan") })}</div>
+                <div className="row small" style={{ flexWrap: "wrap", gap: 6, marginTop: 2 }}>
+                  <span className="muted" style={{ whiteSpace: "normal", flex: "1 1 360px" }}>{t("Suggestions open in the designer marked ◇; nothing is saved until you press \"Use for this building\" or save them all.")}</span>
+                  {Object.keys(proposals).length > 0 && <>
+                    <b style={{ color: "#8a5a00" }}>{t("Suggestions not saved: {n}", { n: Object.keys(proposals).length })}</b>
+                    <button className="btn" onClick={() => { applyPackages(proposals); setProposals({}); }}>{t("Save all suggestions")}</button>
+                    <button className="btn" onClick={() => setProposals({})}>{t("Drop all suggestions")}</button>
+                  </>}
+                </div>
               </fieldset>
               {measureBusy && <div className="small">{t("Energy model: calculating the effect of the measures…")}</div>}
-              <div className="row" style={{ gap: 0 }}>
-                <button className={`btn${measView === "design" ? " pressed" : ""}`} onClick={() => setMeasView("design")}
-                  title={t("One building at a time: the building in 3D and its walls, roof, ground floor, windows and heating, layer by layer with Wikells products")}>{t("Design in 3D")}</button>
-                <button className={`btn${measView === "table" ? " pressed" : ""}`} onClick={() => setMeasView("table")}
-                  title={t("All flagged buildings in one table")}>{t("Table")}</button>
-                <button className={`btn${measView === "compare" ? " pressed" : ""}`} onClick={() => setMeasView("compare")}
-                  title={t("The plan and the scenarios side by side, and what each scenario changes")}>{t("Compare")}</button>
-              </div>
-              {measView === "compare" && (
-                <ScenarioCompare
-                  columns={[{ id: "plan", name: "Plan", pkgOf: (id) => packageIn(null, id) } as CompareColumn,
-                    ...scn.list.map((x) => ({ id: x.id, name: x.name, pkgOf: (id: string) => packageIn(x, id) }))]}
-                  rows={measureRows.map((r) => ({ id: r.id, addr: r.b.addr ?? r.id, bm: models.get(r.id) }))}
-                  prices={prices} studyYears={ASSUMPTIONS.studyPeriodYr.value} goal={ASSUMPTIONS.petGoal.value} />
-              )}
-              {measView === "design" && (() => {
+              {(() => {
                 const selId = measureTable.some((m) => m.r.id === designId) ? designId! : measureTable[0]?.r.id ?? null;
                 const sel = measureTable.find((m) => m.r.id === selId);
                 const initial = sel ? Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, chosen(sel.r.id, c)])) : undefined;
@@ -1118,124 +1087,64 @@ export default function Wizard({ win }: { win?: Win }) {
                   <div className="row grow" style={{ minHeight: 0, alignItems: "stretch", gap: 6 }}>
                     <div className="sunken-panel" style={{ width: 300, flex: "none", padding: 0, overflow: "auto" }}>
                       <table className="list sheet">
-                        <thead><tr><th>{t("Building")}</th><th className="num">{t("Investment")}</th><th className="num" title={t("Primary energy after renovation (kWh per m² a year, heating and hot water). ✓ = at or below Gothenburg's goal of {g}, ✗ = above it.", { g: ASSUMPTIONS.petGoal.value })}>{t("Climate goal")}</th></tr></thead>
+                        <thead><tr><th>{t("Building")}</th><th className="num">{t("Investment")}</th><th className="num" title={t("Cut in primary energy (heating and hot water) from today. ✓ = at least {c} %, Gothenburg's goal; ✗ = less.", { c: ASSUMPTIONS.cityCutPct.value })}>{t("Climate goal")}</th></tr></thead>
                         <tbody>
                           {measureTable.map((m) => (
                             <tr key={m.r.id} className={m.r.id === selId ? "sel" : undefined} style={{ cursor: "pointer" }} onClick={() => setDesignId(m.r.id)}>
-                              <td>{m.r.b.addr}{scen && ([...MEASURE_COMPONENTS, "Heating"] as ChoiceKey[]).some((c) => changedHere(m.r.id, c)) && (
+                              <td>{m.r.b.addr}{proposals[m.r.id] && <span title={t("Optimiser suggestion - not saved yet")} style={{ color: "#8a5a00", fontWeight: "bold" }}> ◇</span>}{scen && ([...MEASURE_COMPONENTS, "Heating"] as ChoiceKey[]).some((c) => changedHere(m.r.id, c)) && (
                                 <span title={t("Changed in this scenario")} style={{ color: "#8a5a00", fontWeight: "bold" }}> ●</span>)}</td>
-                              <td className="num">{sekShort(m.cost)}</td>
-                              <td className="num" style={{ color: m.climate ? (m.climate.meetsPet ? "var(--good)" : "#a00000") : undefined, fontWeight: "bold" }}>
-                                {m.climate ? `${fmtN(m.climate.pet)} ${m.climate.meetsPet ? "✓" : "✗"}` : "–"}
+                              {(() => {
+                                // an unsaved suggestion: its own figures, in italics (quick estimate)
+                                const pp = proposals[m.r.id], pbm = pp ? models.get(m.r.id) : undefined;
+                                if (pp && pbm) {
+                                  const pe = evaluate(pbm, pp, prices), pc = climateCheck(pbm, pe), ok = pc.meets;
+                                  return <>
+                                    <td className="num" style={{ fontStyle: "italic", color: m.r.id === selId ? undefined : "#8a5a00" }} title={t("Optimiser suggestion - not saved yet")}>{sekShort(pe.invest)}</td>
+                                    <td className="num" style={{ fontStyle: "italic", color: m.r.id === selId ? undefined : ok ? "var(--good)" : "#a00000" }} title={t("Optimiser suggestion - not saved yet")}>−{fmtN(Math.max(0, pc.cutPct))} % {ok ? "✓" : "✗"}</td>
+                                  </>;
+                                }
+                                return <>
+                              <td className="num">{m.parts.length ? sekShort(m.cost) : <span className="muted">–</span>}</td>
+                              <td className="num" style={{ color: m.parts.length && m.climate ? (m.climate.meets ? "var(--good)" : "#a00000") : undefined, fontWeight: "bold" }}>
+                                {m.parts.length && m.climate ? `−${fmtN(Math.max(0, m.climate.cutPct))} % ${m.climate.meets ? "✓" : "✗"}` : <span className="muted" style={{ fontWeight: "normal" }}>–</span>}
                               </td>
+                                </>;
+                              })()}
                             </tr>
                           ))}
                           {!measureTable.length && <tr><td colSpan={3} className="muted" style={{ padding: 8, whiteSpace: "normal" }}>{t("Flag buildings in the Ranking step to plan measures for them.")}</td></tr>}
                         </tbody>
                       </table>
                     </div>
-                    {sel && (models.has(sel.r.id)
-                      ? <DesignerBody key={`${sel.r.id}|${JSON.stringify(initial)}`} rowId={sel.r.id} initial={initial} embedded />
+                    {optOpen ? (
+                      <OptimiserPanel rows={scopeIds(scen).map((id) => ({ id, addr: rowOf.get(id)?.b.addr ?? id }))} models={models} prices={prices} selId={selId}
+                        onOpen={(id, pkg) => { setProposals((x) => ({ ...x, [id]: pkg })); setDesignId(id); setOptOpen(false); }}
+                        onProposeAll={(byRow, none) => {
+                          setProposals((x) => ({ ...x, ...byRow })); setOptOpen(false);
+                          if (none.length) void wm.msg({ title: t("Optimiser"), icon: "info", text: <>{t("No package meets the requirements for these buildings; nothing was suggested for them:")}<br /><span className="small">{none.join(", ")}</span></> });
+                        }}
+                        onClose={() => setOptOpen(false)} />
+                    ) : sel && (models.has(sel.r.id)
+                      ? <DesignerBody key={`${sel.r.id}|${JSON.stringify(initial)}|${JSON.stringify(proposals[sel.r.id] ?? null)}`} rowId={sel.r.id} initial={initial} embedded
+                          proposal={proposals[sel.r.id] ? partsOf(proposals[sel.r.id]!) : undefined} onProposalEnd={() => dropProposal(sel.r.id)}
+                          others={measureRows.map((x) => ({ id: x.id, addr: x.b.addr ?? x.id,
+                            chosen: Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, chosen(x.id, c)])) }))} />
                       : <div className="hint grow">{t("Waiting for the energy model of this building (EPSM RC) - it gives today's U-values and areas.")}</div>)}
                   </div>
                 );
               })()}
-              {measView === "table" && <PartsLegend />}
-              {measView === "table" && <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
-                <table className="list sheet wrap-head">
-                  <thead><tr>
-                    <th>{t("Building")}</th>
-                    {MEASURE_COMPONENTS.map((c) => <th key={c}>{t(c)}</th>)}
-                    <th>{t("Heating system")}</th>
-                    <th className="num" title={t("Space heating saved per year (energy model). Hover a cell for before → after.")}>{t("Heat saved per year")}</th>
-                    <th className="num" title={t("Price of the measures and heating plant. Hover a cell for quantities, unit prices and payback.")}>{t("Investment")}</th>
-                    <th className="num" title={t("Life-cycle cost of doing nothing minus that of this package, over {n} years (present value)", { n: ASSUMPTIONS.studyPeriodYr.value })}>{t("Money saved vs doing nothing ({n} yr)", { n: ASSUMPTIONS.studyPeriodYr.value })}</th>
-                    <th className="num" title={t("CO₂e saved over {n} years: operational saving minus the measures' embodied carbon. Hover a cell for the split.", { n: ASSUMPTIONS.studyPeriodYr.value })}>{t("CO₂ saved vs doing nothing (t, {n} yr)", { n: ASSUMPTIONS.studyPeriodYr.value })}</th>
-                    <th className="num" title={t("Primary energy number (heating + hot water), goal {g} kWh/m²", { g: ASSUMPTIONS.petGoal.value })}>{t("Climate goal: primary energy ≤ {g}", { g: ASSUMPTIONS.petGoal.value })}</th>
-                    <th />
-                  </tr></thead>
-                  <tbody>
-                    {measureTable.map((m) => (
-                      <tr key={m.r.id}>
-                        <td title={m.r.b.area ?? ""}>{m.r.b.addr}</td>
-                        {MEASURE_COMPONENTS.map((c) => {
-                          const level = recs.get(m.r.id)?.[c]?.level ?? "unknown";
-                          const code = chosen(m.r.id, c);
-                          return (
-                            <td key={c} style={{ whiteSpace: "nowrap", background: changedHere(m.r.id, c) ? "#fff2a8" : undefined }}
-                              title={changedHere(m.r.id, c) ? t("Changed in this scenario") : undefined}>
-                              <span className="part-chip" style={{ background: LEVEL_COLOR[level], color: levelText(LEVEL_COLOR[level]) }} title={`${t(c)}: ${t(level)}`}>{COMP_SHORT[c]}</span>
-                              <MeasureSelect c={c} u0={models.get(m.r.id)?.u0[c] ?? null} value={code} onChange={(v) => setChoice(m.r.id, c, v)} />
-                            </td>
-                          );
-                        })}
-                        <td style={{ background: changedHere(m.r.id, "Heating") ? "#fff2a8" : undefined }}>
-                          <select className="field" style={{ width: 104, minHeight: 18 }} value={chosen(m.r.id, "Heating")}
-                            title={recs.get(m.r.id)?.["Heating system"]?.reasons.join(" ")}
-                            onChange={(e) => setChoice(m.r.id, "Heating", e.target.value)}>
-                            {HEATING_SYSTEMS.map((s) => <option key={s.id} value={s.id}>{t(s.shortName)}{s.provisional ? " *" : ""}</option>)}
-                          </select>
-                        </td>
-                        {(() => {
-                          // Heat saved: RC once it has run, else the anchored estimate (≈).
-                          const afterH = m.after ?? m.ev?.heatKwh ?? null;
-                          const est = m.after == null && m.ev != null;
-                          return (
-                            <td className="num" title={afterH == null ? undefined
-                              : `${t("Heating")} ${fmtN(m.before / 1000, 1)} → ${fmtN(afterH / 1000, 1)} MWh/${t("yr")}${est ? ` — ${t("Estimate until the energy model has run")}` : ""}`}>
-                              {afterH == null ? "…" : `${est ? "≈" : ""}${fmtN((m.before - afterH) / 1000, 1)} MWh`}
-                              {afterH != null && m.before > 0 && <span className="small muted"> ({fmtN(((m.before - afterH) / m.before) * 100)} %)</span>}
-                            </td>
-                          );
-                        })()}
-                        <td className="num" title={[
-                          ...m.parts.map((p) => p.uAfter == null ? `${t(p.component)}: ${sekShort(p.cost)}`
-                            : `${t(p.component)}: ${fmtN(p.areaM2)} m² × ${fmtN(p.areaM2 ? p.cost / p.areaM2 : 0)} kr/m² = ${sekShort(p.cost)}`),
-                          `${t("Payback (years)")}: ${m.payback == null ? "–" : fmtN(m.payback)}`,
-                        ].join("\n")}>{sekShort(m.cost)}</td>
-                        <td className="num" style={{ color: m.ev && m.base && m.base.lcc - m.ev.lcc < 0 ? "#a00000" : undefined }}>{m.ev && m.base ? sekShort(m.base.lcc - m.ev.lcc) : "–"}</td>
-                        <td className="num" style={{ color: m.ev && m.base && m.base.lifeCarbonKg - m.ev.lifeCarbonKg < 0 ? "#a00000" : undefined }}
-                          title={m.ev && m.base ? `${t("Operational")} ${fmtN(m.base.opCarbonYr / 1000, 1)} → ${fmtN(m.ev.opCarbonYr / 1000, 1)} t/${t("yr")} · ${t("Embodied")} ${fmtN(m.ev.embodiedKg / 1000, 1)} t${m.ev.embodiedComplete ? "" : ` (${t("A measure has no carbon figure in the catalogue")})`}` : undefined}>
-                          {m.ev && m.base ? `${fmtN((m.base.lifeCarbonKg - m.ev.lifeCarbonKg) / 1000)}${m.ev.embodiedComplete ? "" : "*"}` : "–"}
-                        </td>
-                        <td className="num" style={{ color: m.climate ? (m.climate.meetsPet ? "var(--good)" : "#a00000") : undefined, fontWeight: "bold" }}
-                          title={m.climate ? t("Today {a} → after {b} kWh/m² (−{c} %)", { a: fmtN(m.climate.petBase), b: fmtN(m.climate.pet), c: fmtN(m.climate.cutPct) }) : undefined}>
-                          {m.climate ? `${fmtN(m.climate.pet)} ${m.climate.meetsPet ? "≤" : ">"} ${ASSUMPTIONS.petGoal.value} ${m.climate.meetsPet ? "✓" : "✗"}` : "–"}
-                        </td>
-                        <td style={{ whiteSpace: "nowrap" }}>
-                          <button className="btn mini" disabled={!models.has(m.r.id)} title={t("Design the measures of this building in 3D, layer by layer, with Wikells products")}
-                            onClick={() => openDesigner(wm, m.r.id, m.r.b.addr ?? m.r.id,
-                              Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, chosen(m.r.id, c)])))}>{t("Design…")}</button>
-                          <button className="btn mini" disabled={!!optBusy || !models.has(m.r.id)} title={t("Optimise this building")}
-                            onClick={() => runOptimiser([m.r.id], optRule)}>⚙</button>
-                          <button className="btn mini" disabled={!!optBusy || !models.has(m.r.id)} title={t("Compare several packages for this building")}
-                            onClick={() => openCompare(m.r)}>{t("Compare…")}</button>
-                          {scen && scen.changes[m.r.id] && <button className="btn mini" title={t("Back to the plan's choices for this building")}
-                            onClick={() => resetScenarioBuilding(scen.id, m.r.id)}>↺</button>}
-                        </td>
-                      </tr>
-                    ))}
-                    {!measureTable.length && <tr><td colSpan={15} className="muted" style={{ padding: 10 }}>{t("Flag buildings in the Ranking step to plan measures for them.")}</td></tr>}
-                  </tbody>
-                </table>
-              </div>}
               {measureTable.length > 0 && (
                 <div className="row" style={{ gap: 16 }}>
                   <b>{t("Total")}:</b>
+                  <span>{t("{n} of {m} buildings designed", { n: measureTotals.designed, m: measureTable.length })}</span>
                   <span>{t("Investment")} {sekShort(measureTotals.cost)}</span>
                   <span>{t("Heating saved")} {fmtN(measureTotals.savingMWh, 1)} MWh/{t("yr")}</span>
                   <span>{t("Energy bills")} −{sekShort(measureTotals.annualSavingSEK)}/{t("yr")}</span>
                   <span>{t("Life-cycle saving")} {sekShort(measureTotals.lccSavingSEK)}</span>
                   <span>CO₂ {fmtN(measureTotals.opCo2BeforeT, 1)} → {fmtN(measureTotals.opCo2AfterT, 1)} t/{t("yr")} + {fmtN(measureTotals.embodiedT, 1)} t {t("embodied")}</span>
-                  <span>{t("Climate goal")} {measureTotals.meetGoal} / {measureTable.length}</span>
+                  <span>{t("Climate goal")} {measureTotals.meetGoal} / {measureTotals.designed}</span>
                 </div>
               )}
-              {measView === "table" && <div className="hint small">
-                <b>{t("How to read the table")}:</b>{" "}
-                {t("Every saving is compared with doing nothing: the building as it is today, still on district heating, over {n} years. Money saved = what doing nothing would cost (energy bills) minus what this package costs (investment, replacements, upkeep and the remaining bills), in today's money; red and negative means the package costs more than it saves on energy. CO₂ saved = emissions avoided in operation minus the carbon embodied in the new materials.", { n: ASSUMPTIONS.studyPeriodYr.value })}{" "}
-                {t("Climate goal: the building's primary energy number (kWh per m² a year for heating and hot water, weighted by energy source) after renovation. ✓ = at or below Gothenburg's {g} kWh/m², so it meets the goal; ✗ = above it. Example: 90 > {g} ✗ misses the goal, 55 ≤ {g} ✓ meets it.", { g: ASSUMPTIONS.petGoal.value })}
-              </div>}
-              {measView === "table" && <div className="small muted">{t("* provisional values in the heating-system catalogue. Heating after renovation with ≈ is an estimate until the energy model has run.")}</div>}
             </>
           )}
 
@@ -1243,10 +1152,10 @@ export default function Wizard({ win }: { win?: Win }) {
             <>
               <fieldset className="group" style={{ marginTop: 0 }}>
                 <legend>{t("Gothenburg's climate goal")}</legend>
-                <div>{t("Primary energy number of heating and hot water (weighted by energy source) at or below {g} kWh/m² — the city's housing companies' translation of the city's −{c} % primary energy goal for 2030.", { g: ASSUMPTIONS.petGoal.value, c: ASSUMPTIONS.cityCutPct.value })}</div>
-                <div className="small muted">{ASSUMPTIONS.petGoal.source}. {t("Primary energy here excludes property electricity, so it is somewhat understated.")}</div>
+                <div>{t("Each building's primary energy number of heating and hot water (weighted by energy source) cut by at least {c} % from what it uses today - the city's −{c} % primary energy goal for 2030, applied building by building.", { c: ASSUMPTIONS.cityCutPct.value })}</div>
+                <div className="small muted">{ASSUMPTIONS.cityCutPct.source}. {t("Primary energy here excludes property electricity; as the goal is a cut from today, that affects both sides alike.")}</div>
                 <div className="row" style={{ gap: 18, marginTop: 4, flexWrap: "wrap" }}>
-                  <span>{t("Buildings in scope today")}: <b>{stockClimate.pet == null ? "–" : fmtN(stockClimate.pet)}</b> kWh/m² {t("on average")} · {stockClimate.ok} / {stockClimate.n} {t("at or below the goal")}</span>
+                  <span>{t("Buildings in scope today")}: <b>{stockClimate.pet == null ? "–" : fmtN(stockClimate.pet)}</b> kWh/m² {t("on average")} · {t("the goal means about {g} kWh/m² on average", { g: stockClimate.target == null ? "–" : fmtN(stockClimate.target) })}</span>
                   {measureTable.length > 0 && <span>{t("Flagged buildings with your plan")}: <b>{measureTotals.meetGoal} / {measureTable.length}</b> {t("meet the goal")}</span>}
                 </div>
               </fieldset>
@@ -1697,7 +1606,7 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
                     <SortTh k="heat">{t("Heat saved per year")}</SortTh>
                     <SortTh k="money">{t("Money saved vs doing nothing ({n} yr)", { n: ASSUMPTIONS.studyPeriodYr.value })}</SortTh>
                     <SortTh k="co2">{t("CO₂ saved vs doing nothing (t, {n} yr)", { n: ASSUMPTIONS.studyPeriodYr.value })}</SortTh>
-                    <th className="num">{t("Climate goal: primary energy ≤ {g}", { g: ASSUMPTIONS.petGoal.value })}</th>
+                    <th className="num">{t("Climate goal: primary energy −{c} % from today", { c: ASSUMPTIONS.cityCutPct.value })}</th>
                   </tr></thead>
                   <tbody>
                     {sorted.map((r) => (
@@ -1712,7 +1621,7 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
                         <td className="num">{nf(r.heat, 1)} MWh</td>
                         <td className="num" style={{ color: r.money < 0 ? "#a00000" : undefined }}>{sek(r.money)}</td>
                         <td className="num">{nf(r.co2)}</td>
-                        <td className="num" style={{ color: r.climate.meetsPet ? "var(--good)" : "#a00000" }}>{nf(r.climate.pet)} {r.climate.meetsPet ? "≤" : ">"} {ASSUMPTIONS.petGoal.value} {r.climate.meetsPet ? "✓" : "✗"}</td>
+                        <td className="num" style={{ color: r.climate.meets ? "var(--good)" : "#a00000" }}>{nf(r.climate.pet)} (−{nf(Math.max(0, r.climate.cutPct))} %) {r.climate.meets ? "✓" : "✗"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1727,7 +1636,7 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
                 <th className="num">{t("Heat saved per year")}</th><th className="num">{t("Investment")}</th>
                 <th className="num">{t("Money saved vs doing nothing ({n} yr)", { n: ASSUMPTIONS.studyPeriodYr.value })}</th>
                 <th className="num">{t("CO₂ saved vs doing nothing (t, {n} yr)", { n: ASSUMPTIONS.studyPeriodYr.value })}</th>
-                <th className="num">{t("Climate goal: primary energy ≤ {g}", { g: ASSUMPTIONS.petGoal.value })}</th><th />
+                <th className="num">{t("Climate goal: primary energy −{c} % from today", { c: ASSUMPTIONS.cityCutPct.value })}</th><th />
               </tr></thead>
               <tbody>
                 {evals.map(({ v, e, sim, climate, money, co2 }) => (
@@ -1748,8 +1657,8 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
                     <td className="num" style={B(e.invest === best.invest)}>{sek(e.invest)}</td>
                     <td className="num" style={{ ...B(money === best.money), color: money < 0 ? "#a00000" : undefined }}>{sek(money)}</td>
                     <td className="num" style={B(co2 === best.co2)}>{nf(co2)}</td>
-                    <td className="num" style={{ ...B(climate.pet === best.pet), color: climate.meetsPet ? "var(--good)" : "#a00000" }}>
-                      {nf(climate.pet)} {climate.meetsPet ? "≤" : ">"} {ASSUMPTIONS.petGoal.value} {climate.meetsPet ? "✓" : "✗"}</td>
+                    <td className="num" style={{ ...B(climate.pet === best.pet), color: climate.meets ? "var(--good)" : "#a00000" }}>
+                      {nf(climate.pet)} (−{nf(Math.max(0, climate.cutPct))} %) {climate.meets ? "✓" : "✗"}</td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       <button className="btn mini" title={t("Make this the building's plan in the Measures step")} onClick={() => { onUse(v.pkg); onClose(); }}>{t("Use plan")}</button>
                       <button className="btn mini" title={t("Remove")} disabled={variants.length < 2} onClick={() => setVariants((vs) => vs.filter((x) => x.id !== v.id))}>×</button>

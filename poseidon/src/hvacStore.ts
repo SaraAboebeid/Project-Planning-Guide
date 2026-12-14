@@ -14,7 +14,7 @@ import { getSetting, putSetting } from "./stockStore";
 
 export type CarrierKey = "district_heating" | "electricity" | "biomass";
 export const CARRIER_KEYS: CarrierKey[] = ["district_heating", "electricity", "biomass"];
-export const SYSTEM_FIELDS = ["spf", "capexFixedSek", "capexPerKwSek", "groundLoopPerKwSek", "omFractionYr", "lifetimeYr"] as const;
+export const SYSTEM_FIELDS = ["spf", "capexFixedSek", "capexPerKwSek", "groundLoopPerKwSek", "omFractionYr", "lifetimeYr", "embodiedKgPerKw", "groundLoopKgPerKw"] as const;
 export type SystemField = (typeof SYSTEM_FIELDS)[number];
 
 interface Overrides {
@@ -48,6 +48,7 @@ export function systems(): HvacSystem[] {
       capexFixedSek: o.capexFixedSek ?? s.capexFixedSek, capexPerKwSek: o.capexPerKwSek ?? s.capexPerKwSek,
       groundLoopPerKwSek: o.groundLoopPerKwSek ?? s.groundLoopPerKwSek,
       omFractionYr: o.omFractionYr ?? s.omFractionYr, lifetimeYr: o.lifetimeYr ?? s.lifetimeYr,
+      embodiedKgPerKw: o.embodiedKgPerKw ?? s.embodiedKgPerKw, groundLoopKgPerKw: o.groundLoopKgPerKw ?? s.groundLoopKgPerKw,
     };
   });
 }

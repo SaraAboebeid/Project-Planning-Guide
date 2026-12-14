@@ -74,6 +74,12 @@ export interface HvacSystem {
   groundLoopPerKwSek?: number;        // GSHP borehole drilling, amortised per design-kW
   omFractionYr: number;              // annual O&M as a fraction of capex
   lifetimeYr: number;                // service life of the heat-generating plant
+  /** Embodied carbon of the plant (A1–A3 incl. refrigerant), kg CO₂e per design-kW; replaced with the plant.
+   *  PROVISIONAL (2026-12-14): anchored on a CIBSE TM65 mid-level manufacturer report for an air-to-water
+   *  heat pump (≈140 kg/kW); the others scaled by plant type. Replace with EPDs when available. */
+  embodiedKgPerKw: number;
+  /** GSHP boreholes + collector, kg CO₂e per design-kW (outlasts the heat pump, not replaced). PROVISIONAL. */
+  groundLoopKgPerKw?: number;
   color: string;
   note: string;
   source: string;
@@ -94,6 +100,7 @@ export const HVAC_SYSTEMS: HvacSystem[] = [
     capexPerKwSek: 0,
     omFractionYr: 0,
     lifetimeYr: 30,
+    embodiedKgPerKw: 0,
     color: "#E8880C",
     note: "The as-built baseline for most of Gothenburg's stock. No new plant cost — the connection already exists.",
     source: "Göteborg Energi fjärrvärme; substation efficiency per Svensk Fjärrvärme guidance.",
@@ -110,6 +117,7 @@ export const HVAC_SYSTEMS: HvacSystem[] = [
     capexPerKwSek: 9000,
     omFractionYr: 0.015,
     lifetimeYr: 18,
+    embodiedKgPerKw: 140,
     color: "#4A90E2",
     note: "Lowest-cost heat pump; performance drops on the coldest days (often paired with an electric top-up).",
     source: "SPF: Energimyndigheten heat-pump tests & SVEP field studies. Cost: Swedish installer/manufacturer estimates (NIBE/IVT/Mitsubishi).",
@@ -128,6 +136,8 @@ export const HVAC_SYSTEMS: HvacSystem[] = [
     groundLoopPerKwSek: 6000,
     omFractionYr: 0.010,
     lifetimeYr: 20,
+    embodiedKgPerKw: 120,
+    groundLoopKgPerKw: 100,
     color: "#2FB477",
     note: "Highest efficiency and lowest running cost, but the priciest to install (borehole drilling). The ground loop outlives the heat pump (~50 yr).",
     source: "SPF: Swedish bergvärme field studies (Energimyndigheten / SGU). Cost incl. borehole ≈250–350 SEK/m drilling.",
@@ -145,6 +155,7 @@ export const HVAC_SYSTEMS: HvacSystem[] = [
     capexPerKwSek: 7000,
     omFractionYr: 0.015,
     lifetimeYr: 16,
+    embodiedKgPerKw: 140,
     color: "#B98BE8",
     note: "Common in Swedish apartment blocks with mechanical exhaust ventilation; limited output, so best as a base-load or in smaller buildings.",
     source: "SPF: SVEP / Energimyndigheten frånluftsvärmepump data. Cost: Swedish installer estimates.",
@@ -162,6 +173,7 @@ export const HVAC_SYSTEMS: HvacSystem[] = [
     capexPerKwSek: 5000,
     omFractionYr: 0.025,
     lifetimeYr: 20,
+    embodiedKgPerKw: 40,
     color: "#F97316",
     note: "Low operating carbon (biogenic) and moderate fuel cost, but needs fuel storage and more maintenance/ash handling.",
     source: "Efficiency & cost: Swedish pellet-boiler market data (Boverket / manufacturer docs).",
@@ -179,6 +191,7 @@ export const HVAC_SYSTEMS: HvacSystem[] = [
     capexPerKwSek: 2000,
     omFractionYr: 0.005,
     lifetimeYr: 20,
+    embodiedKgPerKw: 10,
     color: "#E2483B",
     note: "Cheapest to install, most expensive to run — included as a worst-case efficiency reference.",
     source: "Reference case; efficiency by definition = 1.0.",

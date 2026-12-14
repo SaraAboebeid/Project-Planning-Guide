@@ -34,7 +34,7 @@ export default function ScenarioCompare({ columns, rows, prices, studyYears, goa
         const pkg = c.pkgOf(r.id);
         const e = evaluate(r.bm, pkg, prices);
         const cc = climateCheck(r.bm, e);
-        out[c.id]![r.id] = { pkg, e, meets: cc.meetsPet, pet: cc.pet };
+        out[c.id]![r.id] = { pkg, e, meets: cc.meets, pet: cc.pet };
       }
     }
     return out;
@@ -65,7 +65,7 @@ export default function ScenarioCompare({ columns, rows, prices, studyYears, goa
     { k: "op", label: "CO₂ from energy use (t per year)", tip: "After the renovation; today in brackets", low: true, fmt: (c) => `${nf(T[c]!.op / 1000, 1)} (${nf(T[c]!.opBase / 1000, 1)})` },
     { k: "emb", label: "Embodied CO₂ of the materials (t)", tip: "The new materials and heating plant, incl. replacements within the study period", low: true, fmt: (c) => nf(T[c]!.emb / 1000, 1) },
     { k: "lifeSave", label: "CO₂ saved vs doing nothing ({n} yr, t)", tip: "Operational CO₂ avoided minus the embodied CO₂ of the new materials", low: false, fmt: (c) => nf(T[c]!.lifeSave / 1000) },
-    { k: "meets", label: "Buildings meeting the climate goal", tip: "Primary energy at most the goal", low: false, fmt: (c) => `${T[c]!.meets} / ${T[c]!.n}` },
+    { k: "meets", label: "Buildings meeting the climate goal", tip: "Primary energy cut by at least 30 % from today", low: false, fmt: (c) => `${T[c]!.meets} / ${T[c]!.n}` },
   ];
 
   /* what a scenario changes compared with the plan */

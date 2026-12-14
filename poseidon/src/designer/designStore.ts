@@ -32,18 +32,25 @@ const listeners = new Set<(c: Choices) => void>();
 /** The Wizard listens: the designer saved new choices. */
 export function onChoicesSaved(l: (c: Choices) => void) { listeners.add(l); return () => { listeners.delete(l); }; }
 
-/** Save one building's choices from the designer (part → measure code, "Heating" → system id),
+/** Save the designer's choices (part → measure code, "Heating" → system id) for one building,
  *  registering the measures it made. Returns the saved choices of every building. */
-export async function applyDesign(rowId: string, parts: Partial<Record<string, string>>, made: Measure[]): Promise<Choices> {
+export function applyDesign(rowId: string, parts: Partial<Record<string, string>>, made: Measure[]): Promise<Choices> {
+  return applyDesigns({ [rowId]: parts }, made);
+}
+
+/** The same for several buildings in ONE save ("Copy to other buildings…", 2026-12-14): each
+ *  building's listed parts are replaced, its other parts stay as they are. */
+export async function applyDesigns(byRow: Choices, made: Measure[]): Promise<Choices> {
   for (const m of made) designs[m.code] = m;
   bumpCatalogue();
   const cur = (await getSetting<Choices>("measures")) ?? {};
   // a scenario is open in the Wizard: the design goes into that scenario, the plan stays as it is
   const scen = activeScenario();
   let next: Choices = cur;
-  if (scen) setScenarioChoices(scen.id, { [rowId]: parts });
+  if (scen) setScenarioChoices(scen.id, byRow);
   else {
-    next = { ...cur, [rowId]: { ...(cur[rowId] ?? {}), ...parts } };
+    next = { ...cur };
+    for (const [id, parts] of Object.entries(byRow)) next[id] = { ...(cur[id] ?? {}), ...parts };
     await putSetting("measures", next);
   }
   const used = new Set([next, ...scenarios().map((x) => x.changes)].flatMap((ch) => Object.values(ch).flatMap((c) => Object.values(c ?? {}))));

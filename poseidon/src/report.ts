@@ -22,7 +22,7 @@ export interface ReportMeasureRow {
   embodiedT?: number;          // embodied carbon of the measures incl. replacements, t CO2e
   opCo2BeforeT?: number; opCo2AfterT?: number;   // operational carbon per year, t CO2e
   lccSavingSEK?: number;       // life-cycle cost of doing nothing − of this package
-  petBefore?: number; petAfter?: number; meetsGoal?: boolean;
+  petBefore?: number; petAfter?: number; cutPct?: number; meetsGoal?: boolean;
 }
 
 export interface ReportDecisionRow {
@@ -42,7 +42,7 @@ export interface ReportContent {
   heatPriceSEK: number;
   elPriceSEK?: number;
   studyPeriodYr?: number;
-  climate?: { goal: string; basis: string; source: string; petGoal: number; stockPet: number | null; stockOk: number; stockN: number };
+  climate?: { goal: string; basis: string; source: string; cutPct: number; stockPet: number | null; stockTarget: number | null; stockN: number };
   decision?: { scenarios: string[]; rows: ReportDecisionRow[]; picks: { minimaxRegret: string | null; hurwicz: string | null; mostRobust: string | null }; alpha: number };
   assumptions?: string[];
   staged?: {
@@ -85,7 +85,7 @@ export function reportHtml(title: string, c: ReportContent): string {
       <td class="n">${m.paybackYr == null ? "–" : num(m.paybackYr)}</td>
       ${lcaCols ? `<td class="n">${m.lccSavingSEK == null ? "–" : sek(m.lccSavingSEK)}</td><td class="n">${num(m.embodiedT, 1)}</td>
       <td class="n">${num(m.opCo2BeforeT, 1)} → ${num(m.opCo2AfterT, 1)}</td>
-      <td class="n">${num(m.petBefore)} → <b>${num(m.petAfter)}</b> ${m.meetsGoal ? "✓" : "✗"}</td>` : ""}</tr>`).join("");
+      <td class="n">${num(m.petBefore)} → <b>${num(m.petAfter)}</b> (−${num(Math.max(0, m.cutPct ?? 0))} %) ${m.meetsGoal ? "✓" : "✗"}</td>` : ""}</tr>`).join("");
   const dec = c.decision;
   const decision = dec ? `<h2>${esc(t("Which plan holds up if energy prices change?"))}</h2>
 <div class="muted">${esc(t("Net benefit over {n} years (energy bills saved minus investment, replacements and upkeep, present value) in each price future. Regret = how much worse than the best plan for that future. Minimax regret picks the plan whose worst regret is smallest.", { n: c.studyPeriodYr ?? 50 }))}</div>
@@ -98,8 +98,8 @@ ${r.benefits.map((b) => `<td class="n">${sek(b)}</td>`).join("")}<td class="n">$
   const cl = c.climate;
   const climate = cl ? `<h2>${esc(t(cl.goal))}</h2>
 <div>${esc(t(cl.basis))} <span class="muted">(${esc(cl.source)})</span></div>
-<div>${esc(t("Buildings in scope today: average primary energy (weighted by heated floor area) {pet} kWh/m²; {ok} of {n} at or below {goal}.", { pet: num(cl.stockPet), ok: cl.stockOk, n: cl.stockN, goal: cl.petGoal }))}</div>
-${c.totals?.meetGoal != null ? `<div>${esc(t("With the planned measures: {ok} of {n} flagged buildings at or below {goal} kWh/m² primary energy.", { ok: c.totals.meetGoal, n: c.measures.length, goal: cl.petGoal }))}</div>` : ""}` : "";
+<div>${esc(t("Buildings in scope today ({n}): average primary energy (weighted by heated floor area) {pet} kWh/m²; the goal means about {target} kWh/m² on average.", { pet: num(cl.stockPet), target: num(cl.stockTarget), n: cl.stockN }))}</div>
+${c.totals?.meetGoal != null ? `<div>${esc(t("With the planned measures: {ok} of {n} flagged buildings cut their primary energy by at least {c} %.", { ok: c.totals.meetGoal, n: c.measures.length, c: cl.cutPct }))}</div>` : ""}` : "";
   return `<!doctype html><html lang="${locale().slice(0, 2)}"><head><meta charset="utf-8"><title>${esc(title)}</title>
 <style>
   body { font: 12px/1.45 Tahoma, "Segoe UI", Arial, sans-serif; color: #000; margin: 18px 22px; background: #fff; }

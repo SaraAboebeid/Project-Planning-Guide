@@ -337,6 +337,8 @@ function HeatingSection() {
             <th className="num" title={t("Borehole drilling for ground-source heat pumps; lasts longer than the heat pump, so it is not replaced")}>{t("Ground loop per kW (SEK/kW)")}</th>
             <th className="num">{t("Upkeep per year (% of installation cost)")}</th>
             <th className="num">{t("Service life (years)")}</th>
+            <th className="num" title={t("Making the plant, refrigerant included, per kW of design output; counted again each time the plant is replaced. Provisional: anchored on a CIBSE TM65 manufacturer report for an air-to-water heat pump (about 140 kg per kW), the others scaled by plant type.")}>{t("Embodied carbon per kW (kg CO₂e/kW) *")}</th>
+            <th className="num" title={t("Boreholes and collector of a ground-source heat pump; not replaced. Provisional.")}>{t("Ground loop carbon per kW (kg CO₂e/kW) *")}</th>
             <th />
           </tr></thead>
           <tbody>
@@ -354,6 +356,10 @@ function HeatingSection() {
                   <td className="num"><NumInput value={s.omFractionYr * 100} step={0.1} width={60} edited={isEditedSystem(s.id, "omFractionYr")} title={`${t("Default")}: ${defaultField(s.id, "omFractionYr") * 100}`}
                     onSave={(v) => setSystemField(s.id, "omFractionYr", v == null ? null : v / 100)} /></td>
                   <td className="num"><NumInput value={s.lifetimeYr} step={1} width={56} edited={isEditedSystem(s.id, "lifetimeYr")} title={dflt(s.id, "lifetimeYr")} onSave={(v) => setSystemField(s.id, "lifetimeYr", v)} /></td>
+                  <td className="num"><NumInput value={s.embodiedKgPerKw} step={10} width={56} edited={isEditedSystem(s.id, "embodiedKgPerKw")} title={dflt(s.id, "embodiedKgPerKw")} onSave={(v) => setSystemField(s.id, "embodiedKgPerKw", v)} /></td>
+                  <td className="num">{s.id === "gshp" || s.groundLoopKgPerKw
+                    ? <NumInput value={s.groundLoopKgPerKw ?? 0} step={10} width={56} edited={isEditedSystem(s.id, "groundLoopKgPerKw")} title={dflt(s.id, "groundLoopKgPerKw")} onSave={(v) => setSystemField(s.id, "groundLoopKgPerKw", v)} />
+                    : <span className="muted">–</span>}</td>
                   <td>{any && <button className="btn mini" onClick={() => resetSystem(s.id)}>{t("Reset")}</button>}</td>
                 </tr>
               );

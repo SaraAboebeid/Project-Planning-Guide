@@ -16,7 +16,7 @@
      carbon   embodied A1–A3 of the measures (+ replacements, B4) and operational
               carbon of the delivered energy over the study period
      climate  Gothenburg's goal as Poseidon's owner group applies it: primary
-              energy number (PET, BBR weighting factors) ≤ 84 kWh/m² for homes,
+              energy number (PET, BBR weighting factors) cut by 30 % from today per building,
               and the city's −30 % (scored against this building's baseline)
 
    The optimiser enumerates every package per building (each part: keep, or one
@@ -39,8 +39,9 @@ export const ASSUMPTIONS = {
   degreeDays: { value: 3300, source: "Heating degree-days, Gothenburg (Eurostat nrg_chdd; national SE 4 919 in 2022, the coast is milder) — provisional, as in the main planner" },
   eflh: { value: GOTHENBURG_EFLH, source: "Equivalent full-load hours, Gothenburg climate — sizes heat pumps from annual heat demand (planner hvacSystems.ts)" },
   petWeights: { value: { district_heating: 0.7, electricity: 1.8, biomass: 0.6 }, source: "Swedish building regulations (Swedish building regulations 9:2) weighting factors for the primary energy number" },
-  petGoal: { value: 84, source: "Göteborgs Stad miljö- och klimatprogram 2021–2030: the city's housing companies translate the −30 % goal into 84 kWh/m² primary energy for homes" },
-  cityCutPct: { value: 30, source: "Göteborgs Stad: primary energy use in homes and premises −30 % by 2030 vs 2010 (city-wide, per inhabitant)" },
+  /* The climate goal (2026-12-14, user's decision): the city's −30 % applied to EACH building against its
+     primary energy today. Replaces the housing companies' fixed 84 kWh/m². */
+  cityCutPct: { value: 30, source: "Göteborgs Stad miljö- och klimatprogram 2021–2030: primary energy use in homes and premises −30 % by 2030 (city-wide, vs 2010); applied here to each building against its use today" },
 };
 const N = ASSUMPTIONS.studyPeriodYr.value;
 const R = ASSUMPTIONS.discountRate.value;
@@ -131,8 +132,12 @@ function plant(sys: HvacSystem, heatKwh: number) {
   const designKw = heatKwh / ASSUMPTIONS.eflh.value;
   const replaceable = sys.capexFixedSek + sys.capexPerKwSek * designKw;
   const capex = replaceable + (sys.groundLoopPerKwSek ?? 0) * designKw;
-  const replPV = replacementsWithin(N, sys.lifetimeYr).reduce((s, y) => s + pv(replaceable, y), 0);
-  return { designKw, capex, om: capex * sys.omFractionYr, replPV };
+  const reps = replacementsWithin(N, sys.lifetimeYr);
+  const replPV = reps.reduce((s, y) => s + pv(replaceable, y), 0);
+  // embodied carbon (provisional factors): the plant at installation and each replacement; the ground loop once
+  const co2Plant = (sys.embodiedKgPerKw ?? 0) * designKw;
+  const co2 = co2Plant + (sys.groundLoopKgPerKw ?? 0) * designKw;
+  return { designKw, capex, om: capex * sys.omFractionYr, replPV, co2, replCo2: co2Plant * reps.length };
 }
 
 export interface PackageEval {
@@ -141,6 +146,7 @@ export interface PackageEval {
   investEnvelope: number; investHeating: number; invest: number;
   replacementsPV: number; omYr: number;
   embodiedKg: number; embodiedComplete: boolean;     // false: a measure has no carbon figure
+  embodiedHeatingKg: number;                         // of which the heating plant (installation + replacements)
   opCostYr: number; opCarbonYr: number;
   lcc: number;                                       // life-cycle cost, SEK (present value)
   lifeCarbonKg: number;                              // embodied + operational over the period
@@ -165,6 +171,9 @@ export function evaluate(bm: BuildingModel, pkg: Package, prices: Prices = DEFAU
   const carrier = sys.carrier as CarrierKey;
   const delivered = (heatKwh + bm.dhw) / sys.spf.base;
   const p = plant(sys, heatKwh);
+  // keeping district heating installs nothing: no plant carbon
+  const co2Heat = sys.id === BASE_SYSTEM ? 0 : p.co2 + p.replCo2;
+  embodied += co2Heat;
   const opCostYr = delivered * prices[carrier];
   const opCarbonYr = delivered * CARBON[carrier];
   const invest = investEnvelope + p.capex;
@@ -173,7 +182,7 @@ export function evaluate(bm: BuildingModel, pkg: Package, prices: Prices = DEFAU
     heatKwh, heatSource: rcHeat != null || !hasEnvelope ? "rc" : "estimate",
     deliveredKwh: delivered, carrier, system: sys, designKw: p.designKw,
     investEnvelope, investHeating: p.capex, invest, replacementsPV: replEnv + p.replPV, omYr: p.om,
-    embodiedKg: embodied, embodiedComplete: complete,
+    embodiedKg: embodied, embodiedComplete: complete, embodiedHeatingKg: co2Heat,
     opCostYr, opCarbonYr, lcc, lifeCarbonKg: embodied + opCarbonYr * N,
     energyKwhM2: delivered / bm.areaM2,
     petKwhM2: (delivered * ASSUMPTIONS.petWeights.value[carrier]) / bm.areaM2,
@@ -184,14 +193,15 @@ export function evaluate(bm: BuildingModel, pkg: Package, prices: Prices = DEFAU
 export const baselineEval = (bm: BuildingModel, prices: Prices = DEFAULT_PRICES) =>
   evaluate(bm, { envelope: {}, heating: BASE_SYSTEM }, prices, bm.heat0);
 
-/** Does a package meet Gothenburg's goal for this building? */
+/** The building's goal: primary energy today minus the city's cut (kWh/m²). */
+export const goalPet = (petToday: number) => petToday * (1 - ASSUMPTIONS.cityCutPct.value / 100);
+/** Does a package meet Gothenburg's goal (−30 % primary energy vs today) for this building? */
 export function climateCheck(bm: BuildingModel, e: PackageEval) {
   const base = baselineEval(bm);
   const cutPct = base.petKwhM2 > 0 ? ((base.petKwhM2 - e.petKwhM2) / base.petKwhM2) * 100 : 0;
   return {
-    pet: e.petKwhM2, petBase: base.petKwhM2, cutPct,
-    meetsPet: e.petKwhM2 <= ASSUMPTIONS.petGoal.value,
-    meetsCut: cutPct >= ASSUMPTIONS.cityCutPct.value,
+    pet: e.petKwhM2, petBase: base.petKwhM2, target: goalPet(base.petKwhM2), cutPct,
+    meets: cutPct >= ASSUMPTIONS.cityCutPct.value - 1e-9,
   };
 }
 
@@ -257,7 +267,7 @@ export function stageItems(bm: BuildingModel, pkg: Package, prices: Prices, rcAf
     const p = plant(sys, heatFinal);
     items.push({
       id: `${bm.id}|Heating`, building: bm.id, address: bm.address, part: "Heating", label: sys.name,
-      cost: p.capex, embodiedKg: 0, lifeYr: sys.lifetimeYr, omYr: p.om,
+      cost: p.capex, embodiedKg: p.co2, lifeYr: sys.lifetimeYr, omYr: p.om,
       saveSekYr: delDh * prices.district_heating - delNew * prices[carrier],
       saveCo2Yr: delDh * CARBON.district_heating - delNew * CARBON[carrier],
       saveDelivered: delDh - delNew, savePetKwh: delDh * w.district_heating - delNew * w[carrier], urgent: urgentParts.has("Heating system"),
@@ -289,7 +299,6 @@ export function stageValue(it: StageItem, y: number, s: StageSettings): number {
 /** Year-by-year state of the portfolio for a schedule (item id → plan year, or null). */
 export function stageTimeline(buildings: StageBuilding[], schedule: Record<string, number | null>, s: StageSettings) {
   const g = 1 + s.costGrowthPct / 100;
-  const goal = ASSUMPTIONS.petGoal.value;
   const rows = [];
   let cum = 0;
   for (let y = 0; y <= s.years; y++) {
@@ -304,7 +313,7 @@ export function stageTimeline(buildings: StageBuilding[], schedule: Record<strin
         if (at < y) { bl -= it.saveSekYr; c -= it.saveCo2Yr; d -= it.saveDelivered; pet -= it.savePetKwh; }
       }
       bill += bl; co2 += c; delivered += d;
-      if (pet / b.areaM2 <= goal) meet++;
+      if (pet / b.areaM2 <= goalPet(b.base.petKwhM2) + 1e-9) meet++;
     }
     cum += spend;
     rows.push({ year: s.startYear + y, spend, cum, budgetCum: Math.min(s.budget, (s.budget * Math.min(y + 1, s.years)) / s.years), bill, co2Kg: co2, embodiedKg: embodied, delivered, meet, done: doneNow });
@@ -384,18 +393,20 @@ function* allPackages(bm: BuildingModel): Generator<Package> {
    ~3 kWh/m² higher on some buildings, which turned a ✓ into "84 ✗". */
 export type Objective = "lcc" | "embodied" | "lifeCarbon" | "invest";
 export const GOAL_MARGIN = 3;
-export const meetsGoalWithMargin = (e: PackageEval) => e.petKwhM2 <= ASSUMPTIONS.petGoal.value - GOAL_MARGIN;
+/** petToday = the building's primary energy today (baselineEval). */
+export const meetsGoalWithMargin = (e: PackageEval, petToday: number) => e.petKwhM2 <= goalPet(petToday) - GOAL_MARGIN;
 const OBJ: Record<Objective, (e: PackageEval) => number> = {
   lcc: (e) => e.lcc, embodied: (e) => e.embodiedKg, lifeCarbon: (e) => e.lifeCarbonKg, invest: (e) => e.invest,
 };
 export function bestPackage(bm: BuildingModel, prices: Prices, objective: Objective, mustMeetGoal: boolean): OptPoint | null {
   let best: OptPoint | null = null, bestV = Infinity, bestTie = Infinity;
+  const today = baselineEval(bm).petKwhM2;
   for (const pkg of allPackages(bm)) {
     const e = evaluate(bm, pkg, prices);
-    if (mustMeetGoal && !meetsGoalWithMargin(e)) continue;
+    if (mustMeetGoal && !meetsGoalWithMargin(e, today)) continue;
     const v = OBJ[objective](e), tie = e.lcc;      // ties (e.g. no embodied carbon): the cheaper one
     if (v < bestV - 1e-9 || (Math.abs(v - bestV) <= 1e-9 && tie < bestTie)) {
-      best = { pkg, e, meetsGoal: climateCheck(bm, e).meetsPet }; bestV = v; bestTie = tie;
+      best = { pkg, e, meetsGoal: e.petKwhM2 <= goalPet(today) + 1e-9 }; bestV = v; bestTie = tie;
     }
   }
   return best;
@@ -403,9 +414,10 @@ export function bestPackage(bm: BuildingModel, prices: Prices, objective: Object
 
 export function optimise(bm: BuildingModel, prices: Prices = DEFAULT_PRICES): OptPoint[] {
   const points: OptPoint[] = [];
+  const today = baselineEval(bm).petKwhM2;
   for (const pkg of allPackages(bm)) {
     const e = evaluate(bm, pkg, prices);
-    points.push({ pkg, e, meetsGoal: climateCheck(bm, e).meetsPet });
+    points.push({ pkg, e, meetsGoal: e.petKwhM2 <= goalPet(today) + 1e-9 });
   }
   points.sort((a, b) => a.e.lcc - b.e.lcc || a.e.lifeCarbonKg - b.e.lifeCarbonKg);
   const front: OptPoint[] = [];
@@ -416,10 +428,89 @@ export function optimise(bm: BuildingModel, prices: Prices = DEFAULT_PRICES): Op
   return front;
 }
 
+/* ── multi-objective optimiser (2026-12-14) ──
+   The user picks which goals count (any of six) and hard requirements. Every package
+   (keep or a non-dominated catalogue measure per part × every heating system) is
+   evaluated; those failing a requirement are dropped; what is left is filtered to
+   the packages no other package beats on ALL chosen goals at once (Pareto set,
+   exact - small enough to enumerate). Importance weights then only RANK that set:
+   score = Σ wᵢ·(vᵢ − minᵢ)/(maxᵢ − minᵢ) / Σ wᵢ, lower = better. */
+export type Goal = "lcc" | "invest" | "embodied" | "opCarbon" | "pet" | "parts";
+export const GOALS: { key: Goal; label: string; short: string; unit: string; help: string; of: (e: PackageEval, pkg: Package) => number }[] = [
+  { key: "lcc", label: "Life-cycle cost", short: "Life-cycle cost", unit: "SEK", help: "Investment, replacements, upkeep and energy bills over the study period, in today's money",
+    of: (e) => e.lcc },
+  { key: "invest", label: "Investment today", short: "Investment", unit: "SEK", help: "What the renovation costs now",
+    of: (e) => e.invest },
+  { key: "embodied", label: "Embodied carbon", short: "Embodied carbon", unit: "t CO₂e", help: "Making the materials and the heating plant, including replacements within the study period",
+    of: (e) => e.embodiedKg / 1000 },
+  { key: "opCarbon", label: "Carbon from energy use", short: "Carbon from energy", unit: "t CO₂e", help: "Emissions of the energy bought over the study period",
+    of: (e) => (e.opCarbonYr * N) / 1000 },
+  { key: "pet", label: "Primary energy", short: "Primary energy", unit: "kWh/m²", help: "Primary energy number of heating and hot water - the figure the climate goal (−30 % from today) is measured on",
+    of: (e) => e.petKwhM2 },
+  { key: "parts", label: "Disruption (parts renovated)", short: "Parts renovated", unit: "parts", help: "How many parts are renovated, a new heating system counted as one: fewer = less disruption for tenants",
+    of: (_e, pkg) => Object.keys(pkg.envelope).length + (pkg.heating !== BASE_SYSTEM ? 1 : 0) },
+];
+export const GOAL_BY_KEY = new Map(GOALS.map((g) => [g.key, g]));
+export interface Requirements { climateGoal: boolean; maxInvest: number | null; regulations: boolean }
+/** v = every goal's value (GOALS order), so the chart can show all of them. */
+export interface McPoint { pkg: Package; e: PackageEval; v: Record<Goal, number>; meetsGoal: boolean }
+
+export function paretoSet(bm: BuildingModel, prices: Prices, goals: Goal[], req: Requirements): McPoint[] {
+  const today = baselineEval(bm).petKwhM2, target = goalPet(today);
+  const pts: McPoint[] = [];
+  for (const pkg of allPackages(bm)) {
+    if (req.regulations && Object.values(pkg.envelope).some((code) => code && !MEASURE_BY_CODE.get(code)?.meetsBbr)) continue;
+    const e = evaluate(bm, pkg, prices);
+    // a measure with no carbon figure would look carbon-free: leave it out when carbon is a goal
+    if (!e.embodiedComplete && goals.includes("embodied")) continue;
+    if (req.climateGoal && !meetsGoalWithMargin(e, today)) continue;
+    if (req.maxInvest != null && e.invest > req.maxInvest) continue;
+    const v = Object.fromEntries(GOALS.map((g) => [g.key, g.of(e, pkg)])) as Record<Goal, number>;
+    pts.push({ pkg, e, v, meetsGoal: e.petKwhM2 <= target + 1e-9 });
+  }
+  const keys = goals.length ? goals : (["lcc"] as Goal[]);
+  // Lexicographic order: a later point can never dominate an earlier one, so one pass suffices.
+  pts.sort((a, b) => { for (const k of keys) { const d = a.v[k] - b.v[k]; if (Math.abs(d) > 1e-9) return d; } return 0; });
+  const front: McPoint[] = [];
+  for (const x of pts) {
+    if (!front.some((y) => keys.every((k) => y.v[k] <= x.v[k] + 1e-9))) front.push(x);
+  }
+  return front;
+}
+
+/** The top n of a ranking, skipping near-copies: each pick must differ from every earlier pick by at
+ *  least `minGap` of the set's range on some ticked goal (e.g. 195 vs 250 mm roof insulation that
+ *  come out the same would otherwise fill the whole top 3). */
+export function distinctTop(ranked: { p: McPoint; score: number }[], goals: Goal[], n = 3, minGap = 0.05) {
+  if (!ranked.length) return [];
+  const lo = {} as Record<Goal, number>, span = {} as Record<Goal, number>;
+  for (const k of goals) {
+    const vs = ranked.map((r) => r.p.v[k]);
+    lo[k] = Math.min(...vs); span[k] = Math.max(...vs) - lo[k] || 1;
+  }
+  const out: typeof ranked = [];
+  for (const r of ranked) {
+    if (out.every((o) => goals.some((k) => Math.abs(o.p.v[k] - r.p.v[k]) / span[k] >= minGap))) out.push(r);
+    if (out.length === n) break;
+  }
+  return out;
+}
+
+/** Rank a Pareto set by importance weights (0 = ignore). Returns score 0 (best on everything) … 1. */
+export function rankPoints(points: McPoint[], weights: Partial<Record<Goal, number>>): { p: McPoint; score: number }[] {
+  const ks = (Object.keys(weights) as Goal[]).filter((k) => (weights[k] ?? 0) > 0);
+  const lo = {} as Record<Goal, number>, hi = {} as Record<Goal, number>;
+  for (const k of ks) { lo[k] = Math.min(...points.map((p) => p.v[k])); hi[k] = Math.max(...points.map((p) => p.v[k])); }
+  const W = ks.reduce((s, k) => s + weights[k]!, 0) || 1;
+  return points.map((p) => ({
+    p, score: ks.reduce((s, k) => s + weights[k]! * (hi[k] > lo[k] ? (p.v[k] - lo[k]) / (hi[k] - lo[k]) : 0), 0) / W,
+  })).sort((a, b) => a.score - b.score || a.p.e.lcc - b.p.e.lcc);
+}
+
 export function pickFromFront(front: OptPoint[], rule: OptRule): OptPoint | null {
   if (!front.length) return null;
   if (rule === "carbon") return front.reduce((a, b) => (b.e.lifeCarbonKg < a.e.lifeCarbonKg ? b : a));
-  if (rule === "goal") return front.filter((p) => meetsGoalWithMargin(p.e)).sort((a, b) => a.e.lcc - b.e.lcc)[0] ?? null;
+  if (rule === "goal") return front.filter((p) => p.meetsGoal).sort((a, b) => a.e.lcc - b.e.lcc)[0] ?? null;
   return front[0]!;   // sorted by LCC
 }
 
