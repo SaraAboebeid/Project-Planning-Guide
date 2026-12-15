@@ -63,19 +63,39 @@ export const DEFAULT_PRICES: Prices = {
 const carbonNow = (): Record<CarrierKey, number> =>
   ({ district_heating: hvacCarbon("district_heating"), electricity: hvacCarbon("electricity"), biomass: hvacCarbon("biomass") });
 export let CARBON: Record<CarrierKey, number> = carbonNow();
-export let HEATING_SYSTEMS: HvacSystem[] = hvacSystems();
-subscribeHvac(() => { CARBON = carbonNow(); HEATING_SYSTEMS = hvacSystems(); });
 export const BASE_SYSTEM = "dh_keep";
+/* District heating only (user's decision 2026-12-15, Poseidon and Framtiden): no heat-pump, pellet or
+   electric options anywhere - Measures, optimiser, robustness, staged plan. The heating system is
+   always "keep district heating"; to bring the alternatives back, drop the filter. */
+const dhOnly = () => hvacSystems().filter((s) => s.id === BASE_SYSTEM);
+export let HEATING_SYSTEMS: HvacSystem[] = dhOnly();
+subscribeHvac(() => { CARBON = carbonNow(); HEATING_SYSTEMS = dhOnly(); });
 
 /** Energy-price futures for the regret analysis: the main planner's Low / Medium /
- *  High (×0.5 / ×1 / ×2 on today's price), plus one where only electricity gets
- *  dearer — the case that decides between district heating and heat pumps. */
+ *  High (×0.5 / ×1 / ×2 on today's price). "Electricity ×2" was dropped with the
+ *  heat pumps (district heating only, 2026-12-15): with no electric heating it equals today's prices. */
 export const PRICE_SCENARIOS: { key: string; label: string; mult: Prices }[] = [
   { key: "low", label: "Prices ×0.5", mult: { district_heating: 0.5, electricity: 0.5, biomass: 0.5 } },
   { key: "base", label: "Today's prices", mult: { district_heating: 1, electricity: 1, biomass: 1 } },
   { key: "high", label: "Prices ×2", mult: { district_heating: 2, electricity: 2, biomass: 2 } },
-  { key: "el", label: "Electricity ×2", mult: { district_heating: 1, electricity: 2, biomass: 1 } },
 ];
+/** Climate futures (2026-12-15): a warmer climate lowers the space-heating demand, so
+ *  both today's heating and what each measure saves shrink by the same share (the
+ *  degree-day saving is proportional to the heating season). Hot water is unchanged. */
+export const CLIMATE_SOURCE = "Energiforsk report 2021:741, Klimatförändringarnas inverkan på fjärrvärme och fjärrkyla, Table 5: homes in region O2 (incl. Västra Götaland), annual heating demand −3 % at 1.5 °C and −7 % at 2 °C global warming vs today (1.1 °C); 1.5 °C expected around 2040, 2 °C some time 2050–2080";
+export const CLIMATE_FUTURES: { key: string; label: string; heatMult: number }[] = [
+  { key: "now", label: "Today's climate", heatMult: 1 },
+  { key: "w15", label: "+1.5 °C (about 2040)", heatMult: 0.97 },
+  { key: "w20", label: "+2 °C (2050–2080)", heatMult: 0.93 },
+];
+/** The same building in a warmer climate: less heat today and proportionally smaller savings. */
+export const withClimate = (bm: BuildingModel, heatMult: number): BuildingModel =>
+  heatMult === 1 ? bm : { ...bm, heat0: bm.heat0 * heatMult, k: bm.k * heatMult };
+/** Every combination of a price future and a climate future, climate outermost. */
+export const FUTURES = CLIMATE_FUTURES.flatMap((c) => PRICE_SCENARIOS.map((p) => ({
+  key: `${c.key}-${p.key}`, climate: c, price: p,
+})));
+
 export const scaled = (p: Prices, m: Prices): Prices =>
   ({ district_heating: p.district_heating * m.district_heating, electricity: p.electricity * m.electricity, biomass: p.biomass * m.biomass });
 
@@ -525,8 +545,10 @@ export function pickFromFront(front: OptPoint[], rule: OptRule): OptPoint | null
      range           best − worst outcome; small = robust
      Hurwicz         α·best + (1−α)·worst; α = optimism (0 = pure worst case) */
 export interface RegretRow { id: string; label: string; isBaseline: boolean; benefits: number[]; regrets: number[]; maxRegret: number; best: number; worst: number; range: number; hurwicz: number }
-export function regretMatrix(options: { id: string; label: string; isBaseline?: boolean; benefits: number[] }[], alpha: number) {
-  const cand = options.filter((o) => !o.isBaseline);
+/** `eligible: false` = shown, but never best and never picked (e.g. a plan that misses the climate
+ *  goal, 2026-12-15: the goal is a requirement, money only ranks the plans that meet it). */
+export function regretMatrix(options: { id: string; label: string; isBaseline?: boolean; eligible?: boolean; benefits: number[] }[], alpha: number) {
+  const cand = options.filter((o) => !o.isBaseline && o.eligible !== false);
   const pool = cand.length ? cand : options;
   const nS = options[0]?.benefits.length ?? 0;
   const bestPer = Array.from({ length: nS }, (_, s) => Math.max(...pool.map((o) => o.benefits[s]!)));
@@ -536,7 +558,7 @@ export function regretMatrix(options: { id: string; label: string; isBaseline?: 
     return { id: o.id, label: o.label, isBaseline: !!o.isBaseline, benefits: o.benefits, regrets,
       maxRegret: Math.max(...regrets), best, worst, range: best - worst, hurwicz: alpha * best + (1 - alpha) * worst };
   });
-  const rank = rows.filter((r) => !r.isBaseline);
+  const rank = rows.filter((r) => !r.isBaseline && options.find((o) => o.id === r.id)?.eligible !== false);
   const by = (better: (a: RegretRow, b: RegretRow) => boolean) => (rank.length ? rank.reduce((a, b) => (better(b, a) ? b : a)).id : null);
   return {
     rows, bestPer,

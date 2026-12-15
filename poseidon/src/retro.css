@@ -209,7 +209,7 @@ table.sheet tr.sel td.edited, table.sheet tr.sel td.rc-col { color: var(--select
 .wizard-side .step-btn:hover { text-decoration: underline; }
 .mini-bar { display: inline-block; height: 10px; background: var(--field); box-shadow: var(--sunken); vertical-align: middle; position: relative; }
 .mini-bar > span { position: absolute; left: 2px; top: 2px; bottom: 2px; max-width: calc(100% - 4px); }
-.part-chip { display: inline-block; min-width: 18px; padding: 0 2px; margin-right: 2px; color: #fff; font-size: 10px; font-weight: bold; text-align: center; }
+.part-chip { display: inline-block; min-width: 18px; padding: 0 3px; margin-right: 2px; color: #000; background: var(--face); border: 1px solid; border-color: var(--hilite) var(--shadow) var(--shadow) var(--hilite); font-size: 10px; text-align: center; }
 .link-cell { color: #0000a0; text-decoration: underline; cursor: pointer; }
 table.sheet tr.flagged td:not(.rownum) { background: #fff6c8; }
 table.sheet tr.sel .link-cell { color: var(--select-text); }

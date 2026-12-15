@@ -13,7 +13,7 @@
    service life (IVL), façade defects, U-value vs BBR.
 
    Everything recomputes live: new history, photos, edits or weights. */
-import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useWM, type Win } from "../desktop/wm";
 import { useSelection, addSelected, removeSelected, clearSelection, showOnMap } from "../mapSelection";
 import StockMap from "./StockMap";
@@ -41,7 +41,7 @@ import { BBR_RENOVATION_U, COMPONENT_LIFE } from "../planner/serviceLifeSE";
 import { useCatalogueVersion } from "../catalogueStore";
 import { price as hvacPrice, setCarrier, useHvacVersion } from "../hvacStore";
 import {
-  ASSUMPTIONS, BASE_SYSTEM, CARBON, DEFAULT_PRICES, HEATING_SYSTEMS, PRICE_SCENARIOS, annuityFactor, baselineEval, buildingModel, climateCheck, goalPet,
+  ASSUMPTIONS, BASE_SYSTEM, CARBON, CLIMATE_FUTURES, CLIMATE_SOURCE, DEFAULT_PRICES, FUTURES, HEATING_SYSTEMS, PRICE_SCENARIOS, withClimate, annuityFactor, baselineEval, buildingModel, climateCheck, goalPet,
   evaluate, measureOptions, optimise, pickFromFront, bestPackage, GOAL_MARGIN, type Objective, stageItems, stageTimeline, stageValue, type StageBuilding, type StageItem, type StageSettings, regretMatrix, scaled, type BuildingModel, type Envelope, type OptPoint, type OptRule, type Package, type Prices,
 } from "../analysis";
 import { printReport, reportHtml, saveReport, type ReportContent, type ReportMeasureRow } from "../report";
@@ -52,8 +52,8 @@ type ReportRows = "flagged" | "top20" | "all";
 const STEPS = [
   { id: "data", title: "Buildings & data", blurb: "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. The ranking and the later steps use every building on the list." },
   { id: "ranking", title: "Ranking", blurb: "Which buildings to renovate first, why, and which parts of each. Flag the buildings to plan measures for." },
-  { id: "measures", title: "Measures", blurb: "Design the renovation of each flagged building in 3D: choose only the parts you want to renovate (walls, roof, ground floor, windows, heating) and press \"Use for this building\". A building starts with nothing chosen. Or let the tool suggest the cheapest package that meets the climate goal, and use the optimiser to weigh more goals. The energy model (EPSM) recalculates the heating after renovation." },
-  { id: "goal", title: "Climate goal & robustness", blurb: "Do the plans meet Gothenburg's climate goal, and which plan holds up best if energy prices change (minimax regret)?" },
+  { id: "measures", title: "Measures", blurb: "Design the renovation of each flagged building in 3D: choose only the parts you want to renovate (walls, roof, ground floor, windows) and press \"Use for this building\". Every building stays on district heating. A building starts with nothing chosen. Or let the tool suggest the cheapest package that meets the climate goal, and use the optimiser to weigh more goals. The energy model (EPSM) recalculates the heating after renovation." },
+  { id: "goal", title: "Robustness & future climate", blurb: "Which plan holds up best if energy prices change and the climate gets warmer? Each plan is valued in every combination of price and climate future; minimax regret picks the plan whose worst case is least bad. Whether each building meets the climate goal is shown in Measures." },
   { id: "staged", title: "Staged plan", blurb: "Spread your plan over the years within a budget. Enter the number of years and the budget; the optimiser decides which measure is done in which year and recalculates the timeline." },
   { id: "report", title: "Report", blurb: "Save the ranking and measures as a report in the Reports folder, or print it." },
 ] as const;
@@ -63,9 +63,12 @@ const STEP_AT = (id: StepId) => STEPS.findIndex((s) => s.id === id);
 const C_LABEL: Record<CriterionKey, string> = { E: "Energy (heating need, energy model)", F: "Façade condition", C: "Building characteristics" };
 /* Part status: red / yellow / green, checked for colour-blind readers (the old
    red and orange were almost the same). Yellow is light, so its letters are black. */
-const LEVEL_COLOR: Record<RecLevel, string> = { needed: "#b3261e", consider: "#f5b800", ok: "#1a8a6e", unknown: "#808080" };
-const levelText = (bg: string) => (bg === LEVEL_COLOR.consider ? "#000" : "#fff");
-const COMP_SHORT: Record<string, string> = { Walls: "W", Windows: "Wi", Roof: "R", Floor: "F", "Heating system": "H" };
+/** Part verdicts in plain Windows style (2026-12-15, user: the coloured chips were not "Windows 80s"):
+ *  grey raised box; bold = renovation needed, normal = worth considering, grey = OK, grey italic = no data. */
+const LEVEL_STYLE: Record<RecLevel, CSSProperties> = {
+  needed: { fontWeight: "bold" }, consider: {}, ok: { color: "#707070" }, unknown: { color: "#909090", fontStyle: "italic" },
+};
+const COMP_SHORT: Record<string, string> = { Walls: "W", Windows: "Wi", Roof: "R", Floor: "F" };
 
 /** Filters for the table in "Buildings & data": they only HIDE rows; the list itself
     is the selection (src/mapSelection.ts). Saved, shared ("wizard-scope"). */
@@ -239,7 +242,6 @@ export default function Wizard({ win }: { win?: Win }) {
   const hvacVer = useHvacVersion();
   const heatPrice = hvacPrice("district_heating"), elPrice = hvacPrice("electricity");
   const setHeatPrice = (v: number) => setCarrier("prices", "district_heating", v);
-  const setElPrice = (v: number) => setCarrier("prices", "electricity", v);
   type ChoiceKey = MeasureComponent | "Heating";
   /* Scenarios (2026-12-10): the open one is what the whole Wizard shows and edits; Plan = none. */
   const scn = useScenarios();
@@ -264,6 +266,19 @@ export default function Wizard({ win }: { win?: Win }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [heatPrice, elPrice, hvacVer]);
   const measureRows = useMemo(() => ranked.filter(({ r }) => flagged.has(r.id)).map(({ r }) => r), [ranked, flagged]);
+  /** Flagged buildings that are no longer on the list (e.g. re-cut into entrances): the steps skip them, so say so. */
+  const flaggedOffList = useMemo(() => {
+    const on = new Set(measureRows.map((r) => r.id));
+    return rows.filter((r) => flagged.has(r.id) && !on.has(r.id));
+  }, [rows, flagged, measureRows]);
+  const offListNote = flaggedOffList.length > 0 && (
+    <div className="small" style={{ color: "#a00000", margin: "4px 0" }}>
+      {t("Flagged but not on the list, so the steps leave it out:")}{" "}
+      {flaggedOffList.map((r, i) => <span key={r.id}>{i > 0 && "; "}<b>{r.b.addr ?? r.id}</b></span>)}{" "}
+      <button className="btn mini" onClick={() => addSelected(flaggedOffList.flatMap((r) => r.ids))}>{t("Add to the list")}</button>{" "}
+      <button className="btn mini" onClick={() => saveFlags(new Set([...flagged].filter((id) => !flaggedOffList.some((r) => r.id === id))))}>{t("Remove the flag")}</button>
+    </div>
+  );
   /* Measures step (2026-12-14): the building list + the Measures designer embedded for the chosen
      building; the "Table" and "Compare" views were removed (user: too much). */
   const [designId, setDesignId] = useState<string | null>(() => sessionStorage.getItem("poseidon-design-building"));
@@ -314,7 +329,7 @@ export default function Wizard({ win }: { win?: Win }) {
   });
   const packageOf = (rowId: string): Package => ({
     envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, chosen(rowId, c)]).filter(([, v]) => v)) as Envelope,
-    heating: chosen(rowId, "Heating") || BASE_SYSTEM,
+    heating: BASE_SYSTEM,   // district heating only (2026-12-15); a heat pump saved earlier is ignored
   });
 
   /* Building models for the analysis (RC baseline, areas, U today). */
@@ -498,7 +513,6 @@ export default function Wizard({ win }: { win?: Win }) {
       { id: "yours", label: "Your plan (Measures step)", byRow: from(packageOf) },
       { id: "suggested", label: "Catalogue suggestion (meets the building regulations), keep district heating", byRow: from((id) => ({
           envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, bbrSuggested(id, c)]).filter(([, v]) => v)) as Envelope, heating: BASE_SYSTEM })) },
-      { id: "hp", label: "Ground-source heat pump only, no envelope work", byRow: from(() => ({ envelope: {}, heating: "gshp" })) },
       { id: "lcc", label: "Optimiser: lowest life-cycle cost", byRow: front("lcc") },
       { id: "carbon", label: "Optimiser: lowest life-cycle carbon", byRow: front("carbon") },
       { id: "goal", label: "Optimiser: cheapest that meets the climate goal", byRow: front("goal") },
@@ -513,18 +527,20 @@ export default function Wizard({ win }: { win?: Win }) {
     if (valid.length < 2) return null;
     const rows = valid.map((s) => {
       let invest = 0, life = 0, carbon = 0, meet = 0;
-      const benefits = PRICE_SCENARIOS.map(() => 0);
+      const benefits = FUTURES.map(() => 0);
       for (const [id, pkg] of Object.entries(s.byRow!)) {
         const bm = models.get(id)!;
         const e0 = evaluate(bm, pkg, prices);
         invest += e0.invest; life += e0.invest + e0.replacementsPV + e0.omYr * af; carbon += e0.lifeCarbonKg;
         if (climateCheck(bm, e0).meets) meet++;
-        PRICE_SCENARIOS.forEach((sc, k) => {
-          const p = scaled(prices, sc.mult);
-          benefits[k]! += (baselineEval(bm, p).opCostYr - evaluate(bm, pkg, p).opCostYr) * af;
+        FUTURES.forEach((f, k) => {
+          const p = scaled(prices, f.price.mult), bf = withClimate(bm, f.climate.heatMult);
+          benefits[k]! += (baselineEval(bf, p).opCostYr - evaluate(bf, pkg, p).opCostYr) * af;
         });
       }
-      return { id: s.id, label: s.label, isBaseline: s.isBaseline, invest, carbonT: carbon / 1000, meet, n: Object.keys(s.byRow!).length,
+      const n = Object.keys(s.byRow!).length;
+      // the climate goal is a requirement: only plans where every building meets it can be picked
+      return { id: s.id, label: s.label, isBaseline: s.isBaseline, invest, carbonT: carbon / 1000, meet, n, eligible: !s.isBaseline && meet === n,
         benefits: benefits.map((b) => b - life) };
     });
     const rm = regretMatrix(rows, alpha);
@@ -533,7 +549,10 @@ export default function Wizard({ win }: { win?: Win }) {
   }, [strategies, models, prices, alpha]);
 
   const fmtN = (v: number, d = 0) => new Intl.NumberFormat(locale(), { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
-  const sekShort = (v: number) => (v >= 1e6 ? `${fmtN(v / 1e6, 1)} MSEK` : v >= 1e4 ? `${fmtN(v / 1e3)} kSEK` : `${fmtN(v)} SEK`);
+  const sekShort = (v: number) => {
+    const a = Math.abs(v), s = a >= 1e6 ? `${fmtN(a / 1e6, 1)} MSEK` : a >= 1e4 ? `${fmtN(a / 1e3)} kSEK` : `${fmtN(a)} SEK`;
+    return v < 0 && s !== "0 SEK" ? `−${s}` : s;
+  };
 
   /* ── staged plan: the measures of every flagged building, timed within a budget ──
      Milestones (climate goals by a year) come first, then as much of the plan as
@@ -555,10 +574,15 @@ export default function Wizard({ win }: { win?: Win }) {
     { id: "epbd2035", year: 2035, kind: "portfolio", value: 20, enabled: false },
     { id: "zeb2050", year: 2050, kind: "building", value: null, enabled: false },
   ];
-  type StageState = StageSettings & { urgentFirst: boolean; milestones: Milestone[]; done: Record<string, number>; scenario: string };
+  type StageState = StageSettings & { urgentFirst: boolean; milestones: Milestone[]; done: Record<string, number>; scenario: string; v?: number;
+    /** measures the user dragged to a year themselves: item id → calendar year (the optimiser plans the rest around them) */
+    fixed?: Record<string, number> };
+  // Default (2026-12-15, user): stage the measures over the years left before Gothenburg's 2030 goal
+  // (from next year to 2029), so the plan is done in time; the user can change it.
+  const START = new Date().getFullYear() + 1;
   const DEFAULT_STAGE: StageState = {
-    startYear: new Date().getFullYear() + 1, years: 10, budget: 20_000_000, carbonPriceSekT: 0, costGrowthPct: 0,
-    maxBuildingsPerYear: null, urgentFirst: true, milestones: DEFAULT_MILESTONES, done: {}, scenario: "base",
+    startYear: START, years: Math.max(1, 2030 - START), budget: 20_000_000, carbonPriceSekT: 0, costGrowthPct: 0,
+    maxBuildingsPerYear: null, urgentFirst: true, milestones: DEFAULT_MILESTONES, done: {}, scenario: "base", v: 3, fixed: {},
   };
   const [stage, setStage] = useState<StageState>(DEFAULT_STAGE);
   useEffect(() => {
@@ -569,7 +593,15 @@ export default function Wizard({ win }: { win?: Win }) {
         const sv = (v.milestones ?? []).find((m) => m.id === d.id);
         return !sv ? d : sv.kind === d.kind ? { ...d, ...sv } : { ...d, enabled: sv.enabled, year: sv.year };
       });
-      setStage({ ...DEFAULT_STAGE, ...v, milestones: ms, done: v.done ?? {} });
+      // settings saved before v2 still carry the old 10-year default: move them to "until 2030"
+      const period = (v.v ?? 1) < 2 ? { startYear: DEFAULT_STAGE.startYear, years: DEFAULT_STAGE.years } : {};
+      // The "year done → re-plan" button was removed (2026-12-15, user: it is early 2027, nothing is built yet).
+      // Settings it touched (steps marked done, start year/years/budget moved on) go back to the defaults.
+      const undone = (v.v ?? 1) < 3 && Object.keys(v.done ?? {}).length
+        ? { startYear: DEFAULT_STAGE.startYear, years: DEFAULT_STAGE.years, budget: DEFAULT_STAGE.budget } : {};
+      const next = { ...DEFAULT_STAGE, ...v, ...period, ...undone, v: 3, milestones: ms, done: {} };
+      setStage(next);
+      if ((v.v ?? 1) < 3) void putSetting("staged-settings", next).catch(() => {});
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -577,17 +609,31 @@ export default function Wizard({ win }: { win?: Win }) {
   const setMilestone = (id: string, p: Partial<Milestone>) => updateStage({ milestones: stage.milestones.map((m) => (m.id === id ? { ...m, ...p } : m)) });
 
   /** The plan's steps, priced at one set of energy prices. */
+  /* A flagged building with no saved measures is staged with the default suggestion - the
+     cheapest package (life-cycle cost) that meets the climate goal - so every building gets a
+     timeline (2026-12-15). Marked "suggested" until measures are saved in the Measures step. */
+  const stagedDefaults = useMemo(() => {
+    const out: Record<string, Package> = {};
+    for (const m of measureTable) {
+      if (Object.keys(m.pkg.envelope).length) continue;
+      const bm = models.get(m.r.id);
+      const best = bm ? bestPackage(bm, prices, "lcc", true) : null;
+      if (best) out[m.r.id] = best.pkg;
+    }
+    return out;
+  }, [measureTable, models, prices]);
   const buildStages = (p: Prices) => measureTable.flatMap((m) => {
     const bm = models.get(m.r.id);
     if (!bm) return [];
     const rec = recs.get(m.r.id) ?? {};
     const urgent = new Set(Object.entries(rec).filter(([, v]) => v.level === "needed").map(([k]) => k));
-    const sb = stageItems(bm, m.pkg, p, m.after, urgent);
+    const dflt = stagedDefaults[m.r.id];
+    const sb = stageItems(bm, dflt ?? m.pkg, p, dflt ? null : m.after, urgent);
     return sb.items.length ? [sb] : [];
   });
   const scenarioStages = useMemo(() => Object.fromEntries(PRICE_SCENARIOS.map((sc) => [sc.key, buildStages(scaled(prices, sc.mult))])) as Record<string, StageBuilding[]>,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [measureTable, models, prices, recs]);
+    [measureTable, models, prices, recs, stagedDefaults]);
   const stageBuildings = scenarioStages.base ?? [];
   const isDone = (id: string) => stage.done[id] != null;
 
@@ -642,6 +688,9 @@ export default function Wizard({ win }: { win?: Win }) {
         const wall = b.items.find((i) => i.part === "Walls"), win = b.items.find((i) => i.part === "Windows");
         if (wall && win) after.push([wall.id, win.id]);
       }
+      // the user's placements, as plan-year indexes (a placement outside the current period is ignored)
+      const fixedNow = Object.fromEntries(Object.entries(stage.fixed ?? {})
+        .map(([id, yr]) => [id, yr - stage.startYear] as const).filter(([, y]) => y >= 0 && y < stage.years));
       const solveFor = async (key: string): Promise<[string, PlanResult]> => {
         const items = scenarioStages[key]!.flatMap((b) => b.items.filter((it) => !isDone(it.id)).map((it) => ({
           id: it.id, building: b.id, cost0: it.cost,
@@ -653,9 +702,11 @@ export default function Wizard({ win }: { win?: Win }) {
         const open = after.filter(([a, b]) => !isDone(a) && !isDone(b));
         const r = await fetch("/api/poseidon/staged-plan", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ years: stage.years, budget: stage.budget, items, after: open, max_buildings_per_year: stage.maxBuildingsPerYear || null,
-            milestones: milestonePlan.rows }) });
+            milestones: milestonePlan.rows, fixed: fixedNow }) });
         const j = await r.json();
-        if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : `HTTP ${r.status}`);
+        if (!r.ok) throw new Error(j.detail === "moved_measures_do_not_fit"
+          ? t("Your moves do not fit: by then not enough budget has been released, or windows were placed before the walls. Move something back or raise the budget.")
+          : typeof j.detail === "string" ? j.detail : `HTTP ${r.status}`);
         return [key, j];
       };
       try {
@@ -719,16 +770,6 @@ export default function Wizard({ win }: { win?: Win }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plans, scenarioStages, stage, alpha]);
 
-  /** Rolling horizon: the first plan year's steps are recorded as done, the plan moves on a year. */
-  function advanceYear() {
-    if (!plan) return;
-    const first = stageBuildings.flatMap((b) => b.items).filter((i) => !isDone(i.id) && plan.schedule[i.id] === 0);
-    const spent = first.reduce((s, i) => s + i.cost, 0);
-    updateStage({
-      done: { ...stage.done, ...Object.fromEntries(first.map((i) => [i.id, stage.startYear])) },
-      startYear: stage.startYear + 1, years: Math.max(1, stage.years - 1), budget: Math.max(0, stage.budget - spent),
-    });
-  }
 
   /* ── report ─────────────────────────────────────────────────────────────── */
   const [reportTitle, setReportTitle] = useState(() => `${t("Renovation priorities")} ${new Date().toISOString().slice(0, 10)}`);
@@ -752,7 +793,7 @@ export default function Wizard({ win }: { win?: Win }) {
         `${t(C_LABEL.E)}: ${t("How much heat the building needs per m² a year, from the energy model (EPSM). {lo} kWh or less gives 0 points, {hi} or more gives 100.", { lo: E_LO, hi: E_HI })}`,
         `${t(C_LABEL.F)}: ${t("Damage found on façade photos. Cracks and bulging count most; damage only the AI model saw counts half. Buildings without photos are ranked without this criterion.")}`,
         `${t(C_LABEL.C)}: ${t("Older and bigger buildings get more points (age 60 %, size 40 %).")}`,
-        t("Parts (walls, windows, roof, floor, heating) are judged on age against typical service lives (IVL Swedish Environmental Research Institute), façade defects and U-value against the renovation requirement in the Swedish building regulations."),
+        t("Parts (walls, windows, roof, floor) are judged on age against typical service lives (IVL Swedish Environmental Research Institute), façade defects and U-value against the renovation requirement in the Swedish building regulations."),
       ],
       ranking: rankRows.map(({ p, r, i }) => ({
         rank: i + 1, address: r.b.addr ?? r.id, area: r.b.area ?? null, year: r.b.year ?? null, eclass: r.b.eclass ?? null,
@@ -772,14 +813,13 @@ export default function Wizard({ win }: { win?: Win }) {
       })),
       totals: measureTable.some((m) => m.parts.length) ? measureTotals : null,
       heatPriceSEK: heatPrice,
-      elPriceSEK: elPrice,
       studyPeriodYr: ASSUMPTIONS.studyPeriodYr.value,
       climate: {
         goal: "Gothenburg's climate goal", basis: "Each building's primary energy number of heating and hot water (weighted by energy source) cut by at least 30 % from today - the city's −30 % primary energy goal for 2030.",
         source: ASSUMPTIONS.cityCutPct.source, cutPct: ASSUMPTIONS.cityCutPct.value, stockPet: stockClimate.pet, stockTarget: stockClimate.target, stockN: stockClimate.n,
       },
       decision: decision ? {
-        scenarios: PRICE_SCENARIOS.map((s) => s.label),
+        scenarios: FUTURES.map((f) => `${t(f.price.label)}, ${t(f.climate.label)}`),
         rows: decision.rows.map((r) => ({ label: r.label, invest: r.invest, carbonT: r.carbonT, meet: r.meet, n: r.n, benefits: r.benefits,
           maxRegret: r.maxRegret, hurwicz: r.hurwicz, range: r.range, isBaseline: r.isBaseline })),
         picks: Object.fromEntries(Object.entries(decision.picks).map(([k, id]) => [k, decision.rows.find((r) => r.id === id)?.label ?? null])) as
@@ -803,10 +843,10 @@ export default function Wizard({ win }: { win?: Win }) {
       } : undefined,
       assumptions: [
         `${t("Study period")} ${ASSUMPTIONS.studyPeriodYr.value} ${t("years")}, ${t("discount rate")} ${ASSUMPTIONS.discountRate.value * 100} % — ${ASSUMPTIONS.discountRate.source}`,
-        `${t("District heating")} ${heatPrice} SEK/kWh, ${t("electricity")} ${elPrice} SEK/kWh; CO₂e ${CARBON.district_heating} / ${CARBON.electricity} kg/kWh — planner hvacSystems.ts (Göteborg Energi Miljövärden 2025; Swedish production mix)`,
+        `${t("District heating")} ${heatPrice} SEK/kWh; CO₂e ${CARBON.district_heating} kg/kWh — planner hvacSystems.ts (Göteborg Energi Miljövärden 2025)`,
+        t("Heating: every building stays on district heating; no heat pumps or other systems are considered."),
         `${t("Heating degree-days")} ${ASSUMPTIONS.degreeDays.value} — ${ASSUMPTIONS.degreeDays.source}`,
         `PET ${t("weighting factors")}: ${t("district heating")} 0.7, ${t("electricity")} 1.8, ${t("biomass")} 0.6 — ${ASSUMPTIONS.petWeights.source}`,
-        t("Heating systems: seasonal efficiency, installation cost per kW, O&M and service life from the main planner's catalogue (provisional values flagged there); heat pumps sized on the heat demand after the envelope measures ({h} full-load hours).", { h: ASSUMPTIONS.eflh.value }),
         t("Embodied carbon: Wikells Sektionsdata kg CO₂e per item (producing the materials, weight × typical factor), plus replacements within the study period, using typical service lives (IVL Swedish Environmental Research Institute)."),
       ],
       notes: [
@@ -856,7 +896,7 @@ export default function Wizard({ win }: { win?: Win }) {
             </button>
           ))}
           <div className="small" style={{ marginTop: 12, opacity: 0.9 }}>
-            {t(scoped.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: scoped.length })}<br />{stats.fac} {t("façades inspected")}<br />{flagged.size} {t("flagged")}
+            {t(scoped.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: scoped.length })}<br />{stats.fac} {t("façades inspected")}<br />{measureRows.length} {t("flagged")}
             <br /><span title={t("The scenario the Wizard shows and edits - change it in the Measures step")}>{t("Scenario:")} <b>{scen ? scen.name : t("Plan")}</b></span>
           </div>
           <div style={{ marginTop: "auto", alignSelf: "center" }}><PixelIcon name="wizard" size={64} /></div>
@@ -960,6 +1000,7 @@ export default function Wizard({ win }: { win?: Win }) {
                 <button className="btn" disabled={!flagged.size} onClick={() => saveFlags(new Set())}>{t("Clear flags")}</button>
                 <button className="btn" onClick={() => openApp(wm, "stocktable")}>{t("Open Building Table")}</button>
               </div>
+              {offListNote}
               <PartsLegend />
               <div className="small muted">
                 {t("Ranked by energy need {e}%, façade condition {f}% and building characteristics {c}%. Buildings without a façade inspection are ranked on the other two.",
@@ -995,10 +1036,8 @@ export default function Wizard({ win }: { win?: Win }) {
                 <label title={t("District heating price (Göteborg Energi 2024–25 by default) — enter Poseidon's own tariff.")}>{t("District heating (SEK/kWh):")}</label>
                 <input className="field" style={{ width: 58 }} type="number" step={0.05} value={heatPrice}
                   onChange={(e) => setHeatPrice(Number(e.target.value))} />
-                <label title={t("Retail electricity price, SE3 (spot + grid + tax + VAT) — used for heat pumps.")}>{t("Electricity:")}</label>
-                <input className="field" style={{ width: 58 }} type="number" step={0.05} value={elPrice}
-                  onChange={(e) => setElPrice(Number(e.target.value))} />
               </div>
+              {offListNote}
               {/* ── scenario bar: what everything below shows and edits ── */}
               <div className="row scenario-bar" style={{ flexWrap: "wrap", gap: 6, padding: "4px 6px", background: scen ? "#fff8d6" : undefined, border: "1px solid var(--shadow, #808080)" }}>
                 <b>{t("Scenario:")}</b>
@@ -1150,18 +1189,9 @@ export default function Wizard({ win }: { win?: Win }) {
 
           {!loading && cur === "goal" && (
             <>
-              <fieldset className="group" style={{ marginTop: 0 }}>
-                <legend>{t("Gothenburg's climate goal")}</legend>
-                <div>{t("Each building's primary energy number of heating and hot water (weighted by energy source) cut by at least {c} % from what it uses today - the city's −{c} % primary energy goal for 2030, applied building by building.", { c: ASSUMPTIONS.cityCutPct.value })}</div>
-                <div className="small muted">{ASSUMPTIONS.cityCutPct.source}. {t("Primary energy here excludes property electricity; as the goal is a cut from today, that affects both sides alike.")}</div>
-                <div className="row" style={{ gap: 18, marginTop: 4, flexWrap: "wrap" }}>
-                  <span>{t("Buildings in scope today")}: <b>{stockClimate.pet == null ? "–" : fmtN(stockClimate.pet)}</b> kWh/m² {t("on average")} · {t("the goal means about {g} kWh/m² on average", { g: stockClimate.target == null ? "–" : fmtN(stockClimate.target) })}</span>
-                  {measureTable.length > 0 && <span>{t("Flagged buildings with your plan")}: <b>{measureTotals.meetGoal} / {measureTable.length}</b> {t("meet the goal")}</span>}
-                </div>
-              </fieldset>
               <fieldset className="group grow" style={{ marginTop: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
-                <legend>{t("Which plan holds up if energy prices change? (minimax regret)")}</legend>
-                <div className="small">{t("Each plan is applied to all flagged buildings. Net benefit = energy bills saved over {n} years minus investment, replacements and upkeep (present value), in each price future. Regret = how much worse a plan is than the best plan for that future; minimax regret picks the plan whose worst regret is smallest. Doing nothing is shown for reference only.", { n: ASSUMPTIONS.studyPeriodYr.value })}</div>
+                <legend>{t("Which plan holds up if energy prices change and the climate gets warmer? (minimax regret)")}</legend>
+                <div className="small">{t("Each plan is applied to all flagged buildings. Net benefit = energy bills saved over {n} years minus investment, replacements and upkeep (present value), in each future: three district-heating price futures in three climates. A warmer climate means less heating, so every measure saves less. Regret = how much worse a plan is than the best plan for that future; minimax regret picks the plan whose worst regret is smallest. Only plans where every building meets the climate goal can be picked; the others are greyed out. Doing nothing is shown for reference only.", { n: ASSUMPTIONS.studyPeriodYr.value })}</div>
                 <div className="row" style={{ margin: "4px 0", flexWrap: "wrap" }}>
                   <button className="btn mini" style={{ padding: "0 6px" }} aria-expanded={showAdvanced} onClick={() => setShowAdvanced((v) => !v)}>
                     {showAdvanced ? "▾" : "▸"} {t("Advanced settings")}</button>
@@ -1177,24 +1207,30 @@ export default function Wizard({ win }: { win?: Win }) {
                   : !decision ? <div className="muted">{t("Waiting for the energy model results of the flagged buildings…")}</div> : (
                   <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
                     <table className="list sheet wrap-head">
-                      <thead><tr>
-                        <th>{t("Plan")}</th><th className="num">{t("Investment")}</th><th className="num" title={t("Life-cycle carbon over {n} years: embodied + operational", { n: ASSUMPTIONS.studyPeriodYr.value })}>{t("t CO₂e ({n} yr)", { n: ASSUMPTIONS.studyPeriodYr.value })}</th><th className="num">{t("Climate goal")}</th>
-                        {PRICE_SCENARIOS.map((s) => <th key={s.key} className="num">{t(s.label)}</th>)}
-                        <th className="num">{t("Max regret")}</th>{showAdvanced && <th className="num">{t("Hurwicz rule")}</th>}<th />
-                      </tr></thead>
+                      <thead>
+                        <tr>
+                          <th rowSpan={2}>{t("Plan")}</th><th rowSpan={2} className="num">{t("Investment")}</th><th rowSpan={2} className="num" title={t("Life-cycle carbon over {n} years: embodied + operational", { n: ASSUMPTIONS.studyPeriodYr.value })}>{t("t CO₂e ({n} yr)", { n: ASSUMPTIONS.studyPeriodYr.value })}</th>
+                          <th rowSpan={2} className="num" title={t("Buildings whose primary energy is cut by at least {c} % from today (today's climate)", { c: ASSUMPTIONS.cityCutPct.value })}>{t("Climate goal")}</th>
+                          {CLIMATE_FUTURES.map((c) => <th key={c.key} colSpan={PRICE_SCENARIOS.length} style={{ textAlign: "center", borderLeft: "2px solid #808080" }}
+                            title={c.heatMult === 1 ? undefined : t("Heating demand {p} % compared with today", { p: Math.round((c.heatMult - 1) * 100) })}>{t(c.label)} · {t("net benefit, MSEK")}</th>)}
+                          <th rowSpan={2} className="num">{t("Max regret")}</th>{showAdvanced && <th rowSpan={2} className="num">{t("Hurwicz rule")}</th>}<th rowSpan={2} />
+                        </tr>
+                        <tr>{FUTURES.map((f, k) => <th key={f.key} className="num" style={k % PRICE_SCENARIOS.length === 0 ? { borderLeft: "2px solid #808080" } : undefined}>{t(f.price.label)}</th>)}</tr>
+                      </thead>
                       <tbody>
                         {decision.rows.map((r) => {
                           const strat = strategies.find((s) => s.id === r.id);
                           const tags = [decision.picks.minimaxRegret === r.id && t("★ minimax regret"), showAdvanced && decision.picks.hurwicz === r.id && t("best Hurwicz"),
                             decision.picks.mostRobust === r.id && t("smallest range")].filter(Boolean).join(" · ");
                           return (
-                            <tr key={r.id} style={decision.picks.minimaxRegret === r.id ? { background: "#fff6c8" } : r.isBaseline ? { color: "#666" } : undefined}>
-                              <td>{t(r.label)}{tags && <div className="small" style={{ color: "#00505a" }}>{tags}</div>}</td>
+                            <tr key={r.id} style={decision.picks.minimaxRegret === r.id ? { background: "#fff6c8" } : r.isBaseline || !r.eligible ? { color: "#808080" } : undefined}>
+                              <td style={{ whiteSpace: "normal", minWidth: 160, maxWidth: 230 }}>{t(r.label)}{tags && <div className="small" style={{ color: "#00505a" }}>{tags}</div>}
+                                {!r.isBaseline && !r.eligible && <div className="small">{t("Not every building meets the climate goal - not picked")}</div>}</td>
                               <td className="num">{sekShort(r.invest)}</td>
                               <td className="num">{fmtN(r.carbonT)}</td>
-                              <td className="num">{r.meet} / {r.n}</td>
-                              {r.benefits.map((b, k) => <td key={k} className="num" style={{ color: b < 0 ? "#a00000" : undefined }}>{sekShort(b)}</td>)}
-                              <td className="num"><b>{r.isBaseline ? "–" : sekShort(r.maxRegret)}</b></td>
+                              <td className="num" style={{ fontWeight: "bold", color: r.isBaseline ? undefined : r.meet === r.n ? "var(--good)" : "#a00000" }}>{r.meet} / {r.n}</td>
+                              {r.benefits.map((b, k) => <td key={k} className="num" title={sekShort(b)} style={{ color: b <= -5e4 ? "#a00000" : undefined, ...(k % PRICE_SCENARIOS.length === 0 ? { borderLeft: "2px solid #808080" } : {}) }}>{b <= -5e4 ? "−" : ""}{fmtN(Math.abs(b) / 1e6, 1)}</td>)}
+                              <td className="num"><b>{r.isBaseline || !r.eligible ? "–" : sekShort(r.maxRegret)}</b></td>
                               {showAdvanced && <td className="num">{r.isBaseline ? "–" : sekShort(r.hurwicz)}</td>}
                               <td>{!r.isBaseline && r.id !== "yours" && strat?.byRow &&
                                 <button className="btn mini" onClick={() => applyPackages(strat.byRow!)} title={t("Make this plan your plan in the Measures step")}>{t("Use plan")}</button>}</td>
@@ -1205,7 +1241,8 @@ export default function Wizard({ win }: { win?: Win }) {
                     </table>
                   </div>
                 )}
-                <div className="small muted">{t("All plans here use the degree-day estimate anchored on each building's energy-model result, so they compare like with like. Price futures: today's prices ×0.5, ×1, ×2, and electricity ×2 with district heating unchanged.")}</div>
+                {decision && !decision.picks.minimaxRegret && <div style={{ color: "#a00000" }}>{t("No plan meets the climate goal on every flagged building, so none is picked. Use the Measures step to reach the goal first.")}</div>}
+                <div className="small muted">{t("All plans here use the degree-day estimate anchored on each building's energy-model result, so they compare like with like. Price futures: today's prices ×0.5, ×1, and ×2 on the district-heating price.")} {t("Climate futures: heating demand −3 % at +1.5 °C and −7 % at +2 °C global warming.")} {CLIMATE_SOURCE}.</div>
               </fieldset>
             </>
           )}
@@ -1231,7 +1268,7 @@ export default function Wizard({ win }: { win?: Win }) {
                   <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={stage.urgentFirst} onChange={(e) => updateStage({ urgentFirst: e.target.checked })} />{t("Parts past their service life first")}</label>
                 </div>
                 <div className="small muted" style={{ marginTop: 4 }}>
-                  {t("The measures are the ones in your plan (Measures step). Rules: the budget is released evenly over the years and unspent money carries over; a heating-system change comes only after that building's envelope measures (so a heat pump is sized for the final building); windows with or after the walls. The optimiser first fits as much of the plan as the budget allows, then picks the timing that saves the most money over {n} years (plus CO₂ at your CO₂ price).", { n: ASSUMPTIONS.studyPeriodYr.value })}
+                  {t("The measures are the ones in your plan (Measures step). Rules: the budget is released evenly over the years and unspent money carries over; windows with or after the walls. The optimiser first fits as much of the plan as the budget allows, then picks the timing that saves the most money over {n} years (plus CO₂ at your CO₂ price).", { n: ASSUMPTIONS.studyPeriodYr.value })}
                 </div>
               </fieldset>
               <fieldset className="group" style={{ marginTop: 0 }}>
@@ -1280,16 +1317,60 @@ export default function Wizard({ win }: { win?: Win }) {
                       {unscheduled.map((i) => `${i.address}: ${t(i.part === "Heating" ? "Heating system" : i.part)}`).join(" · ")}
                     </div>
                   )}
-                  <div className="row" style={{ flexWrap: "wrap" }}>
-                    <span className="small">{doneItems.length
-                      ? <>{t("Already done (kept fixed)")}: {doneItems.map((i) => `${i.address}: ${t(i.part === "Heating" ? "Heating system" : i.part)} (${stage.done[i.id]})`).join(" · ")}</>
-                      : t("Nothing recorded as done yet.")}</span>
-                    <span className="grow" />
-                    <button className="btn" disabled={!plan || planBusy} onClick={advanceYear}
-                      title={t("Record the steps planned for {y} as done, move the plan on one year (budget reduced by what was spent) and re-optimise the rest", { y: stage.startYear })}>
-                      {t("{y} done → re-plan from {n}", { y: stage.startYear, n: stage.startYear + 1 })}</button>
-                    <button className="btn" disabled={!doneItems.length} onClick={() => updateStage({ done: {} })}>{t("Clear done steps")}</button>
-                  </div>
+                  {plan && (
+                    <fieldset className="group" style={{ marginTop: 0 }}>
+                      <legend>{t("Timeline per building")}</legend>
+                      <div className="row small" style={{ margin: "0 0 4px" }}>
+                        <span><b>{t("Key")}:</b> <span style={{ display: "inline-block", width: 7, height: 7, transform: "rotate(45deg)", border: "2px solid #000", background: "#000", margin: "0 3px 1px 2px" }} /> {t("work that year")} · <span style={{ display: "inline-block", width: 7, height: 7, transform: "rotate(45deg)", border: "2px solid #000", background: "#fff", margin: "0 3px 1px 2px" }} /> {t("includes a part past its service life")} · <b>{t("bold")}</b> = {t("past its service life")} · <span style={{ borderBottom: "2px solid #000" }}>{t("underlined")}</span> = {t("placed by you")}</span>
+                        <span className="muted" style={{ marginLeft: 12 }}>{t("Drag a part to another year in its row to place it yourself; the optimiser then plans the rest around it.")}</span>
+                        <span className="grow" />
+                        {Object.keys(stage.fixed ?? {}).length > 0 && (
+                          <button className="btn mini" onClick={() => updateStage({ fixed: {} })}>{t("Undo my moves ({n})", { n: Object.keys(stage.fixed ?? {}).length })}</button>
+                        )}
+                      </div>
+                      {offListNote}
+                      <TimelineChart
+                        startYear={stage.startYear} years={stage.years} goalPct={ASSUMPTIONS.cityCutPct.value} fmtN={fmtN} sekShort={sekShort}
+                        fixed={stage.fixed ?? {}}
+                        onMove={(id, y) => updateStage({ fixed: { ...(stage.fixed ?? {}), [id]: stage.startYear + y } })}
+                        rows={stageBuildings.map((b) => {
+                          const pet0 = b.base.petKwhM2 * b.areaM2;
+                          // primary energy cut once the measures scheduled up to and including year y are in place
+                          const cutAfter = (y: number) => {
+                            const saved = b.items.reduce((s2, i) => { const at = plan.schedule[i.id]; return at != null && at <= y ? s2 + i.savePetKwh : s2; }, 0);
+                            return pet0 > 0 ? (saved / pet0) * 100 : 0;
+                          };
+                          return {
+                            id: b.id, name: b.address, suggested: !!stagedDefaults[b.id], pet0,
+                            cost: b.items.filter((i) => plan.schedule[i.id] != null).reduce((s2, i) => s2 + i.cost, 0),
+                            end: cutAfter(stage.years - 1),
+                            years: Array.from({ length: stage.years }, (_, y) => {
+                              const items = b.items.filter((i) => plan.schedule[i.id] === y);
+                              return { items, cut: cutAfter(y), gain: cutAfter(y) - (y > 0 ? cutAfter(y - 1) : 0),
+                                cost: items.reduce((s2, i) => s2 + i.cost, 0), savedPet: items.reduce((s2, i) => s2 + i.savePetKwh, 0) };
+                            }),
+                          };
+                        })} />
+                      <div className="small muted">{t("One row per building, one diamond per year with work: the parts done that year, the investment, that year's improvement and the building's total primary energy cut from today. Hover a part for the measure and its price. Gothenburg's goal is −{c} % by 2030.", { c: ASSUMPTIONS.cityCutPct.value })}</div>
+                      {(() => {
+                        const inPlan = new Set(stageBuildings.map((b) => b.id));
+                        const out = measureTable.filter((m) => !inPlan.has(m.r.id));
+                        if (!out.length) return null;
+                        return (
+                          <div className="small" style={{ marginTop: 6, color: "#a00000" }}>
+                            {t("Not in the timeline:")}{" "}
+                            {out.map((m, i) => (
+                              <span key={m.r.id}>{i > 0 && "; "}<b>{m.r.b.addr ?? m.r.id}</b> — {
+                                !models.get(m.r.id) ? t("its energy model is not ready yet")
+                                : Object.keys(m.pkg.envelope).length ? t("its saved measures leave nothing to do")
+                                : t("no combination of measures reaches the climate goal; save measures for it in the Measures step")
+                              }</span>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                    </fieldset>
+                  )}
                   {stageRegret && (
                     <fieldset className="group" style={{ marginTop: 0 }}>
                       <legend>{t("Which timing holds up if energy prices change? (minimax regret)")}</legend>
@@ -1304,7 +1385,7 @@ export default function Wizard({ win }: { win?: Win }) {
                             <tr key={r.id} style={stageRegret.picks.minimaxRegret === r.id ? { background: "#fff6c8" } : undefined}>
                               <td>{t(r.label)}{stageRegret.picks.minimaxRegret === r.id && <span className="small" style={{ color: "#00505a" }}> ★ {t("minimax regret")}</span>}
                                 {(stage.scenario === r.id || (!plans[stage.scenario] && r.id === "base")) && <b> ◄ {t("shown")}</b>}</td>
-                              {r.benefits.map((b, k) => <td key={k} className="num" style={{ color: b < 0 ? "#a00000" : undefined }}>{sekShort(b)}</td>)}
+                              {r.benefits.map((b, k) => <td key={k} className="num" title={sekShort(b)} style={{ color: b <= -5e4 ? "#a00000" : undefined, ...(k % PRICE_SCENARIOS.length === 0 ? { borderLeft: "2px solid #808080" } : {}) }}>{b <= -5e4 ? "−" : ""}{fmtN(Math.abs(b) / 1e6, 1)}</td>)}
                               <td className="num"><b>{sekShort(r.maxRegret)}</b></td>
                               <td><button className="btn mini" disabled={stage.scenario === r.id} onClick={() => updateStage({ scenario: r.id })}>{t("Show this plan")}</button></td>
                             </tr>
@@ -1314,7 +1395,6 @@ export default function Wizard({ win }: { win?: Win }) {
                       <div className="small muted">{t("The same measures and milestones, timed for each price future. Value = present value over {n} years of what remains to be done (bills saved minus investment and upkeep). Regret = how much less a timing gives than the best timing for the future that actually happens.", { n: ASSUMPTIONS.studyPeriodYr.value })}</div>
                     </fieldset>
                   )}
-                  {timeline && <StageChart rows={timeline} years={stage.years} />}
                   {timeline && plan && (
                     <div className="row grow" style={{ gap: 8, alignItems: "stretch", minHeight: 0 }}>
                       <div className="sunken-panel" style={{ padding: 0, minHeight: 0, flex: 3 }}>
@@ -1338,34 +1418,6 @@ export default function Wizard({ win }: { win?: Win }) {
                             ))}
                           </tbody>
                         </table>
-                      </div>
-                      <div className="sunken-panel" style={{ padding: 0, minHeight: 0, flex: 2 }}>
-                        <table className="list sheet">
-                          <thead><tr><th>{t("Building")}</th>{doneItems.length > 0 && <th title={t("Already done")}>{t("Done")}</th>}{Array.from({ length: stage.years }, (_, y) => <th key={y} style={{ textAlign: "center" }}>{String(stage.startYear + y).slice(2)}</th>)}</tr></thead>
-                          <tbody>
-                            {stageBuildings.map((b) => (
-                              <tr key={b.id}>
-                                <td>{b.address}</td>
-                                {doneItems.length > 0 && <td style={{ textAlign: "center", padding: "1px 2px" }}>
-                                  {b.items.filter((i) => isDone(i.id)).map((i) => (
-                                    <span key={i.id} className="part-chip" style={{ background: "#808080", cursor: "pointer" }}
-                                      title={`${t("Done in {y}", { y: stage.done[i.id] })} — ${t("click to undo")}`}
-                                      onClick={() => { const { [i.id]: _gone, ...rest } = stage.done; updateStage({ done: rest }); }}>{COMP_SHORT[i.part === "Heating" ? "Heating system" : i.part]}</span>
-                                  ))}
-                                </td>}
-                                {Array.from({ length: stage.years }, (_, y) => (
-                                  <td key={y} style={{ textAlign: "center", padding: "1px 2px" }}>
-                                    {b.items.filter((i) => plan.schedule[i.id] === y).map((i) => (
-                                      <span key={i.id} className="part-chip" style={{ background: i.urgent ? LEVEL_COLOR.needed : "#00707a" }}
-                                        title={`${t(i.part === "Heating" ? "Heating system" : i.part)}: ${i.label} · ${sekShort(i.cost)}`}>{COMP_SHORT[i.part === "Heating" ? "Heating system" : i.part]}</span>
-                                    ))}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                        <div className="small muted" style={{ padding: 4 }}>{t("Red = a part past its service life. Hover a chip for the measure and its price.")}</div>
                       </div>
                     </div>
                   )}
@@ -1437,49 +1489,6 @@ function MeasureSelect({ c, u0, value, onChange, width = 92 }: { c: MeasureCompo
   );
 }
 
-/* ── staged plan chart: spend per year (bars) vs budget released per year (dashed),
-   and CO₂ per year (line, right axis) ── */
-function StageChart({ rows, years }: { rows: ReturnType<typeof stageTimeline>; years: number }) {
-  const [, t] = useLang();
-  const W = 900, H = 150, L = 56, Rm = 50, Tm = 10, Bm = 22;
-  const iw = W - L - Rm, ih = H - Tm - Bm;
-  const plan = rows.slice(0, years);
-  const maxSpend = Math.max(1, ...plan.map((r) => r.spend), ...plan.map((r, i) => r.budgetCum - (i ? plan[i - 1]!.budgetCum : 0)));
-  const maxCo2 = Math.max(1, ...rows.map((r) => r.co2Kg / 1000));
-  const bw = iw / years;
-  const x = (i: number) => L + i * bw;
-  const ySpend = (v: number) => Tm + ih - (v / maxSpend) * ih;
-  const yCo2 = (v: number) => Tm + ih - (v / maxCo2) * ih;
-  const nf = (v: number) => new Intl.NumberFormat(locale(), { maximumFractionDigits: v >= 10 ? 0 : 1 }).format(v);
-  const perYear = plan.length ? plan[0]!.budgetCum : 0;
-  return (
-    <div className="sunken-panel" style={{ padding: 4, background: "#fff", flexShrink: 0, overflow: "visible" }}>
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: 150, display: "block" }} role="img" aria-label={t("Spend and CO₂ per year")}>
-        <line x1={L} y1={Tm + ih} x2={L + iw} y2={Tm + ih} stroke="#808080" />
-        <text x={4} y={Tm + 8} fontSize="10" fill="#00505a">MSEK</text>
-        <text x={4} y={Tm + 20} fontSize="10" fill="#00505a">{nf(maxSpend / 1e6)}</text>
-        <text x={W - Rm + 4} y={Tm + 8} fontSize="10" fill="#a00000">t CO₂</text>
-        <text x={W - Rm + 4} y={Tm + 20} fontSize="10" fill="#a00000">{nf(maxCo2)}</text>
-        {plan.map((r, i) => (
-          <g key={r.year}>
-            <rect x={x(i) + bw * 0.15} y={ySpend(r.spend)} width={bw * 0.7} height={Tm + ih - ySpend(r.spend)} fill="#00707a">
-              <title>{`${r.year}: ${nf(r.spend / 1e6)} MSEK`}</title>
-            </rect>
-            <text x={x(i) + bw / 2} y={H - 6} fontSize="10" textAnchor="middle">{r.year}</text>
-          </g>
-        ))}
-        <line x1={L} y1={ySpend(perYear)} x2={L + iw} y2={ySpend(perYear)} stroke="#00505a" strokeDasharray="5 4" />
-        <polyline fill="none" stroke="#a00000" strokeWidth={2}
-          points={rows.map((r, i) => `${L + Math.min(i, years) * bw},${yCo2(r.co2Kg / 1000)}`).join(" ")} />
-      </svg>
-      <div className="small" style={{ display: "flex", gap: 14, padding: "0 4px" }}>
-        <span><span style={{ display: "inline-block", width: 10, height: 10, background: "#00707a" }} /> {t("spend per year")}</span>
-        <span><span style={{ display: "inline-block", width: 14, borderTop: "2px dashed #00505a", verticalAlign: "middle" }} /> {t("budget released per year")}</span>
-        <span><span style={{ display: "inline-block", width: 14, borderTop: "2px solid #a00000", verticalAlign: "middle" }} /> {t("CO₂ per year (right axis)")}</span>
-      </div>
-    </div>
-  );
-}
 
 /* ── compare several packages for one building ──────────────────────────────── */
 interface Variant { id: string; name: string; pkg: Package }
@@ -1632,7 +1641,7 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
           <div className="sunken-panel" style={{ padding: 0, minHeight: 0, overflow: "auto" }}>
             <table className="list sheet wrap-head">
               <thead><tr>
-                <th>{t("Variant")}</th>{MEASURE_COMPONENTS.map((c) => <th key={c}>{t(c)}</th>)}<th>{t("Heating system")}</th>
+                <th>{t("Variant")}</th>{MEASURE_COMPONENTS.map((c) => <th key={c}>{t(c)}</th>)}
                 <th className="num">{t("Heat saved per year")}</th><th className="num">{t("Investment")}</th>
                 <th className="num">{t("Money saved vs doing nothing ({n} yr)", { n: ASSUMPTIONS.studyPeriodYr.value })}</th>
                 <th className="num">{t("CO₂ saved vs doing nothing (t, {n} yr)", { n: ASSUMPTIONS.studyPeriodYr.value })}</th>
@@ -1646,10 +1655,6 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
                       <td key={c}><MeasureSelect c={c} u0={bm.u0[c]} width={112} value={v.pkg.envelope[c] ?? ""}
                         onChange={(code) => patch(v.id, (x) => ({ ...x, pkg: { ...x.pkg, envelope: { ...x.pkg.envelope, [c]: code || undefined } } }))} /></td>
                     ))}
-                    <td><select className="field" style={{ width: 110, minHeight: 18 }} value={v.pkg.heating}
-                      onChange={(ev) => patch(v.id, (x) => ({ ...x, pkg: { ...x.pkg, heating: ev.target.value } }))}>
-                      {HEATING_SYSTEMS.map((s) => <option key={s.id} value={s.id}>{t(s.shortName)}{s.provisional ? " *" : ""}</option>)}
-                    </select></td>
                     <td className="num" title={typeof sim === "number" ? t("energy model") : t("Estimate until the energy model has run")}>
                       {sim === "busy" ? "…" : `${typeof sim === "number" ? "" : "≈"}${nf((bm.heat0 - e.heatKwh) / 1000, 1)} MWh`}
                       {sim === "error" && <span style={{ color: "#a00000" }}> !</span>}
@@ -1684,7 +1689,7 @@ function PartsLogicDialog({ onClose }: { onClose: () => void }) {
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);
-  const chip = (txt: string, color: string) => <span className="part-chip" style={{ background: color, color: levelText(color) }}>{txt}</span>;
+  const chip = (txt: string, level: RecLevel) => <span className="part-chip" style={LEVEL_STYLE[level]}>{txt}</span>;
   const lifeText = (c: string) => {
     const l = COMPONENT_LIFE[c];
     if (!l || l.minYears == null) return [t("more than 50 years"), t("50 years or older → worth considering (have it inspected)")];
@@ -1701,15 +1706,15 @@ function PartsLogicDialog({ onClose }: { onClose: () => void }) {
           <div className="title-btns"><button className="title-btn close" aria-label={t("Close")} onClick={onClose}>×</button></div>
         </div>
         <div style={{ padding: 10, overflow: "auto", lineHeight: 1.5 }}>
-          <p style={{ marginTop: 0 }}>{t("Each part of each building — walls, windows, roof, floor and heating system — gets its own verdict:")}{" "}
-            {chip("  ", LEVEL_COLOR.needed)} {t("renovation needed")} · {chip("  ", LEVEL_COLOR.consider)} {t("worth considering")} · {chip("  ", LEVEL_COLOR.ok)} {t("OK")} · {chip("  ", LEVEL_COLOR.unknown)} {t("no data")}.{" "}
+          <p style={{ marginTop: 0 }}>{t("Each part of each building — walls, windows, roof and floor — gets its own verdict:")}{" "}
+            {chip(t("renovation needed"), "needed")} · {chip(t("worth considering"), "consider")} · {chip(t("OK"), "ok")} · {chip(t("no data"), "unknown")}.{" "}
             {t("Up to three kinds of evidence are looked at, and the part gets the worst verdict among them.")}</p>
           <b>1. {t("Age against expected service life")}</b>
           <p style={{ margin: "2px 0 6px" }}>{t("Age counts from the last renovation recorded for that part (Renovation history window), otherwise from the construction year. Expected service lives come from the IVL Swedish Environmental Research Institute.")}</p>
           <table className="list sheet" style={{ marginBottom: 8 }}>
             <thead><tr><th>{t("Part")}</th><th>{t("Expected service life")}</th><th>{t("Verdict")}</th></tr></thead>
             <tbody>
-              {(["Heating system", "Windows", "Roof", "Walls", "Floor"] as const).map((c) => {
+              {(["Windows", "Roof", "Walls", "Floor"] as const).map((c) => {
                 const [life, rule] = lifeText(c);
                 return <tr key={c}><td>{t(c)}</td><td>{life}</td><td style={{ whiteSpace: "normal" }}>{rule}</td></tr>;
               })}
@@ -1728,13 +1733,13 @@ function PartsLogicDialog({ onClose }: { onClose: () => void }) {
           <p style={{ margin: "2px 0 6px" }}>{t("Only real U-values count — from the energy certificate or a renovation you recorded with its U-value — never national default values. A poor U-value alone never makes a part 'needed': it is a chance to save energy, not damage.")}</p>
           <b>{t("What the verdict is used for")}</b>
           <ul style={{ margin: "2px 0 6px 18px", padding: 0 }}>
-            <li>{t("Measures step: each building starts with the cheapest package (life-cycle cost over the study period) that meets the climate goal - measures and heating system together. If no package reaches the goal, parts marked 'needed' or 'worth considering' get the cheapest option that meets the building regulations. You, the designer or the optimiser can change any of them.")}</li>
+            <li>{t("Measures step: each building starts with the cheapest package (life-cycle cost over the study period) that meets the climate goal (every building stays on district heating). If no package reaches the goal, parts marked 'needed' or 'worth considering' get the cheapest option that meets the building regulations. You, the designer or the optimiser can change any of them.")}</li>
             <li>{t("Staged plan: 'needed' parts are done first when 'Parts past their service life first' is ticked.")}</li>
             <li>{t("The building ranking (which buildings first) is separate: it uses energy need, façade condition and building characteristics with your weights.")}</li>
           </ul>
           <div className="hint small">
             <b>{t("Good to know")}:</b>{" "}
-            {t("Without recorded renovations, most older buildings flag almost every part, because age alone puts them past their service life. Recording past renovations (with year and, if known, U-value) and inspecting façades is what separates one building from another. A 'needed' heating system currently still defaults to keeping district heating: renewing the old substation is not yet priced.")}
+            {t("Without recorded renovations, most older buildings flag almost every part, because age alone puts them past their service life. Recording past renovations (with year and, if known, U-value) and inspecting façades is what separates one building from another. Every building stays on district heating; renewing an old substation is not yet priced.")}
           </div>
         </div>
       </div>
@@ -1746,13 +1751,13 @@ function PartsLogicDialog({ onClose }: { onClose: () => void }) {
 function PartsLegend() {
   const [, t] = useLang();
   const [info, setInfo] = useState(false);
-  const chip = (txt: string, color: string) => <span className="part-chip" style={{ background: color, color: levelText(color) }}>{txt}</span>;
+  const chip = (txt: string, level: RecLevel) => <span className="part-chip" style={LEVEL_STYLE[level]}>{txt}</span>;
   return (
     <div className="hint small row" style={{ flexWrap: "wrap", gap: 10 }}>
       <button className="btn mini" style={{ padding: "0 6px" }} onClick={() => setInfo(true)} title={t("How the parts are judged")}>ⓘ {t("How are parts judged?")}</button>
       {info && <PartsLogicDialog onClose={() => setInfo(false)} />}
-      <span><b>{t("Parts")}:</b> {chip("W", LEVEL_COLOR.unknown)} {t("walls")} {chip("Wi", LEVEL_COLOR.unknown)} {t("windows")} {chip("R", LEVEL_COLOR.unknown)} {t("roof")} {chip("F", LEVEL_COLOR.unknown)} {t("floor")} {chip("H", LEVEL_COLOR.unknown)} {t("heating system")}</span>
-      <span><b>{t("Colour")}:</b> {chip("\u00a0\u00a0", LEVEL_COLOR.needed)} {t("renovation needed")} {chip("\u00a0\u00a0", LEVEL_COLOR.consider)} {t("worth considering")} {chip("\u00a0\u00a0", LEVEL_COLOR.ok)} {t("OK")} {chip("\u00a0\u00a0", LEVEL_COLOR.unknown)} {t("no data")}</span>
+      <span><b>{t("Parts")}:</b> {chip("W", "consider")} {t("walls")} {chip("Wi", "consider")} {t("windows")} {chip("R", "consider")} {t("roof")} {chip("F", "consider")} {t("floor")}</span>
+      <span><b>{t("Verdict")}:</b> {chip(t("renovation needed"), "needed")} {chip(t("worth considering"), "consider")} {chip(t("OK"), "ok")} {chip(t("no data"), "unknown")}</span>
       <span className="muted">{t("Judged on age against typical service lives (IVL Swedish Environmental Research Institute), façade defects and U-value against the Swedish building regulations. Hover a chip for the reasons.")}</span>
     </div>
   );
@@ -1781,11 +1786,112 @@ function RankRow({ i, p, r, flagged, rec, bar, onFlag, onHistory, onFacade }: {
       <td style={{ whiteSpace: "nowrap" }} className="link-cell" onClick={onHistory} title={t("Click to record past renovations")}>
         {ASSESSED_COMPONENTS.map((c) => {
           const v = rec?.[c];
-          return <span key={c} className="part-chip" style={{ background: LEVEL_COLOR[v?.level ?? "unknown"], color: levelText(LEVEL_COLOR[v?.level ?? "unknown"]) }}
+          return <span key={c} className="part-chip" style={LEVEL_STYLE[v?.level ?? "unknown"]}
             title={`${t(c)}: ${t(v?.level ?? "unknown")}\n${(v?.reasons ?? []).join("\n")}`}>{COMP_SHORT[c]}</span>;
         })}
       </td>
       <td className="small" style={{ whiteSpace: "normal", minWidth: 280 }}>{p.drivers.join(" · ")}</td>
     </tr>
+  );
+}
+
+/* ── staged plan: Windows-style timeline (2026-12-15, user: "like the Microsoft Windows timeline, but one
+   colour"). Dark year bar, a label box per building, alternating bands, a diamond per year with work. ── */
+type TimelineRow = {
+  id: string; name: string; suggested: boolean; cost: number; end: number; pet0: number;
+  /** per plan year: the measures, cut from today after it, this year's improvement (points), investment, primary energy saved */
+  years: { items: StageItem[]; cut: number; gain: number; cost: number; savedPet: number }[];
+};
+function TimelineChart({ startYear, years, goalPct, rows, fmtN, sekShort, fixed, onMove }: {
+  startYear: number; years: number; goalPct: number; rows: TimelineRow[];
+  fmtN: (v: number, d?: number) => string; sekShort: (v: number) => string;
+  fixed: Record<string, number>; onMove: (itemId: string, planYear: number) => void;
+}) {
+  const [, t] = useLang();
+  // drag a part within its own row (building) to another year
+  const [drag, setDrag] = useState<{ id: string; building: string } | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  // grey like the rest of the page (2026-12-15, user: "no colours"): raised grey bars, white/light-grey bands, black marks
+  const INK = "#000", SOFT = "#404040", BAND = ["#ffffff", "#ececec"];
+  const bar: CSSProperties = { background: "var(--face)", color: INK, boxShadow: "var(--raised)", padding: "3px 6px" };
+  const cols = `200px repeat(${years}, minmax(150px, 1fr)) 84px`;
+  const partName = (p: string) => t(p === "Floor" ? "Ground floor" : p);
+  const cell: CSSProperties = { borderLeft: "1px dotted #a0a0a0", position: "relative", padding: "5px 6px" };
+  return (
+    <div className="sunken-panel" style={{ padding: 0, maxHeight: 360, overflow: "auto", background: "#fff" }}>
+      <div style={{ display: "grid", gridTemplateColumns: cols, minWidth: 200 + years * 150 + 84 }}>
+        {/* year bar */}
+        <div style={{ ...bar, fontWeight: "bold", position: "sticky", top: 0, zIndex: 1 }}>{t("Building")}</div>
+        {Array.from({ length: years }, (_, y) => (
+          <div key={y} style={{ ...bar, fontWeight: "bold", position: "sticky", top: 0, zIndex: 1 }}>{startYear + y}</div>
+        ))}
+        <div style={{ ...bar, textAlign: "right", position: "sticky", top: 0, zIndex: 1 }}
+          title={t("Primary energy cut from today once every scheduled measure is done; green = at least {c} %, Gothenburg's goal", { c: goalPct })}>{t("By {y}", { y: startYear + years })}</div>
+        {rows.map((r, ri) => {
+          const band = BAND[ri % 2];
+          return (
+            <Fragment key={r.id}>
+              <div style={{ background: band, padding: 3 }}>
+                <div style={{ ...bar, height: "100%", boxSizing: "border-box" }}>
+                  <div style={{ fontWeight: "bold" }}>{r.name}</div>
+                  <div className="small" style={{ color: SOFT }}>{sekShort(r.cost)}{r.suggested && <span title={t("No measures saved for this building yet: staged with the cheapest package that meets the climate goal. Save measures in the Measures step to stage your own.")}> · {t("suggested")}</span>}</div>
+                </div>
+              </div>
+              {r.years.map((yr, y) => {
+                const urgent = yr.items.some((i) => i.urgent);
+                const key = `${r.id}|${y}`;
+                const canDrop = drag?.building === r.id;
+                return (
+                  <div key={y} style={{ ...cell, background: canDrop && over === key ? "#d4d4d4" : band, outline: canDrop ? "1px dashed #000" : undefined, outlineOffset: -2, minHeight: 34 }}
+                    onDragOver={(e) => { if (canDrop) { e.preventDefault(); setOver(key); } }}
+                    onDragLeave={() => setOver((o) => (o === key ? null : o))}
+                    onDrop={(e) => { e.preventDefault(); if (drag && canDrop) onMove(drag.id, y); setDrag(null); setOver(null); }}>
+                    {yr.items.length > 0 && (
+                      <div style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
+                        <span style={{ flex: "none", width: 9, height: 9, marginTop: 3, transform: "rotate(45deg)", border: `2px solid ${INK}`, background: urgent ? "#fff" : INK }} />
+                        <div style={{ lineHeight: 1.25 }}>
+                          <div style={{ color: INK }}>{yr.items.map((i, k) => (
+                            <span key={i.id}>{k > 0 && " · "}<span draggable
+                              onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", i.id); setDrag({ id: i.id, building: r.id }); }}
+                              onDragEnd={() => { setDrag(null); setOver(null); }}
+                              title={`${i.label} · ${sekShort(i.cost)}${fixed[i.id] != null ? ` · ${t("placed by you")}` : ""} — ${t("drag to another year")}`}
+                              style={{ fontWeight: i.urgent ? "bold" : undefined, cursor: "grab", borderBottom: fixed[i.id] != null ? `2px solid ${INK}` : "1px dotted #a0a0a0" }}>{partName(i.part)}</span></span>
+                          ))}</div>
+                          <div className="small" style={{ color: SOFT }}>{sekShort(yr.cost)} · {t("−{g} % this year", { g: fmtN(yr.gain) })} <span style={{ opacity: 0.8 }}>({t("−{c} % in total", { c: fmtN(yr.cut) })})</span></div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <div style={{ ...cell, background: band, textAlign: "right", fontWeight: "bold", color: r.end >= goalPct - 1e-9 ? "var(--good)" : "#a00000" }}>−{fmtN(r.end)} %</div>
+            </Fragment>
+          );
+        })}
+        {/* totals per year, all buildings */}
+        {(() => {
+          const pet0 = rows.reduce((s, r) => s + r.pet0, 0);
+          const tot: CSSProperties = { ...bar, padding: "4px 6px", position: "sticky", bottom: 0 };
+          let cum = 0;
+          return (
+            <>
+              <div style={{ ...tot, borderLeft: "none", fontWeight: "bold" }}>{t("All buildings")}<div className="small" style={{ fontWeight: "normal" }}>{sekShort(rows.reduce((s, r) => s + r.cost, 0))}</div></div>
+              {Array.from({ length: years }, (_, y) => {
+                const cost = rows.reduce((s, r) => s + r.years[y].cost, 0);
+                const saved = rows.reduce((s, r) => s + r.years[y].savedPet, 0);
+                cum += saved;
+                return (
+                  <div key={y} style={tot}>
+                    <div style={{ fontWeight: "bold" }}>{sekShort(cost)}</div>
+                    <div className="small">{t("−{g} % this year", { g: fmtN(pet0 > 0 ? (saved / pet0) * 100 : 0) })} ({t("−{c} % in total", { c: fmtN(pet0 > 0 ? (cum / pet0) * 100 : 0) })})</div>
+                  </div>
+                );
+              })}
+              <div style={{ ...tot, textAlign: "right", fontWeight: "bold" }}>−{fmtN(pet0 > 0 ? (cum / pet0) * 100 : 0)} %</div>
+            </>
+          );
+        })()}
+      </div>
+    </div>
   );
 }

@@ -19,7 +19,8 @@ import type { BuildingHistory, FacadeDefectSummary } from "./types";
 
 /** The components Step 4 assesses. Vertical extension is a strategy, not a
  *  condition question, so it is offered separately as opt-in. */
-export const ASSESSED_COMPONENTS = ["Walls", "Windows", "Roof", "Floor", "Heating system"] as const;
+// Poseidon: no "Heating system" (2026-12-15, user: district heating only, so the plan never replaces it).
+export const ASSESSED_COMPONENTS = ["Walls", "Windows", "Roof", "Floor"] as const;
 export const OPTIONAL_COMPONENTS = ["Vertical Extension (New Floor)"] as const;
 
 export type RecLevel = "needed" | "consider" | "ok" | "unknown";

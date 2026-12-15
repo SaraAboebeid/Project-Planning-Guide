@@ -97,7 +97,7 @@ export function CatalogueWindow() {
         {st.error && <span className="small" style={{ color: "#a00000" }}>{st.error}</span>}
       </div>
       <div className="tabs" role="tablist" style={{ marginTop: 4 }}>
-        {([["register", "Wikells material register"], ["reno", "Renovation planning"], ["new", "New buildings"], ["heating", "Heating systems"], ["suppliers", "Supplier catalogues"]] as [Section, string][]).map(([k, label]) => (
+        {([["register", "Wikells material register"], ["reno", "Renovation planning"], ["new", "New buildings"], ["heating", "District heating"], ["suppliers", "Supplier catalogues"]] as [Section, string][]).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={section === k} className={`tab${section === k ? " on" : ""}`} onClick={() => setSection(k)}>
             {t(label)}{k === "suppliers" && st.sources.length ? ` (${st.sources.length})` : ""}
           </button>
@@ -321,52 +321,12 @@ function NumInput({ value, edited, onSave, width = 80, step, title }: { value: n
 function HeatingSection() {
   const [, t] = useLang();
   useHvacVersion();
-  const sys = hvacSystems();
-  const dflt = (id: string, f: SystemField) => `${t("Default")}: ${defaultField(id, f)}`;
-  const carriers: { k: CarrierKey; label: string; source: string }[] = CARRIER_KEYS.map((k) => ({ k, label: CARRIERS[k].label, source: CARRIERS[k].source }));
+  // District heating only (2026-12-15, Poseidon and Framtiden): no heating-system table, just
+  // district heating's price and climate impact. The heat-pump catalogue stays in hvacSystems.ts.
+  const carriers: { k: CarrierKey; label: string; source: string }[] = (["district_heating"] as CarrierKey[]).map((k) => ({ k, label: CARRIERS[k].label, source: CARRIERS[k].source }));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, minHeight: 0, overflow: "auto" }}>
-      <div className="hint small">{t("These values are used everywhere in the Renovation Wizard: measures, optimiser, price futures and the staged plan. The defaults come from the main planner's heating catalogue; values marked * are provisional there. Change any value (Enter to save); a changed value is highlighted, and clearing it or Reset brings back the default. Hover a row for its source.")}</div>
-      <div className="sunken-panel" style={{ padding: 0, flexShrink: 0 }}>
-        <table className="list sheet wrap-head">
-          <thead><tr>
-            <th>{t("Heating system")}</th>
-            <th className="num" title={t("Heat delivered per kWh of energy bought, over a year (for heat pumps: the seasonal performance factor)")}>{t("Seasonal efficiency (heat per kWh bought)")}</th>
-            <th className="num">{t("Fixed installation cost (SEK)")}</th>
-            <th className="num">{t("Installation cost per kW (SEK/kW)")}</th>
-            <th className="num" title={t("Borehole drilling for ground-source heat pumps; lasts longer than the heat pump, so it is not replaced")}>{t("Ground loop per kW (SEK/kW)")}</th>
-            <th className="num">{t("Upkeep per year (% of installation cost)")}</th>
-            <th className="num">{t("Service life (years)")}</th>
-            <th className="num" title={t("Making the plant, refrigerant included, per kW of design output; counted again each time the plant is replaced. Provisional: anchored on a CIBSE TM65 manufacturer report for an air-to-water heat pump (about 140 kg per kW), the others scaled by plant type.")}>{t("Embodied carbon per kW (kg CO₂e/kW) *")}</th>
-            <th className="num" title={t("Boreholes and collector of a ground-source heat pump; not replaced. Provisional.")}>{t("Ground loop carbon per kW (kg CO₂e/kW) *")}</th>
-            <th />
-          </tr></thead>
-          <tbody>
-            {sys.map((s) => {
-              const any = SYSTEM_FIELDS.some((f) => isEditedSystem(s.id, f));
-              return (
-                <tr key={s.id} title={`${t(s.note)}\n${t("Source")}: ${s.source}${s.provisional ? `\n${t("Provisional value — check against real quotes.")}` : ""}`}>
-                  <td style={{ whiteSpace: "normal", minWidth: 180 }}>{t(s.name)}{s.provisional ? " *" : ""}</td>
-                  <td className="num"><NumInput value={s.spf.base} step={0.05} edited={isEditedSystem(s.id, "spf")} title={dflt(s.id, "spf")} onSave={(v) => setSystemField(s.id, "spf", v)} /></td>
-                  <td className="num"><NumInput value={s.capexFixedSek} step={1000} width={90} edited={isEditedSystem(s.id, "capexFixedSek")} title={dflt(s.id, "capexFixedSek")} onSave={(v) => setSystemField(s.id, "capexFixedSek", v)} /></td>
-                  <td className="num"><NumInput value={s.capexPerKwSek} step={500} edited={isEditedSystem(s.id, "capexPerKwSek")} title={dflt(s.id, "capexPerKwSek")} onSave={(v) => setSystemField(s.id, "capexPerKwSek", v)} /></td>
-                  <td className="num">{s.id === "gshp" || s.groundLoopPerKwSek
-                    ? <NumInput value={s.groundLoopPerKwSek ?? 0} step={500} edited={isEditedSystem(s.id, "groundLoopPerKwSek")} title={dflt(s.id, "groundLoopPerKwSek")} onSave={(v) => setSystemField(s.id, "groundLoopPerKwSek", v)} />
-                    : <span className="muted">–</span>}</td>
-                  <td className="num"><NumInput value={s.omFractionYr * 100} step={0.1} width={60} edited={isEditedSystem(s.id, "omFractionYr")} title={`${t("Default")}: ${defaultField(s.id, "omFractionYr") * 100}`}
-                    onSave={(v) => setSystemField(s.id, "omFractionYr", v == null ? null : v / 100)} /></td>
-                  <td className="num"><NumInput value={s.lifetimeYr} step={1} width={56} edited={isEditedSystem(s.id, "lifetimeYr")} title={dflt(s.id, "lifetimeYr")} onSave={(v) => setSystemField(s.id, "lifetimeYr", v)} /></td>
-                  <td className="num"><NumInput value={s.embodiedKgPerKw} step={10} width={56} edited={isEditedSystem(s.id, "embodiedKgPerKw")} title={dflt(s.id, "embodiedKgPerKw")} onSave={(v) => setSystemField(s.id, "embodiedKgPerKw", v)} /></td>
-                  <td className="num">{s.id === "gshp" || s.groundLoopKgPerKw
-                    ? <NumInput value={s.groundLoopKgPerKw ?? 0} step={10} width={56} edited={isEditedSystem(s.id, "groundLoopKgPerKw")} title={dflt(s.id, "groundLoopKgPerKw")} onSave={(v) => setSystemField(s.id, "groundLoopKgPerKw", v)} />
-                    : <span className="muted">–</span>}</td>
-                  <td>{any && <button className="btn mini" onClick={() => resetSystem(s.id)}>{t("Reset")}</button>}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <div className="hint small">{t("Every building stays on district heating. Its price and climate impact are used everywhere in the Renovation Wizard: measures, optimiser, price futures and the staged plan. Change a value (Enter to save); a changed value is highlighted, and clearing it or Reset brings back the default.")}</div>
       <div className="sunken-panel" style={{ padding: 0, flexShrink: 0 }}>
         <table className="list sheet wrap-head">
           <thead><tr><th>{t("Energy")}</th><th className="num">{t("Price (SEK per kWh delivered)")}</th><th className="num">{t("Climate impact (kg CO₂e per kWh)")}</th><th>{t("Source")}</th><th /></tr></thead>
@@ -384,7 +344,6 @@ function HeatingSection() {
           </tbody>
         </table>
       </div>
-      <div className="small muted">{t("Heat pumps are sized on the heat demand after the envelope measures ({h} full-load hours a year). District heating needs no new plant, so its installation cost is zero.", { h: GOTHENBURG_EFLH })}</div>
     </div>
   );
 }

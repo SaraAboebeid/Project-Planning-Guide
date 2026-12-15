@@ -32,7 +32,7 @@ import AssemblyEditor from "../designer/AssemblyEditor";
 import BuildingBim3D, { type BimBuilding, type BimPart } from "../designer/BuildingBim3D";
 
 type StepId = LayerPart | "Windows" | "Heating";
-const STEPS: StepId[] = ["Walls", "Roof", "Floor", "Windows", "Heating"];
+const STEPS: StepId[] = ["Walls", "Roof", "Floor", "Windows"];   // no Heating tab: district heating only (2026-12-15)
 const STEP_LABEL: Record<StepId, string> = { Walls: "Walls", Roof: "Roof", Floor: "Ground floor", Windows: "Windows", Heating: "Heating" };
 const EXISTING_LABEL: Record<LayerPart, string> = { Walls: "Existing wall", Roof: "Existing roof / attic floor", Floor: "Existing ground floor" };
 /* 3D colours: a part with a measure / without. */
@@ -392,7 +392,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
             <legend>{t("This building with the design")}</legend>
             {!anything ? (
               <div className="small muted" style={{ padding: "4px 2px" }}>
-                {t("Nothing chosen yet. Pick a part above (walls, roof, ground floor, windows or heating), add what you want to do, and press \"Use for this building\". Parts you leave alone are not renovated - you can do only the roof, for example.")}
+                {t("Nothing chosen yet. Pick a part above (walls, roof, ground floor or windows), add what you want to do, and press \"Use for this building\". Parts you leave alone are not renovated - you can do only the roof, for example.")}
               </div>
             ) : <>
             <table className="list sheet small">

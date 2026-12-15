@@ -60,13 +60,14 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&
 const num = (v: number | null | undefined, d = 0) =>
   v == null || !Number.isFinite(v) ? "–" : new Intl.NumberFormat(locale(), { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
 const sek = (v: number) => (Math.abs(v) >= 1e6 ? `${num(v / 1e6, 1)} MSEK` : Math.abs(v) >= 1e4 ? `${num(v / 1e3)} kSEK` : `${num(v)} SEK`);
-const LEVEL_COLOR: Record<string, string> = { needed: "#b3261e", consider: "#f5b800", ok: "#1a8a6e", unknown: "#808080" };   // as the wizard
+/** Part verdicts as in the wizard: plain text on a grey box; bold = needed, normal = consider, grey = OK, grey italic = no data. */
+const LEVEL_STYLE: Record<string, string> = { needed: "font-weight:bold", consider: "", ok: "color:#707070", unknown: "color:#909090;font-style:italic" };
 
 /** A complete, self-contained HTML document (for an iframe or a print window). */
 export function reportHtml(title: string, c: ReportContent): string {
   const date = new Date(c.createdAt).toLocaleString(locale());
   const parts = (p: Record<string, string>) => Object.entries(p).map(([k, v]) =>
-    `<span class="chip" style="background:${LEVEL_COLOR[v] ?? "#808080"};color:${v === "consider" ? "#000" : "#fff"}" title="${esc(t(v))}">${esc(t(k))}</span>`).join(" ");
+    `<span class="chip" style="${LEVEL_STYLE[v] ?? LEVEL_STYLE.unknown}" title="${esc(t(v))}">${esc(t(k))}</span>`).join(" ");
   const rank = c.ranking.map((r) => `<tr${r.flagged ? ' class="flag"' : ""}>
       <td class="n">${r.rank}</td><td>${r.flagged ? "⚑ " : ""}${esc(r.address)}</td><td>${esc(r.area ?? "–")}</td>
       <td class="n">${r.year ?? "–"}</td><td>${esc(r.eclass ?? "–")}</td><td class="n">${num(r.heating, 1)}</td>
@@ -88,7 +89,7 @@ export function reportHtml(title: string, c: ReportContent): string {
       <td class="n">${num(m.petBefore)} → <b style="color:${m.meetsGoal ? "#1b7a3a" : "#a00000"}">${num(m.petAfter)} (−${num(Math.max(0, m.cutPct ?? 0))} %)</b></td>` : ""}</tr>`).join("");
   const dec = c.decision;
   const decision = dec ? `<h2>${esc(t("Which plan holds up if energy prices change?"))}</h2>
-<div class="muted">${esc(t("Net benefit over {n} years (energy bills saved minus investment, replacements and upkeep, present value) in each price future. Regret = how much worse than the best plan for that future. Minimax regret picks the plan whose worst regret is smallest.", { n: c.studyPeriodYr ?? 50 }))}</div>
+<div class="muted">${esc(t("Net benefit over {n} years (energy bills saved minus investment, replacements and upkeep, present value) in each price and climate future. Regret = how much worse than the best plan for that future. Minimax regret picks the plan whose worst regret is smallest.", { n: c.studyPeriodYr ?? 50 }))}</div>
 <table><thead><tr><th>${esc(t("Plan"))}</th><th>${esc(t("Investment"))}</th><th>${esc(t("Life-cycle carbon (t CO₂e)"))}</th><th>${esc(t("Meets climate goal"))}</th>
 ${dec.scenarios.map((s) => `<th>${esc(t(s))}</th>`).join("")}<th>${esc(t("Max regret"))}</th><th>Hurwicz (α ${num(dec.alpha, 1)})</th></tr></thead>
 <tbody>${dec.rows.map((r) => `<tr${dec.picks.minimaxRegret === r.label ? ' class="flag"' : ""}><td>${dec.picks.minimaxRegret === r.label ? "★ " : ""}${esc(t(r.label))}</td>
@@ -107,7 +108,7 @@ ${c.totals?.meetGoal != null ? `<div>${esc(t("With the planned measures: {ok} of
   .meta { color: #444; margin-bottom: 10px; } .muted { color: #666; }
   table { border-collapse: collapse; width: 100%; } th, td { border: 1px solid #c8c8c8; padding: 3px 5px; vertical-align: top; text-align: left; }
   th { background: #e6eeef; font-weight: bold; } td.n { text-align: right; white-space: nowrap; } td.why { font-size: 11px; min-width: 220px; }
-  tr.flag td { background: #fff6c8; } .chip { display: inline-block; color: #fff; font-size: 10px; font-weight: bold; padding: 0 3px; margin: 1px 0; }
+  tr.flag td { background: #fff6c8; } .chip { display: inline-block; color: #000; background: #c0c0c0; border: 1px solid; border-color: #fff #808080 #808080 #fff; font-size: 10px; padding: 0 3px; margin: 1px 0; }
   ul { margin: 4px 0 0 18px; padding: 0; } .totals td { font-weight: bold; background: #f2f2f2; }
   .logo { float: right; height: 46px; }
   @media print { body { margin: 10mm; } h2 { break-after: avoid; } tr { break-inside: avoid; } @page { size: A4 landscape; margin: 10mm; } }
@@ -122,6 +123,7 @@ ${c.totals?.meetGoal != null ? `<div>${esc(t("With the planned measures: {ok} of
 <table><thead><tr><th>#</th><th>${esc(t("Address"))}</th><th>${esc(t("Area"))}</th><th>${esc(t("Year"))}</th><th>${esc(t("Energy class"))}</th>
 <th>${esc(t("RC heating (kWh/m²·yr)"))}</th><th>${esc(t("Priority"))}</th><th>${esc(t("Energy"))}</th><th>${esc(t("Façade"))}</th><th>${esc(t("Building"))}</th><th>${esc(t("Data quality"))}</th><th>${esc(t("Parts"))}</th><th>${esc(t("Why"))}</th></tr></thead>
 <tbody>${rank}</tbody></table>
+<div class="muted">${esc(t("Parts"))}: <b>${esc(t("bold"))}</b> = ${esc(t("renovation needed"))} · ${esc(t("normal"))} = ${esc(t("worth considering"))} · <span style="color:#707070">${esc(t("grey"))}</span> = ${esc(t("OK"))} · <i style="color:#909090">${esc(t("grey italic"))}</i> = ${esc(t("no data"))}</div>
 ${c.measures.length ? `<h2>${esc(t("Recommended measures"))} (${c.measures.length})</h2>
 <table><thead><tr><th>${esc(t("Building"))}</th><th>${esc(t("Measures"))}</th><th>${esc(t("Heating before (MWh/yr)"))}</th><th>${esc(t("Heating after (MWh/yr)"))}</th>
 <th>${esc(t("Saving (MWh/yr)"))}</th><th>${esc(t("Cost"))}</th><th>${esc(t("Saving per year"))}</th><th>${esc(t("Payback (years)"))}</th>

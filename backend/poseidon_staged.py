@@ -16,6 +16,8 @@ year, plus the rules:
                      (heating system after the building's envelope steps;
                      windows with or after the walls)
   capacity           optionally at most K buildings under works per year
+  fixed              measures the user moved to a year themselves are done in
+                     exactly that year (the rest is optimised around them)
 
   milestones         soft "by year Y, at least this much saved" rows, e.g. a
                      building's primary energy down to Gothenburg's 84 kWh/m²
@@ -65,6 +67,7 @@ class StagePlanIn(BaseModel):
     after: list[tuple[str, str]] = []        # (A, B): B may not be done before A
     max_buildings_per_year: Optional[int] = Field(default=None, ge=1)
     milestones: list[MilestoneIn] = []
+    fixed: dict[str, int] = {}               # item id -> plan year the user placed it in
     time_limit_s: float = Field(default=20, gt=0, le=120)
 
 
@@ -99,6 +102,9 @@ def solve(req: StagePlanIn) -> dict:
 
     for i in range(n):                                # at most once
         add({X(i, y): 1.0 for y in range(T)}, -np.inf, 1.0)
+    for iid, y in req.fixed.items():                  # placed by the user
+        if iid in idx and 0 <= y < T:
+            add({X(idx[iid], y): 1.0}, 1.0, 1.0)
     for t in range(T):                                # cumulative budget
         released = req.budget * (t + 1) / T
         add({X(i, y): items[i].costs[y] for i in range(n) for y in range(t + 1)}, -np.inf, released)
@@ -143,6 +149,8 @@ def solve(req: StagePlanIn) -> dict:
     def run(c: np.ndarray, label: str):
         r = milp(c, constraints=cons, integrality=integrality, bounds=bounds, options=opts)
         if r.x is None:
+            if req.fixed and r.status == 2:          # infeasible: the user's placements break a rule
+                raise HTTPException(422, "moved_measures_do_not_fit")
             raise HTTPException(500, f"solver failed ({label}): {r.message}")
         return r
 

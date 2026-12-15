@@ -1,8 +1,9 @@
 /* Multi-objective optimiser for the Measures step (2026-12-14).
    The user ticks the goals that count, sets hard requirements and gets, per building,
    every package no other package beats on all ticked goals at once. A parallel-axes
-   chart shows that set (drag on an axis to keep only a range); importance sliders rank
-   it and the top 3 are listed. "Open in designer" hands a package to the 3D designer
+   chart shows that set (drag on an axis to keep only a range); the ticked goals count
+   equally when ranking it (importance sliders removed 2026-12-15, user's request) and
+   the top 3 are listed. "Open in designer" hands a package to the 3D designer
    as an unsaved suggestion; "Suggest for all" does the same for every building with
    the same preferences. Nothing here saves anything. */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -13,17 +14,16 @@ import {
   type BuildingModel, type Goal, type McPoint, type Package, type Prices, type Requirements,
 } from "../analysis";
 
-interface Prefs { goals: Goal[]; weights: Record<Goal, number>; req: Requirements }
+interface Prefs { goals: Goal[]; req: Requirements }
 const PREFS_KEY = "poseidon-optimiser-prefs";
 const DEFAULT_PREFS: Prefs = {
   goals: ["lcc", "invest", "embodied", "opCarbon"],
-  weights: { lcc: 3, invest: 2, embodied: 2, opCarbon: 2, pet: 1, parts: 1 },
   req: { climateGoal: true, maxInvest: null, regulations: false },
 };
 function loadPrefs(): Prefs {
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null") as Prefs | null;
-    if (p?.goals && p.weights && p.req) return { ...DEFAULT_PREFS, ...p, weights: { ...DEFAULT_PREFS.weights, ...p.weights } };
+    if (p?.goals && p.req) return { goals: p.goals, req: { ...DEFAULT_PREFS.req, ...p.req } };
   } catch { /* fall back */ }
   return DEFAULT_PREFS;
 }
@@ -73,7 +73,7 @@ export function OptimiserPanel({ rows, models, prices, selId, onOpen, onProposeA
   const points = res?.key === searchKey ? res.points : [];
   const inBrush = (p: McPoint) => goals.every((k) => { const b = brush[k]; return !b || (p.v[k] >= b[0] - 1e-9 && p.v[k] <= b[1] + 1e-9); });
   const kept = points.filter(inBrush);
-  const weights = Object.fromEntries(goals.map((k) => [k, prefs.weights[k]])) as Partial<Record<Goal, number>>;
+  const weights = Object.fromEntries(goals.map((k) => [k, 1])) as Partial<Record<Goal, number>>;   // every ticked goal counts the same
   const ranked = useMemo(() => rankPoints(kept, weights), [kept, JSON.stringify(weights)]); // eslint-disable-line react-hooks/exhaustive-deps
   const top = useMemo(() => distinctTop(ranked, goals), [ranked, goals.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -128,7 +128,7 @@ export function OptimiserPanel({ rows, models, prices, selId, onOpen, onProposeA
 
       <div className="row" style={{ alignItems: "stretch", gap: 6, flexWrap: "wrap" }}>
         <fieldset className="group" style={{ margin: 0, flex: "1 1 330px" }}>
-          <legend>{t("What matters (tick the goals, set how important each is)")}</legend>
+          <legend>{t("What matters (tick the goals)")}</legend>
           <table className="small" style={{ borderCollapse: "collapse", width: "100%" }}>
             <tbody>
               {GOALS.map((g) => {
@@ -136,18 +136,12 @@ export function OptimiserPanel({ rows, models, prices, selId, onOpen, onProposeA
                 return (
                   <tr key={g.key} title={t(g.help)}>
                     <td style={{ whiteSpace: "nowrap" }}><label><input type="checkbox" checked={on} onChange={(e) => setGoal(g.key, e.target.checked)} /> {t(g.label)}</label></td>
-                    <td style={{ width: "45%" }}>
-                      <input type="range" min={0} max={5} step={1} value={prefs.weights[g.key]} disabled={!on} style={{ width: "100%" }}
-                        aria-label={t("Importance of {g}", { g: t(g.label) })}
-                        onChange={(e) => setPrefs({ ...prefs, weights: { ...prefs.weights, [g.key]: Number(e.target.value) } })} />
-                    </td>
-                    <td className="muted" style={{ width: 70 }}>{on ? t(["not ranked", "a little", "somewhat", "important", "very", "most"][prefs.weights[g.key]]!) : ""}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-          <div className="small muted" style={{ whiteSpace: "normal" }}>{t("The ticked goals decide which packages are best trade-offs; the importance only orders them.")}</div>
+          <div className="small muted" style={{ whiteSpace: "normal" }}>{t("The ticked goals decide which packages are best trade-offs; the top 3 balance them equally.")}</div>
         </fieldset>
         <fieldset className="group" style={{ margin: 0, flex: "1 1 260px" }}>
           <legend>{t("Requirements (packages that fail are left out)")}</legend>
@@ -204,7 +198,7 @@ export function OptimiserPanel({ rows, models, prices, selId, onOpen, onProposeA
           </table>
         </div>
         <div className="small muted" style={{ whiteSpace: "normal" }}>
-          {t("Searches every combination of catalogue measures (keep, or one of the non-dominated options per part) and heating systems over {n} years, with the quick degree-day estimate; the energy model checks the design once it is saved. Embodied carbon of heating systems is provisional; when embodied carbon is a goal, measures without a carbon figure are left out.", { n: ASSUMPTIONS.studyPeriodYr.value })}
+          {t("Searches every combination of catalogue measures (keep, or one of the non-dominated options per part) over {n} years, with the quick degree-day estimate, every building on district heating; the energy model checks the design once it is saved. When embodied carbon is a goal, measures without a carbon figure are left out.", { n: ASSUMPTIONS.studyPeriodYr.value })}
         </div>
       </>}
     </div>
