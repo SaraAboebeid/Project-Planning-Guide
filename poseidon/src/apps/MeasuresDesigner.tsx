@@ -444,7 +444,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
                       <tr key={x.o.id} style={{ cursor: "pointer" }} onClick={() => { const n = new Set(copyPick); if (n.has(x.o.id)) n.delete(x.o.id); else n.add(x.o.id); setCopyPick(n); }}>
                         <td><input type="checkbox" readOnly checked={copyPick.has(x.o.id)} disabled={!Object.keys(x.parts).length} /></td>
                         <td>{x.o.addr}</td>
-                        <td className="num" style={{ fontWeight: "bold", color: x.goal ? (x.goal.ok ? "var(--good)" : "#a00000") : undefined }}>{x.goal ? `−${nf(Math.max(0, x.goal.cut))} % ${x.goal.ok ? "✓" : "✗"}` : "–"}</td>
+                        <td className="num" style={{ fontWeight: "bold", color: x.goal ? (x.goal.ok ? "var(--good)" : "#a00000") : undefined }}>{x.goal ? `−${nf(Math.max(0, x.goal.cut))} %` : "–"}</td>
                         <td style={{ whiteSpace: "normal" }}>
                           {x.waiting && <span className="muted">{t("waiting for the energy model")}</span>}
                           {x.notes.map((n, i) => <div key={i} style={{ color: n.warn ? "#8a5a00" : undefined }} className={n.warn ? undefined : "muted"}>{n.warn ? "⚠ " : ""}{n.text}</div>)}
@@ -536,7 +536,7 @@ function WindowsTab({ u0, area, windows, rate, value, onChange, filter, setFilte
           <div>U {selM.u} W/m²K · {nf(selM.costPerPiece)} SEK/{t("piece")} = {nf(selM.costPerM2)} SEK/m² × {nf(area)} m² = <b>{nf(selM.costPerM2 * area)} SEK</b> (≈ {nf(area / selO.area_m2)} {t("windows of this size")})</div>
           {selM.co2PerM2 != null && <div>{t("Embodied carbon")}: {nf(selM.co2PerM2, 1)} kg CO₂e/m² = {nf((selM.co2PerM2 * area) / 1000, 1)} t</div>}
           <div style={{ color: selM.u <= target ? "var(--good)" : "var(--bad)", fontWeight: "bold" }}>
-            {selM.u <= target ? t("✓ Meets the renovation requirement of the building regulations (U ≤ {u})", { u: target }) : t("✗ Does not meet the renovation requirement of the building regulations (U ≤ {u})", { u: target })}</div>
+            {selM.u <= target ? t("Meets the renovation requirement of the building regulations (U ≤ {u})", { u: target }) : t("Does not meet the renovation requirement of the building regulations (U ≤ {u})", { u: target })}</div>
           <div className="muted">{t("Window area from the energy model. The whole window area is priced at this module's price per m²; real windows come in several sizes.")}</div>
         </div>
       )}

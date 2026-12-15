@@ -148,7 +148,7 @@ export default function ScenarioCompare({ columns, rows, prices, studyYears, goa
                         <td rowSpan={parts.length} className="num">{signed(b.e.lcc - a.e.lcc, sek)}</td>
                         <td rowSpan={parts.length} className="num">{signed((b.e.embodiedKg - a.e.embodiedKg) / 1000, (x) => nf(x, 1))}</td>
                         <td rowSpan={parts.length} className="num" style={{ fontWeight: "bold" }}>
-                          {nf(a.pet)} {a.meets ? "✓" : "✗"} → <span style={{ color: b.meets ? "var(--good)" : "#a00000" }}>{nf(b.pet)} {b.meets ? "✓" : "✗"}</span>
+                          <span style={{ color: a.meets ? "var(--good)" : "#a00000" }}>{nf(a.pet)}</span> → <span style={{ color: b.meets ? "var(--good)" : "#a00000" }}>{nf(b.pet)}</span>
                         </td>
                       </>}
                     </tr>

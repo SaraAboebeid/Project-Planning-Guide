@@ -219,7 +219,7 @@ export default function Wizard({ win }: { win?: Win }) {
       ...ASSESSED_COMPONENTS.map((c) => { const v = recs.get(r.id)?.[c]; return v ? `${t(v.level)}: ${v.reasons.join(" ")}` : null; }),
       r.rc?.heating_kwh_m2_yr ?? null, r.b.year ?? null, r.b.eclass ?? null,
       (r.history?.renovations ?? []).map((x) => `${x.component} ${x.year}${x.uValue != null ? ` U${x.uValue}` : ""}`).join("; ") || null,
-      r.facade ? `${r.facade.defectCount} / ${r.facade.imageCount}` : null, flagged.has(r.id) ? "✓" : null,
+      r.facade ? `${r.facade.defectCount} / ${r.facade.imageCount}` : null, flagged.has(r.id) ? t("Yes") : null,
     ]);
     download(xlsxBlob(t("Renovation priority"), head, body, [6, 26, 12, 6, 6, 6, 10, 60, 30, 30, 30, 30, 30, 14, 8, 10, 30, 14, 12]),
       `poseidon_renovation_priority_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -791,7 +791,7 @@ export default function Wizard({ win }: { win?: Win }) {
         maxBuildingsPerYear: stage.maxBuildingsPerYear, planCost, fittedCost: plan.covered,
         measures: stageBuildings.reduce((s, b) => s + b.items.length, 0), fitted: stageBuildings.reduce((s, b) => s + b.items.length, 0) - unscheduled.length,
         unscheduled: unscheduled.map((i) => `${i.address}: ${t(i.part === "Heating" ? "Heating system" : i.part)}`),
-        milestones: milestoneStatus.map((s) => `${s.met ? "✓" : "✗"} ${t(MILESTONE_INFO[s.m.id]!.label, { v: s.m.value ?? "?" })}: ${s.text}${s.unreachable.length ? ` — ${t("your plan cannot reach it for: {b}", { b: s.unreachable.join(", ") })}` : ""}`),
+        milestones: milestoneStatus.map((s) => ({ met: s.met, text: `${t(MILESTONE_INFO[s.m.id]!.label, { v: s.m.value ?? "?" })}: ${s.text}${s.unreachable.length ? ` — ${t("your plan cannot reach it for: {b}", { b: s.unreachable.join(", ") })}` : ""}` })),
         done: doneItems.map((i) => `${i.address}: ${t(i.part === "Heating" ? "Heating system" : i.part)} (${stage.done[i.id]})`),
         robustness: stageRegret?.picks.minimaxRegret
           ? t("Timing shown: optimised for {s}. Most robust to energy prices (minimax regret): optimised for {r}.", {
@@ -1087,7 +1087,7 @@ export default function Wizard({ win }: { win?: Win }) {
                   <div className="row grow" style={{ minHeight: 0, alignItems: "stretch", gap: 6 }}>
                     <div className="sunken-panel" style={{ width: 300, flex: "none", padding: 0, overflow: "auto" }}>
                       <table className="list sheet">
-                        <thead><tr><th>{t("Building")}</th><th className="num">{t("Investment")}</th><th className="num" title={t("Cut in primary energy (heating and hot water) from today. ✓ = at least {c} %, Gothenburg's goal; ✗ = less.", { c: ASSUMPTIONS.cityCutPct.value })}>{t("Climate goal")}</th></tr></thead>
+                        <thead><tr><th>{t("Building")}</th><th className="num">{t("Investment")}</th><th className="num" title={t("Cut in primary energy (heating and hot water) from today. Green = at least {c} %, Gothenburg's goal; red = less.", { c: ASSUMPTIONS.cityCutPct.value })}>{t("Climate goal")}</th></tr></thead>
                         <tbody>
                           {measureTable.map((m) => (
                             <tr key={m.r.id} className={m.r.id === selId ? "sel" : undefined} style={{ cursor: "pointer" }} onClick={() => setDesignId(m.r.id)}>
@@ -1100,13 +1100,13 @@ export default function Wizard({ win }: { win?: Win }) {
                                   const pe = evaluate(pbm, pp, prices), pc = climateCheck(pbm, pe), ok = pc.meets;
                                   return <>
                                     <td className="num" style={{ fontStyle: "italic", color: m.r.id === selId ? undefined : "#8a5a00" }} title={t("Optimiser suggestion - not saved yet")}>{sekShort(pe.invest)}</td>
-                                    <td className="num" style={{ fontStyle: "italic", color: m.r.id === selId ? undefined : ok ? "var(--good)" : "#a00000" }} title={t("Optimiser suggestion - not saved yet")}>−{fmtN(Math.max(0, pc.cutPct))} % {ok ? "✓" : "✗"}</td>
+                                    <td className="num" style={{ fontStyle: "italic", color: m.r.id === selId ? undefined : ok ? "var(--good)" : "#a00000" }} title={t("Optimiser suggestion - not saved yet")}>−{fmtN(Math.max(0, pc.cutPct))} %</td>
                                   </>;
                                 }
                                 return <>
                               <td className="num">{m.parts.length ? sekShort(m.cost) : <span className="muted">–</span>}</td>
                               <td className="num" style={{ color: m.parts.length && m.climate ? (m.climate.meets ? "var(--good)" : "#a00000") : undefined, fontWeight: "bold" }}>
-                                {m.parts.length && m.climate ? `−${fmtN(Math.max(0, m.climate.cutPct))} % ${m.climate.meets ? "✓" : "✗"}` : <span className="muted" style={{ fontWeight: "normal" }}>–</span>}
+                                {m.parts.length && m.climate ? `−${fmtN(Math.max(0, m.climate.cutPct))} %` : <span className="muted" style={{ fontWeight: "normal" }}>–</span>}
                               </td>
                                 </>;
                               })()}
@@ -1255,7 +1255,7 @@ export default function Wizard({ win }: { win?: Win }) {
                             {!m.enabled ? <span className="muted">{t("off")}</span>
                               : m.value == null ? <span className="muted">{t("enter a level to use it")}</span>
                               : m.year < stage.startYear ? <span className="muted">{t("before the plan starts")}</span>
-                              : st ? <b style={{ color: st.met ? "var(--good)" : "#a00000" }}>{st.met ? "✓ " : "✗ "}{st.text}</b> : "…"}
+                              : st ? <b style={{ color: st.met ? "var(--good)" : "#a00000" }}>{st.text}</b> : "…"}
                             {st && st.unreachable.length > 0 && <span style={{ color: "#a00000" }}> — {t("your plan cannot reach it for: {b}", { b: st.unreachable.join(", ") })}</span>}
                           </td>
                         </tr>
@@ -1341,7 +1341,7 @@ export default function Wizard({ win }: { win?: Win }) {
                       </div>
                       <div className="sunken-panel" style={{ padding: 0, minHeight: 0, flex: 2 }}>
                         <table className="list sheet">
-                          <thead><tr><th>{t("Building")}</th>{doneItems.length > 0 && <th title={t("Already done")}>✓</th>}{Array.from({ length: stage.years }, (_, y) => <th key={y} style={{ textAlign: "center" }}>{String(stage.startYear + y).slice(2)}</th>)}</tr></thead>
+                          <thead><tr><th>{t("Building")}</th>{doneItems.length > 0 && <th title={t("Already done")}>{t("Done")}</th>}{Array.from({ length: stage.years }, (_, y) => <th key={y} style={{ textAlign: "center" }}>{String(stage.startYear + y).slice(2)}</th>)}</tr></thead>
                           <tbody>
                             {stageBuildings.map((b) => (
                               <tr key={b.id}>
@@ -1621,7 +1621,7 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
                         <td className="num">{nf(r.heat, 1)} MWh</td>
                         <td className="num" style={{ color: r.money < 0 ? "#a00000" : undefined }}>{sek(r.money)}</td>
                         <td className="num">{nf(r.co2)}</td>
-                        <td className="num" style={{ color: r.climate.meets ? "var(--good)" : "#a00000" }}>{nf(r.climate.pet)} (−{nf(Math.max(0, r.climate.cutPct))} %) {r.climate.meets ? "✓" : "✗"}</td>
+                        <td className="num" style={{ color: r.climate.meets ? "var(--good)" : "#a00000" }}>{nf(r.climate.pet)} (−{nf(Math.max(0, r.climate.cutPct))} %)</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1658,7 +1658,7 @@ function CompareDialog({ row, bm, bodies, prices, initial, onUse, onClose }: {
                     <td className="num" style={{ ...B(money === best.money), color: money < 0 ? "#a00000" : undefined }}>{sek(money)}</td>
                     <td className="num" style={B(co2 === best.co2)}>{nf(co2)}</td>
                     <td className="num" style={{ ...B(climate.pet === best.pet), color: climate.meets ? "var(--good)" : "#a00000" }}>
-                      {nf(climate.pet)} (−{nf(Math.max(0, climate.cutPct))} %) {climate.meets ? "✓" : "✗"}</td>
+                      {nf(climate.pet)} (−{nf(Math.max(0, climate.cutPct))} %)</td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       <button className="btn mini" title={t("Make this the building's plan in the Measures step")} onClick={() => { onUse(v.pkg); onClose(); }}>{t("Use plan")}</button>
                       <button className="btn mini" title={t("Remove")} disabled={variants.length < 2} onClick={() => setVariants((vs) => vs.filter((x) => x.id !== v.id))}>×</button>

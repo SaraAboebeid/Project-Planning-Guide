@@ -195,7 +195,7 @@ export function OptimiserPanel({ rows, models, prices, selId, onOpen, onProposeA
                     {describe(p.pkg).map((b, j) => <div key={j}><b>{b.part}:</b> {b.what}</div>)}
                   </td>
                   {goals.map((k) => <td key={k} className="num">{fmt(k, p.v[k])}</td>)}
-                  <td className="num" style={{ fontWeight: "bold", color: p.meetsGoal ? "var(--good)" : "#a00000" }}>−{nf(Math.max(0, today ? (1 - p.e.petKwhM2 / today) * 100 : 0))} % {p.meetsGoal ? "✓" : "✗"}</td>
+                  <td className="num" style={{ fontWeight: "bold", color: p.meetsGoal ? "var(--good)" : "#a00000" }}>−{nf(Math.max(0, today ? (1 - p.e.petKwhM2 / today) * 100 : 0))} %</td>
                   <td><button className="btn mini" onClick={() => onOpen(rowId!, p.pkg)}>{t("Open in designer")}</button></td>
                 </tr>
               ))}

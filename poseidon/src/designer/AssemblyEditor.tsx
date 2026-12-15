@@ -79,8 +79,8 @@ export default function AssemblyEditor({ part, layers, onChange, u0, existingLab
         <Stat label={t("Embodied carbon")} value={nf(fig.co2M2, 1)} unit="kg CO₂e/m²" sub={fig.co2Approx ? t("partly typical values") : "Wikells"} />
       </div>
       <div className="small" style={{ color: ok ? "var(--good)" : "var(--bad)", fontWeight: "bold" }}>
-        {ok ? t("✓ Meets the renovation requirement of the building regulations (U ≤ {u})", { u: target })
-          : t("✗ Does not meet the renovation requirement of the building regulations (U ≤ {u})", { u: target })}
+        {ok ? t("Meets the renovation requirement of the building regulations (U ≤ {u})", { u: target })
+          : t("Does not meet the renovation requirement of the building regulations (U ≤ {u})", { u: target })}
         <button className="btn mini" style={{ marginLeft: 6 }} onClick={() => setHelp((h) => !h)} title={t("What do these numbers mean?")}>?</button>
       </div>
       {help && (

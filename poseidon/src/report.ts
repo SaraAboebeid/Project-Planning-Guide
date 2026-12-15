@@ -48,7 +48,7 @@ export interface ReportContent {
   staged?: {
     startYear: number; years: number; budget: number; carbonPriceSekT: number; costGrowthPct: number; maxBuildingsPerYear: number | null;
     planCost: number; fittedCost: number; measures: number; fitted: number; unscheduled: string[];
-    milestones?: string[]; done?: string[]; robustness?: string;
+    milestones?: (string | { text: string; met: boolean })[]; done?: string[]; robustness?: string;   // milestone string = reports saved before 2026-12-15
     rows: { year: number; spend: number; cum: number; budgetCum: number; done: string; bill: number; co2T: number; meet: number; n: number; final?: boolean }[];
   };
   notes: string[];
@@ -85,7 +85,7 @@ export function reportHtml(title: string, c: ReportContent): string {
       <td class="n">${m.paybackYr == null ? "–" : num(m.paybackYr)}</td>
       ${lcaCols ? `<td class="n">${m.lccSavingSEK == null ? "–" : sek(m.lccSavingSEK)}</td><td class="n">${num(m.embodiedT, 1)}</td>
       <td class="n">${num(m.opCo2BeforeT, 1)} → ${num(m.opCo2AfterT, 1)}</td>
-      <td class="n">${num(m.petBefore)} → <b>${num(m.petAfter)}</b> (−${num(Math.max(0, m.cutPct ?? 0))} %) ${m.meetsGoal ? "✓" : "✗"}</td>` : ""}</tr>`).join("");
+      <td class="n">${num(m.petBefore)} → <b style="color:${m.meetsGoal ? "#1b7a3a" : "#a00000"}">${num(m.petAfter)} (−${num(Math.max(0, m.cutPct ?? 0))} %)</b></td>` : ""}</tr>`).join("");
   const dec = c.decision;
   const decision = dec ? `<h2>${esc(t("Which plan holds up if energy prices change?"))}</h2>
 <div class="muted">${esc(t("Net benefit over {n} years (energy bills saved minus investment, replacements and upkeep, present value) in each price future. Regret = how much worse than the best plan for that future. Minimax regret picks the plan whose worst regret is smallest.", { n: c.studyPeriodYr ?? 50 }))}</div>
@@ -130,7 +130,7 @@ ${lcaCols ? `<th>${esc(t("Life-cycle saving ({n} yr)", { n: c.studyPeriodYr ?? 5
 <td class="n">${num(c.totals.savingMWh, 1)}</td><td class="n">${sek(c.totals.cost)}</td><td class="n">${sek(c.totals.annualSavingSEK)}</td>
 <td class="n">${c.totals.annualSavingSEK > 0 ? num(c.totals.cost / c.totals.annualSavingSEK) : "–"}</td>
 ${lcaCols ? `<td class="n">${c.totals.lccSavingSEK == null ? "–" : sek(c.totals.lccSavingSEK)}</td><td class="n">${num(c.totals.embodiedT, 1)}</td>
-<td class="n">${num(c.totals.opCo2BeforeT, 1)} → ${num(c.totals.opCo2AfterT, 1)}</td><td class="n">${c.totals.meetGoal ?? "–"} ✓</td>` : ""}</tr>` : ""}</tbody></table>
+<td class="n">${num(c.totals.opCo2BeforeT, 1)} → ${num(c.totals.opCo2AfterT, 1)}</td><td class="n">${c.totals.meetGoal ?? "–"}</td>` : ""}</tr>` : ""}</tbody></table>
 <div class="muted">${esc(t("Heat price used:"))} ${num(c.heatPriceSEK, 2)} SEK/kWh${c.elPriceSEK != null ? ` · ${esc(t("Electricity"))} ${num(c.elPriceSEK, 2)} SEK/kWh` : ""}</div>` : ""}
 ${climate}
 ${decision}
@@ -138,7 +138,7 @@ ${c.staged ? `<h2>${esc(t("Staged plan"))} ${c.staged.startYear}–${c.staged.st
 <div>${esc(t("Budget"))} ${sek(c.staged.budget)} ${esc(t("over"))} ${c.staged.years} ${esc(t("years"))} · ${esc(t("CO₂ price (SEK/t)"))} ${num(c.staged.carbonPriceSekT)} · ${esc(t("Cost growth (%/yr)"))} ${num(c.staged.costGrowthPct, 1)}${c.staged.maxBuildingsPerYear ? ` · ${esc(t("Max buildings per year"))} ${c.staged.maxBuildingsPerYear}` : ""}</div>
 <div>${esc(t("Fits in the budget"))}: <b>${c.staged.fitted} / ${c.staged.measures}</b> ${esc(t("measures"))} (${sek(c.staged.fittedCost)} ${esc(t("of"))} ${sek(c.staged.planCost)})</div>
 ${c.staged.unscheduled.length ? `<div style="color:#a00000">${esc(t("Does not fit"))}: ${esc(c.staged.unscheduled.join(" · "))}</div>` : ""}
-${c.staged.milestones?.length ? `<ul>${c.staged.milestones.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : ""}
+${c.staged.milestones?.length ? `<ul>${c.staged.milestones.map((m) => typeof m === "string" ? `<li>${esc(m)}</li>` : `<li style="color:${m.met ? "#1b7a3a" : "#a00000"}">${esc(m.text)}</li>`).join("")}</ul>` : ""}
 ${c.staged.done?.length ? `<div>${esc(t("Already done (kept fixed)"))}: ${esc(c.staged.done.join(" · "))}</div>` : ""}
 ${c.staged.robustness ? `<div>${esc(c.staged.robustness)}</div>` : ""}
 <table><thead><tr><th>${esc(t("Year"))}</th><th>${esc(t("Spend"))}</th><th>${esc(t("Spent so far / budget released"))}</th><th>${esc(t("Measures done this year"))}</th>
