@@ -88,7 +88,7 @@ export function useMeasures(m: ReturnType<typeof useRenovation>, active: boolean
   };
   const packageOf = (rowId: string): Package => ({
     envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, chosen(rowId, c)]).filter(([, v]) => v)) as Envelope,
-    heating: chosen(rowId, "Heating") || BASE_SYSTEM,
+    heating: BASE_SYSTEM,   // district heating only (2026-12-15); a heat pump saved earlier is ignored
     // heat-recovery ventilation chosen in Step 3 (2026-12-07)
     ...(plan.ventilation?.[rowId] === "FTX" ? { ventilation: "FTX" as const } : {}),
   });
@@ -192,7 +192,6 @@ export function useMeasures(m: ReturnType<typeof useRenovation>, active: boolean
       { id: "yours", label: "Your plan (Measures)", byRow: from(packageOf) },
       { id: "suggested", label: "Catalogue suggestion (meets Boverket's renovation requirement), keep district heating", byRow: from((id) => ({
         envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, suggested(id, c)]).filter(([, v]) => v)) as Envelope, heating: BASE_SYSTEM })) },
-      { id: "hp", label: "Ground-source heat pump only, no envelope work", byRow: from(() => ({ envelope: {}, heating: "gshp" })) },
       { id: "lcc", label: "Optimiser: lowest life-cycle cost", byRow: front("lcc") },
       { id: "carbon", label: "Optimiser: lowest life-cycle carbon", byRow: front("carbon") },
       { id: "goal", label: "Optimiser: cheapest that meets 84 kWh/m²", byRow: front("goal") },
@@ -372,7 +371,7 @@ export default function RenoMeasures() {
       <header style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <div className="ft-eyebrow">{t("Renovation · Step {n}", { n: 4 })}</div>
         <h1 className="ft-h1">{t("Measures and the 10-year staged plan")}</h1>
-        <p className="ft-lead">{t("What to do to each building and when. Pick a measure per part and a heating system - or let the optimiser find the lowest life-cycle cost, the lowest carbon or the cheapest that meets the climate goal - then spread the work over 10 years within the budget.")}</p>
+        <p className="ft-lead">{t("What to do to each building and when. Pick a measure per part (every building stays on district heating) - or let the optimiser find the lowest life-cycle cost, the lowest carbon or the cheapest that meets the climate goal - then spread the work over 10 years within the budget.")}</p>
       </header>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         {([["measures", "Measures per building"], ["targets", "Targets and robustness"], ["staged", "10-year staged plan"], ["catalogue", "Catalogue and prices"]] as [Tab, string][]).map(([k, l]) => (
@@ -410,7 +409,6 @@ export default function RenoMeasures() {
               <thead><tr>
                 <th style={th}>{t("Building")}</th>
                 {MEASURE_COMPONENTS.map((c) => <th key={c} style={th}>{t(PART_LABEL[c])}</th>)}
-                <th style={th}>{t("Heating system")}</th>
                 <th style={{ ...th, textAlign: "right" }}>{t("Investment")}</th>
                 <th style={{ ...th, textAlign: "right" }} title={t("Space heating before → after, kWh/m² (energy model)")}>{t("Heat, kWh/m²")}</th>
                 <th style={{ ...th, textAlign: "right" }}>{t("Saved, SEK/yr")}</th>
@@ -428,12 +426,6 @@ export default function RenoMeasures() {
                         <td key={c} style={td}><MeasureSelect c={c} u0={row.bm?.u0[c] ?? null} value={x.chosen(row.r.id, c)} onChange={(code) => x.setChoice(row.r.id, c, code)} />
                           {row.bm && <div style={{ fontSize: 10.5, color: "var(--muted)" }}>U {row.bm.u0[c] ?? "?"} · {fmtN(row.bm.partArea[c])} m²</div>}</td>
                       ))}
-                      <td style={td}>
-                        <select value={x.chosen(row.r.id, "Heating") || BASE_SYSTEM} onChange={(e) => x.setChoice(row.r.id, "Heating", e.target.value)}
-                          style={{ width: 150, fontSize: 12, padding: "3px 4px", border: "1px solid var(--line-strong)" }}>
-                          {HEATING_SYSTEMS.map((s) => <option key={s.id} value={s.id}>{t(s.name)}</option>)}
-                        </select>
-                      </td>
                       <td style={tdNum}>{sekShort(row.cost)}</td>
                       <td style={tdNum}>{fmtN(row.before / a)} → {row.ev ? fmtN(row.ev.heatKwh / a) : "—"}{row.estimate && <span title={t("Estimate until the energy model has run")}> *</span>}</td>
                       <td style={tdNum}>{fmtN(row.annual)}</td>
@@ -620,7 +612,7 @@ function Staged({ m, x }: { m: ReturnType<typeof useRenovation>; x: ReturnType<t
         {x.unscheduled.length > 0 && <Notice tone="warn">{t("Not within the budget or the period ({n}): {l}", { n: x.unscheduled.length, l: x.unscheduled.map((i) => `${i.address}: ${t(i.part === "Heating" ? "Heating system" : i.part)}`).join(", ") })}</Notice>}
         {Object.keys(s.done).length > 0 && <p style={{ fontSize: 12.5, color: "var(--muted)" }}>{t("Already carried out: {n} measures.", { n: Object.keys(s.done).length })} <button className="ft-btn" style={{ padding: "2px 8px", fontSize: 12 }} onClick={() => x.updateStage({ done: {} })}>{t("Reset")}</button></p>}
         <p style={{ margin: "8px 0 0", fontSize: 11.5, color: "var(--muted)", lineHeight: 1.6 }}>
-          {t("The timing is optimised (a mixed-integer programme, HiGHS) in this order: reach the targets as far as the budget allows; fit as much of the plan as possible; then the timing worth the most over 50 years. The budget is released evenly over the period and unspent money carries over; prices rise with inflation and real cost growth. A building's heating system is changed only after its envelope work, and windows go in with or after the walls. Solved for each of four energy-price futures.")}
+          {t("The timing is optimised (a mixed-integer programme, HiGHS) in this order: reach the targets as far as the budget allows; fit as much of the plan as possible; then the timing worth the most over 50 years. The budget is released evenly over the period and unspent money carries over; prices rise with inflation and real cost growth. Windows go in with or after the walls. Solved for each of four energy-price futures.")}
         </p>
       </Card>
     </>)}
@@ -637,29 +629,12 @@ export function Catalogue({ m }: { m: ReturnType<typeof useRenovation> }) {
     <Card>
       <SectionTitle>{t("Energy prices")}</SectionTitle>
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
-        {(["district_heating", "electricity", "biomass"] as const).map((k) => (
-          <NumField key={k} label={`${t(k === "district_heating" ? "District heating" : k === "electricity" ? "Electricity" : "Biomass")}, SEK/kWh`} value={hvacPrice(k)} step={0.05}
+        {(["district_heating", "electricity"] as const).map((k) => (
+          <NumField key={k} label={`${t(k === "district_heating" ? "District heating" : "Electricity (ventilation fans)")}, SEK/kWh`} value={hvacPrice(k)} step={0.05}
             onChange={(v) => setCarrier("prices", k, v === defaultPrice(k) ? null : v)} width={190} />
         ))}
       </div>
       <p style={{ margin: "8px 0 0", fontSize: 11.5, color: "var(--muted)" }}>{t("Defaults: Göteborg Energi district heating 2024–25 and SE3 retail electricity; CO₂ {dh} / {el} kg/kWh. Replace them with Framtiden's own tariffs - every step updates.", { dh: CARBON.district_heating, el: CARBON.electricity })}</p>
-    </Card>
-    <Card>
-      <SectionTitle>{t("Heating systems")}</SectionTitle>
-      <div style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse" }}>
-          <thead><tr>
-            <th style={th}>{t("System")}</th><th style={th}>{t("Energy")}</th><th style={{ ...th, textAlign: "right" }}>{t("Seasonal efficiency")}</th>
-            <th style={{ ...th, textAlign: "right" }}>{t("Fixed cost, SEK")}</th><th style={{ ...th, textAlign: "right" }}>{t("Per kW, SEK")}</th>
-            <th style={{ ...th, textAlign: "right" }}>{t("Upkeep, %/yr")}</th><th style={{ ...th, textAlign: "right" }}>{t("Life, yr")}</th>
-          </tr></thead>
-          <tbody>{HEATING_SYSTEMS.map((s) => (
-            <tr key={s.id}><td style={{ ...td, fontWeight: 600, whiteSpace: "normal" }} title={s.note}>{t(s.name)}</td><td style={td}>{t(s.carrier === "district_heating" ? "District heating" : s.carrier === "electricity" ? "Electricity" : s.carrier)}</td>
-              <td style={tdNum}>{s.spf.base}</td><td style={tdNum}>{fmtN(s.capexFixedSek)}</td><td style={tdNum}>{fmtN(s.capexPerKwSek + (s.groundLoopPerKwSek ?? 0))}</td>
-              <td style={tdNum}>{fmtN(s.omFractionYr * 100, 1)}</td><td style={tdNum}>{s.lifetimeYr}</td></tr>
-          ))}</tbody>
-        </table>
-      </div>
     </Card>
     <Card>
       <SectionTitle right={<input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search the catalogue")} style={{ padding: "5px 8px", border: "1px solid var(--line-strong)", width: 220 }} />}>

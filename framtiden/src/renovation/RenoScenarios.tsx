@@ -41,7 +41,7 @@ import MaterialSources from "../newdev/MaterialSources";
 import { useLayerPrices, useWikellsProducts } from "../newdev/layerPrices";
 
 type StepId = LayerPart | "Windows" | "heating" | "vent";
-const STEPS: StepId[] = ["Walls", "Roof", "Floor", "Windows", "heating", "vent"];
+const STEPS: StepId[] = ["Walls", "Roof", "Floor", "Windows", "vent"];   // no heating step: district heating only (2026-12-15)
 const STEP_LABEL: Record<StepId, string> = { Walls: "External walls", Roof: "Roof", Floor: "Ground floor", Windows: "Windows", heating: "Heating system", vent: "Ventilation" };
 const EXISTING_LABEL: Record<LayerPart, string> = { Walls: "Existing wall", Roof: "Existing roof / attic floor", Floor: "Existing ground floor" };
 const PART: Record<MeasureComponent, string> = { Walls: "Walls", Windows: "Windows", Roof: "Roof", Floor: "Floor" };
@@ -459,7 +459,7 @@ function Designer({ m, kit, results, scenario, setScenario, owns, saveOwns, newO
         </div>
       </div>
       <p style={{ margin: "0 0 10px", fontSize: 12.5, color: "var(--ink-2)", lineHeight: 1.5 }}>
-        {intro ?? t("Your own scenario: the same layers, windows, heating and ventilation on every building - each building keeps its own existing construction, so its U-values after differ.")}
+        {intro ?? t("Your own scenario: the same layers, windows and ventilation on every building (district heating kept) - each building keeps its own existing construction, so its U-values after differ.")}
       </p>
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.35fr) minmax(360px, 1fr)", gap: 16, alignItems: "start" }}>

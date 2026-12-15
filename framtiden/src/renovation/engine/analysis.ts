@@ -61,9 +61,13 @@ export const DEFAULT_PRICES: Prices = {
 const carbonNow = (): Record<CarrierKey, number> =>
   ({ district_heating: hvacCarbon("district_heating"), electricity: hvacCarbon("electricity"), biomass: hvacCarbon("biomass") });
 export let CARBON: Record<CarrierKey, number> = carbonNow();
-export let HEATING_SYSTEMS: HvacSystem[] = hvacSystems();
-subscribeHvac(() => { CARBON = carbonNow(); HEATING_SYSTEMS = hvacSystems(); });
 export const BASE_SYSTEM = "dh_keep";
+/* District heating only (user's decision 2026-12-15, Framtiden and Poseidon): no heat-pump, pellet or
+   electric heating options - every building keeps district heating. Electricity still counts for the
+   fans of heat-recovery ventilation (FTX). To bring the alternatives back, drop the filter. */
+const dhOnly = () => hvacSystems().filter((s) => s.id === BASE_SYSTEM);
+export let HEATING_SYSTEMS: HvacSystem[] = dhOnly();
+subscribeHvac(() => { CARBON = carbonNow(); HEATING_SYSTEMS = dhOnly(); });
 
 /** Energy-price futures for the regret analysis: the main planner's Low / Medium /
  *  High (×0.5 / ×1 / ×2 on today's price), plus one where only electricity gets
