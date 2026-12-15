@@ -51,7 +51,7 @@ export default function MeasuresDesigner({ win }: { win: Win }) {
 /** Another building the saved design can be copied to, with what it has now (part → code). */
 export interface CopyTarget { id: string; addr: string; chosen: Partial<Record<string, string>> }
 
-export function DesignerBody({ rowId, initial: initialProp, embedded = false, others, proposal, onProposalEnd }: {
+export function DesignerBody({ rowId, initial: initialProp, embedded = false, others, proposal, onProposalEnd, scenarioName, no3d = false }: {
   rowId: string; initial?: Partial<Record<string, string>>; embedded?: boolean;
   /** "Copy to other buildings…" (2026-12-14): the buildings the saved design can be copied to. */
   others?: CopyTarget[];
@@ -59,7 +59,14 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
   proposal?: Partial<Record<string, string>>;
   /** Called when the proposal is saved or dropped. */
   onProposalEnd?: () => void;
+  /** Where "Save" goes (2026-12-15, user: "don't know what I am adding to which scenario"):
+      a scenario's name, or null/undefined = the plan. Shown above the building and on the button. */
+  scenarioName?: string | null;
+  /** Only the part editor, no 3D (the plan's and a scenario's editors side by side, 2026-12-15).
+      With no3d and no scenarioName the design is saved in the PLAN even while a scenario is open. */
+  no3d?: boolean;
 }) {
+  const saveTo = no3d && !scenarioName ? "plan" as const : "open" as const;
   const [, t] = useLang();
   const { data, rows, st } = useStock();
   const catVer = useCatalogueVersion();
@@ -228,11 +235,13 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
         parts[c] = m?.code ?? "";
         if (m && (m.code.startsWith("ds:") || !MEASURE_BY_CODE.get(m.code))) made.push(m);
       }
-      const next = await applyDesign(r.id, parts, made);
+      const next = await applyDesign(r.id, parts, made, saveTo);
       setSaved(next[r.id] ?? parts);
       setTouched(new Set());
       onProposalEnd?.();
-      setStatus({ ok: true, text: t("Saved: the Renovation Wizard's Measures step now uses this design for {a}.", { a: r.b.addr ?? r.id }) });
+      setStatus({ ok: true, text: scenarioName
+        ? t("Saved in scenario \"{name}\" for {a}. The plan is unchanged.", { name: scenarioName, a: r.b.addr ?? r.id })
+        : t("Saved in the plan for {a}.", { a: r.b.addr ?? r.id }) });
     } catch (e) {
       setStatus({ ok: false, text: t("Could not save: {e}", { e: String((e as Error).message ?? e) }) });
     } finally { setBusy(false); }
@@ -273,7 +282,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
     setBusy(true);
     try {
       const todo = copyRows.filter((x) => copyPick.has(x.o.id) && Object.keys(x.parts).length);
-      await applyDesigns(Object.fromEntries(todo.map((x) => [x.o.id, x.parts])), []);
+      await applyDesigns(Object.fromEntries(todo.map((x) => [x.o.id, x.parts])), [], saveTo);
       setStatus({ ok: true, text: t("Copied to {n} buildings.", { n: todo.length }) });
       setCopyOpen(false); setCopyPick(new Set());
     } catch (e) {
@@ -284,7 +293,14 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
   return (
     <div className={embedded ? undefined : "window-body"} style={{ display: "flex", flexDirection: "row", gap: 6, overflow: "hidden", ...(embedded ? { flex: 1, minHeight: 0, minWidth: 0 } : {}) }}>
       {/* ── left: the building in 3D ── */}
-      <div className="col" style={{ flex: "1.15 1 0", minWidth: 320, gap: 4 }}>
+      {!no3d && <div className="col" style={{ flex: "1.15 1 0", minWidth: 320, gap: 4 }}>
+        {embedded && (
+          <div style={{ padding: "3px 6px", border: "2px solid #000", background: scenarioName ? "#fff" : "var(--face)", fontWeight: "bold" }}>
+            {scenarioName
+              ? t("You are designing in scenario \"{name}\". Saving changes the scenario only - the plan stays as it is.", { name: scenarioName })
+              : t("You are designing in the plan. Saving changes the plan.")}
+          </div>
+        )}
         <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
           <b>{r.b.addr ?? r.id}</b>
           <span className="small muted">{t("{a} m² heated · built {y}", { a: nf(bm.areaM2), y: r.b.year ?? "?" })}</span>
@@ -301,16 +317,21 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
           <span className="row" style={{ gap: 3 }}><span style={{ width: 10, height: 10, background: "#dcd9d0", border: "1px solid #808080" }} />{t("no measure")}</span>
         </div>
         <div className="small muted">{t("Built from the building's outline and the energy model's floors, height and window share. Click a wall, window, roof or floor to work on it; drag to turn, scroll to zoom.")}</div>
-      </div>
+      </div>}
 
       {/* ── right: the renovation part by part ── */}
-      <div className="col" style={{ flex: "1 1 0", minWidth: 470, gap: 0, minHeight: 0 }}>
+      <div className="col" style={{ flex: "1 1 0", minWidth: no3d ? 0 : 470, gap: 0, minHeight: 0 }}>
+        {no3d && (
+          <div style={{ padding: "3px 6px", marginBottom: 4, border: "2px solid #000", background: scenarioName ? "#fff" : "var(--face)", fontWeight: "bold" }}>
+            {scenarioName ? t("SCENARIO \"{name}\" - saving changes this scenario only", { name: scenarioName }) : t("PLAN - saving changes the plan")}
+          </div>
+        )}
         <div className="tabs">
           {STEPS.map((s, i) => (
             <button key={s} className={`tab${step === s ? " on" : ""}`} onClick={() => setStep(s)}>{i + 1} {t(STEP_LABEL[s])}{changed(s) ? " ●" : ""}</button>
           ))}
         </div>
-        <div className="tab-panel col" style={{ gap: 6 }}>
+        <div className="tab-panel col" style={{ gap: 6, ...(no3d ? { flex: 1, minHeight: 0, overflowY: "auto" } : {}) }}>
           {!products && reg.loaded && <div className="hint small">{reg.error ? t(reg.error) : t("The Wikells material register is not available.")}</div>}
           {fromChoices?.notes.map((n, i) => <div key={i} className="hint small">{n}</div>)}
 
@@ -386,13 +407,13 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
           <fieldset className="group" style={{ marginTop: "auto" }}>
             {proposal && (
               <div className="small" style={{ background: "#ffffe1", border: "1px solid #8a5a00", padding: "3px 6px", marginBottom: 4, whiteSpace: "normal" }}>
-                <b>{t("Optimiser suggestion - not saved yet.")}</b> {t("Parts marked ● differ from what is saved. Change anything you like, then press \"Use for this building\" to keep it, or drop the suggestion.")}
+                <b>{t("Optimiser suggestion - not saved yet.")}</b> {t("Parts marked ● differ from what is saved. Change anything you like, then press the save button to keep it, or drop the suggestion.")}
               </div>
             )}
             <legend>{t("This building with the design")}</legend>
             {!anything ? (
               <div className="small muted" style={{ padding: "4px 2px" }}>
-                {t("Nothing chosen yet. Pick a part above (walls, roof, ground floor or windows), add what you want to do, and press \"Use for this building\". Parts you leave alone are not renovated - you can do only the roof, for example.")}
+                {t("Nothing chosen yet. Pick a part above (walls, roof, ground floor or windows), add what you want to do, and press the save button. Parts you leave alone are not renovated - you can do only the roof, for example.")}
               </div>
             ) : <>
             <table className="list sheet small">
@@ -422,11 +443,11 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
             </div>
             </>}
             <div className="row" style={{ marginTop: 6, flexWrap: "wrap" }}>
-              <button className="btn default" disabled={busy || (!anything && !unsaved)} onClick={() => void use()}>{busy ? t("Saving…") : t("Use for this building")}</button>
+              <button className="btn default" disabled={busy || (!anything && !unsaved)} onClick={() => void use()}>{busy ? t("Saving…") : scenarioName ? t("Save in \"{name}\"", { name: scenarioName }) : embedded ? t("Save in the plan") : t("Use for this building")}</button>
               <button className="btn" disabled={!unsaved} onClick={reset}>{proposal ? t("Drop the suggestion") : t("Undo changes")}</button>
               {others && others.length > 1 && (
                 <button className={`btn${copyOpen ? " pressed" : ""}`} disabled={!canCopy && !copyOpen}
-                  title={canCopy ? t("Copy the parts this design renovates to other buildings") : t("Save the design first (\"Use for this building\"); only a saved design can be copied")}
+                  title={canCopy ? t("Copy the parts this design renovates to other buildings") : t("Save the design first (the save button); only a saved design can be copied")}
                   onClick={() => { setCopyOpen(!copyOpen); setCopyPick(new Set()); }}>{t("Copy to other buildings…")}</button>
               )}
               {status && <span className="small" style={{ color: status.ok ? "var(--good)" : "var(--bad)", fontWeight: "bold" }}>{status.text}</span>}

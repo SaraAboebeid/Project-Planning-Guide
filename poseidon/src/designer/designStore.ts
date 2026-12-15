@@ -34,20 +34,23 @@ export function onChoicesSaved(l: (c: Choices) => void) { listeners.add(l); retu
 
 /** Save the designer's choices (part → measure code, "Heating" → system id) for one building,
  *  registering the measures it made. Returns the saved choices of every building. */
-export function applyDesign(rowId: string, parts: Partial<Record<string, string>>, made: Measure[]): Promise<Choices> {
-  return applyDesigns({ [rowId]: parts }, made);
+export function applyDesign(rowId: string, parts: Partial<Record<string, string>>, made: Measure[], to: SaveTo = "open"): Promise<Choices> {
+  return applyDesigns({ [rowId]: parts }, made, to);
 }
+/** Where a design is saved: "open" = the scenario open in the Wizard (the plan when none is), "plan" = always the plan
+ *  (the plan's editor next to a scenario's, 2026-12-15). */
+export type SaveTo = "open" | "plan";
 
 /** The same for several buildings in ONE save ("Copy to other buildings…", 2026-12-14): each
  *  building's listed parts are replaced, its other parts stay as they are. */
-export async function applyDesigns(byRow: Choices, made: Measure[]): Promise<Choices> {
+export async function applyDesigns(byRow: Choices, made: Measure[], to: SaveTo = "open"): Promise<Choices> {
   for (const m of made) designs[m.code] = m;
   bumpCatalogue();
   const cur = (await getSetting<Choices>("measures")) ?? {};
   // a scenario is open in the Wizard: the design goes into that scenario, the plan stays as it is
-  const scen = activeScenario();
+  const scen = to === "plan" ? null : activeScenario();
   let next: Choices = cur;
-  if (scen) setScenarioChoices(scen.id, byRow);
+  if (scen) setScenarioChoices(scen.id, byRow, cur);
   else {
     next = { ...cur };
     for (const [id, parts] of Object.entries(byRow)) next[id] = { ...(cur[id] ?? {}), ...parts };

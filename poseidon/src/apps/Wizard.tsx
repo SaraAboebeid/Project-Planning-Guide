@@ -25,7 +25,7 @@ import { openApp, openFacade, openHistory } from "./launch";
 import { onChoicesSaved } from "../designer/designStore";
 import { DesignerBody } from "./MeasuresDesigner";
 import { OptimiserPanel } from "./OptimiserPanel";
-import { createScenario, deleteScenario, loadScenarios, renameScenario, setActiveScenario, setScenarioChoices, useScenarios, type Scenario } from "../scenarios";
+import { addScenarioBuildings, createScenario, deleteScenario, loadScenarios, markScenarioMerged, removeScenarioBuilding, renameScenario, resetScenarioBuilding, setActiveScenario, useScenarios, type Scenario } from "../scenarios";
 import { useStock, entrances, type Row } from "../useStock";
 import { getSetting, putSetting } from "../stockStore";
 import { inspectStreetView } from "../facadeRun";
@@ -44,7 +44,7 @@ import {
   ASSUMPTIONS, BASE_SYSTEM, CARBON, CLIMATE_FUTURES, CLIMATE_SOURCE, DEFAULT_PRICES, FUTURES, HEATING_SYSTEMS, PRICE_SCENARIOS, withClimate, annuityFactor, baselineEval, buildingModel, climateCheck, goalPet,
   evaluate, measureOptions, optimise, pickFromFront, bestPackage, GOAL_MARGIN, type Objective, stageItems, stageTimeline, stageValue, type StageBuilding, type StageItem, type StageSettings, regretMatrix, scaled, type BuildingModel, type Envelope, type OptPoint, type OptRule, type Package, type Prices,
 } from "../analysis";
-import { printReport, reportHtml, saveReport, type ReportContent, type ReportMeasureRow } from "../report";
+import { printReport, reportHtml, saveReport, type ReportContent, type ReportMeasureRow, type ReportScenario } from "../report";
 import { openReport, reportsChanged } from "./ReportsApps";
 
 type ReportRows = "flagged" | "top20" | "all";
@@ -52,7 +52,7 @@ type ReportRows = "flagged" | "top20" | "all";
 const STEPS = [
   { id: "data", title: "Buildings & data", blurb: "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. The ranking and the later steps use every building on the list." },
   { id: "ranking", title: "Ranking", blurb: "Which buildings to renovate first, why, and which parts of each. Flag the buildings to plan measures for." },
-  { id: "measures", title: "Measures", blurb: "Design the renovation of each flagged building in 3D: choose only the parts you want to renovate (walls, roof, ground floor, windows) and press \"Use for this building\". Every building stays on district heating. A building starts with nothing chosen. Or let the tool suggest the cheapest package that meets the climate goal, and use the optimiser to weigh more goals. The energy model (EPSM) recalculates the heating after renovation." },
+  { id: "measures", title: "Measures", blurb: "Design the renovation of each flagged building in 3D: choose only the parts you want to renovate (walls, roof, ground floor, windows) and press the save button. Every building stays on district heating. A building starts with nothing chosen. Or let the tool suggest the cheapest package that meets the climate goal, and use the optimiser to weigh more goals. The energy model (EPSM) recalculates the heating after renovation." },
   { id: "goal", title: "Robustness & future climate", blurb: "Which plan holds up best if energy prices change and the climate gets warmer? Each plan is valued in every combination of price and climate future; minimax regret picks the plan whose worst case is least bad. Whether each building meets the climate goal is shown in Measures." },
   { id: "staged", title: "Staged plan", blurb: "Spread your plan over the years within a budget. Enter the number of years and the budget; the optimiser decides which measure is done in which year and recalculates the timeline." },
   { id: "report", title: "Report", blurb: "Save the ranking and measures as a report in the Reports folder, or print it." },
@@ -300,10 +300,13 @@ export default function Wizard({ win }: { win?: Win }) {
     if (v !== undefined && (!v || c === "Heating" || MEASURE_BY_CODE.get(v))) return v;
     return planChosen(rowId, c);
   };
-  /** The open scenario's choice (the plan's when no scenario is open). */
-  const chosen = (rowId: string, c: ChoiceKey): string => chosenIn(scen, rowId, c);
+  /** What Steps 3–6 compute with: always the plan (2026-12-15: a scenario is only shown, side by side,
+      in the Measures step until it is merged). */
+  const chosen = (rowId: string, c: ChoiceKey): string => planChosen(rowId, c);
+  /** The open scenario's choice (its own change, else the plan's). */
+  const scenChosen = (rowId: string, c: ChoiceKey): string => chosenIn(scen, rowId, c);
   /** Does the open scenario change this part of this building (compared with the plan)? */
-  const changedHere = (rowId: string, c: ChoiceKey): boolean => !!scen && chosenIn(scen, rowId, c) !== planChosen(rowId, c);
+  const changedHere = (rowId: string, c: ChoiceKey): boolean => !!scen && scenChosen(rowId, c) !== planChosen(rowId, c);
   /** The plan: what the user saved for the building (2026-12-14: nothing until they design it -
       no automatic suggestion; a part left alone is not renovated). */
   const planChosen = (rowId: string, c: ChoiceKey): string => {
@@ -312,25 +315,20 @@ export default function Wizard({ win }: { win?: Win }) {
     return v && (c === "Heating" || MEASURE_BY_CODE.get(v)) ? v : "";
   };
   const saveChoices = (next: typeof choices) => { void putSetting("measures", next).catch(() => {}); return next; };
-  /** Set a whole package (all parts + heating) on several buildings at once. */
-  const applyPackages = (byRow: Record<string, Package>) => {
-    if (scen) {
-      setScenarioChoices(scen.id, Object.fromEntries(Object.entries(byRow).map(([rowId, p]) =>
-        [rowId, { ...Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, p.envelope[c] ?? ""])), Heating: p.heating }])));
-      return;
-    }
-    applyPlanPackages(byRow);
-  };
+  /** Set a whole package (all parts + heating) on several buildings at once - always in the PLAN
+      (2026-12-15, user: the optimiser works on the plan; scenarios are the alternatives you compare it with). */
+  const applyPackages = (byRow: Record<string, Package>) => applyPlanPackages(byRow);
   const applyPlanPackages = (byRow: Record<string, Package>) => setChoices((s) => {
     const next = { ...s };
     for (const [rowId, p] of Object.entries(byRow))
       next[rowId] = { ...Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, p.envelope[c] ?? ""])), Heating: p.heating };
     return saveChoices(next);
   });
-  const packageOf = (rowId: string): Package => ({
-    envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, chosen(rowId, c)]).filter(([, v]) => v)) as Envelope,
+  const packageWith = (choose: (rowId: string, c: ChoiceKey) => string) => (rowId: string): Package => ({
+    envelope: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, choose(rowId, c)]).filter(([, v]) => v)) as Envelope,
     heating: BASE_SYSTEM,   // district heating only (2026-12-15); a heat pump saved earlier is ignored
   });
+  const packageOf = packageWith(chosen);
 
   /* Building models for the analysis (RC baseline, areas, U today). */
   const models = useMemo(() => {
@@ -346,9 +344,14 @@ export default function Wizard({ win }: { win?: Win }) {
      unsaved in the designer until the user saves them (one by one, or all at once). */
   const [optOpen, setOptOpen] = useState(false);
   const [proposals, setProposals] = useState<Record<string, Package>>({});
+  /** Buildings the open scenario brings in from the list (not flagged in the plan). */
+  const scenAdded = useMemo(() => (scen?.added ?? []).filter((id) => rowOf.has(id) && !flagged.has(id)), [scen, rowOf, flagged]);
+  /** The scenario's buildings: the flagged ones plus those it added. */
+  const scenRows = useMemo(() => (scen ? [...measureRows, ...scenAdded.map((id) => rowOf.get(id)!)] : []), [scen, measureRows, scenAdded, rowOf]);
   const scopeIds = (sc: Scenario | null) => {
     const ids = measureRows.map((r) => r.id);
-    return sc?.buildings ? ids.filter((id) => sc.buildings!.includes(id)) : ids;
+    const own = sc?.buildings ? ids.filter((id) => sc.buildings!.includes(id)) : ids;
+    return sc ? [...own, ...scenAdded] : own;
   };
   const partsOf = (p: Package): Record<string, string> =>
     ({ ...Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, p.envelope[c] ?? ""])), Heating: p.heating });
@@ -375,6 +378,9 @@ export default function Wizard({ win }: { win?: Win }) {
   }
   /* New scenario form */
   const [newScen, setNewScen] = useState<{ name: string; scope: "all" | "pick"; pick: Set<string>; copy: boolean } | null>(null);
+  /* Add buildings from the list to the open scenario, and the merge window (2026-12-15) */
+  const [addScen, setAddScen] = useState<{ q: string; pick: Set<string> } | null>(null);
+  const [mergeTicks, setMergeTicks] = useState<Set<string> | null>(null);
   useEffect(() => { setFronts({}); }, [catVer, prices]);
   /* Optimise every flagged building in the background once its energy model is there, for the
      optimiser's plans in the robustness step (fronts are cached until prices/catalogue change). */
@@ -421,48 +427,75 @@ export default function Wizard({ win }: { win?: Win }) {
   // EPSM RC with the measures' U-values, recalculated automatically (debounced).
   const [after, setAfter] = useState<Record<string, RcRes>>({});
   const [measureBusy, setMeasureBusy] = useState(false);
+  /** The energy-model inputs for some buildings with their chosen measures (buildings with none are left out). */
+  const rcBodies = (rs: Row[], choose: (rowId: string, c: ChoiceKey) => string): RcBody[] => {
+    const bodies: RcBody[] = [];
+    for (const r of rs) {
+      const u: Partial<Record<string, number>> = {};
+      for (const c of MEASURE_COMPONENTS) { const m = MEASURE_BY_CODE.get(choose(r.id, c)); if (m) u[U_FIELD[c]] = uAfter(m, u0Of(r.id, c)); }
+      if (!Object.keys(u).length) continue;
+      for (const b of allBodies.filter((x) => r.ids.includes(x.id))) bodies.push({ ...b, edits: { ...b.edits, ...u } });
+    }
+    return bodies;
+  };
+  const runBodies = async (bodies: RcBody[]) => {
+    const res: Record<string, RcRes> = {};
+    for (let i = 0; i < bodies.length; i += 25) {
+      try { Object.assign(res, await rcRun(bodies.slice(i, i + 25))); } catch { /* shown as "…" */ }
+    }
+    return res;
+  };
   // catVer: an edited price/U in the catalogue re-costs and re-simulates the measures.
   const runKey = JSON.stringify([catVer, measureRows.map((r) => [r.id, MEASURE_COMPONENTS.map((c) => chosen(r.id, c))])]);
   useEffect(() => {
     if (step < STEP_AT("measures")) return;
-    const bodies: RcBody[] = [];
-    for (const r of measureRows) {
-      const u: Partial<Record<string, number>> = {};
-      for (const c of MEASURE_COMPONENTS) { const m = MEASURE_BY_CODE.get(chosen(r.id, c)); if (m) u[U_FIELD[c]] = uAfter(m, u0Of(r.id, c)); }
-      if (!Object.keys(u).length) continue;
-      for (const b of allBodies.filter((x) => r.ids.includes(x.id))) bodies.push({ ...b, edits: { ...b.edits, ...u } });
-    }
+    const bodies = rcBodies(measureRows, chosen);
     if (!bodies.length) { setAfter({}); return; }
     let live = true;
     const h = setTimeout(async () => {
       setMeasureBusy(true);
-      const res: Record<string, RcRes> = {};
-      for (let i = 0; i < bodies.length; i += 25) {
-        try { Object.assign(res, await rcRun(bodies.slice(i, i + 25))); } catch { /* shown as "…" */ }
-      }
+      const res = await runBodies(bodies);
       if (live) { setAfter(res); setMeasureBusy(false); }
     }, 500);
     return () => { live = false; clearTimeout(h); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runKey, step, allBodies]);
+  /* The open scenario: only its buildings that differ from the plan (or that it added) are run again. */
+  const scenDiffers = (rowId: string) => scenAdded.includes(rowId) || MEASURE_COMPONENTS.some((c) => changedHere(rowId, c));
+  const [afterScen, setAfterScen] = useState<Record<string, RcRes>>({});
+  const scenRunKey = JSON.stringify([catVer, scen?.id ?? null, scenRows.filter((r) => scenDiffers(r.id)).map((r) => [r.id, MEASURE_COMPONENTS.map((c) => scenChosen(r.id, c))])]);
+  useEffect(() => {
+    if (step !== STEP_AT("measures") || !scen) return;
+    const bodies = rcBodies(scenRows.filter((r) => scenDiffers(r.id)), scenChosen);
+    if (!bodies.length) { setAfterScen({}); return; }
+    let live = true;
+    const h = setTimeout(async () => {
+      setMeasureBusy(true);
+      const res = await runBodies(bodies);
+      if (live) { setAfterScen(res); setMeasureBusy(false); }
+    }, 500);
+    return () => { live = false; clearTimeout(h); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scenRunKey, step, allBodies]);
 
-  const measureTable = useMemo(() => measureRows.map((r) => {
+  /** Per building: its measures, cost, heating before/after, life-cycle figures and climate check. */
+  const tableFor = (rs: Row[], choose: (rowId: string, c: ChoiceKey) => string, afterRes: Record<string, RcRes>) => rs.map((r) => {
     const area: Record<MeasureComponent, number> = {
       Walls: r.rc?.wall_area_m2 ?? 0, Windows: r.rc?.window_area_m2 ?? 0, Roof: r.rc?.roof_area_m2 ?? 0, Floor: r.rc?.roof_area_m2 ?? 0,
     };
     const partKey: Record<MeasureComponent, "wall" | "win" | "roof" | "floor"> = { Walls: "wall", Windows: "win", Roof: "roof", Floor: "floor" };
     const parts: ReportMeasureRow["parts"] = MEASURE_COMPONENTS.flatMap((c) => {
-      const m = MEASURE_BY_CODE.get(chosen(r.id, c));
-      return m ? [{ component: c, measure: `${m.code} ${m.label}`, uBefore: r.rc?.u_used?.[partKey[c]] ?? null, uAfter: uAfter(m, r.rc?.u_used?.[partKey[c]]),
+      const m = MEASURE_BY_CODE.get(choose(r.id, c));
+      return m ? [{ component: c, measure: m.code.includes(":") ? m.label : `${m.code} ${m.label}`, uBefore: r.rc?.u_used?.[partKey[c]] ?? null, uAfter: uAfter(m, r.rc?.u_used?.[partKey[c]]),
         areaM2: Math.round(area[c]), cost: area[c] * m.costPerM2 }] : [];
     });
     const before = r.rc?.heating_kwh ?? 0;
-    const res = parts.length ? rowResult(r.ids, after) : null;
+    const res = parts.length ? rowResult(r.ids, afterRes) : null;
     const afterKwh = parts.length ? (res && !res.error ? res.heating_kwh ?? null : null) : before;
     // Life-cycle view of the whole package (envelope + heating system). The heat
     // after renovation is RC's once it has run; until then the anchored estimate.
     const bm = models.get(r.id);
-    const pkg = packageOf(r.id);
+    const pkg = packageWith(choose)(r.id);
     const ev = bm ? evaluate(bm, pkg, prices, afterKwh) : null;
     const base = bm ? baselineEval(bm, prices) : null;
     const climate = bm && ev ? climateCheck(bm, ev) : null;
@@ -472,8 +505,64 @@ export default function Wizard({ win }: { win?: Win }) {
     const cost = parts.reduce((s, p) => s + p.cost, 0);
     const annual = ev && base ? base.opCostYr - ev.opCostYr : 0;
     return { r, parts, cost, before, after: afterKwh, payback: annual > 0 && cost > 0 ? cost / annual : null, annual, ev, base, climate, pkg };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [measureRows, after, prices, runKey, choices, models, scen]);
+  });
+  const measureTable = useMemo(() => tableFor(measureRows, chosen, after),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [measureRows, after, prices, runKey, choices, models]);
+  /** The open scenario's table: buildings it does not change keep the plan's energy-model result. */
+  const scenTable = useMemo(() => {
+    if (!scen) return null;
+    const res: Record<string, RcRes> = { ...after };
+    for (const r of scenRows) if (scenDiffers(r.id)) for (const id of r.ids) delete res[id];
+    Object.assign(res, afterScen);
+    return tableFor(scenRows, scenChosen, res);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scen, scenRows, after, afterScen, prices, choices, models, catVer]);
+  type MTable = typeof measureTable;
+  /** What merging the open scenario would change in the plan: added buildings, then each changed part.
+      A conflict = the plan changed that part after the scenario first changed it. */
+  type MergeItem = { key: string; rowId: string; addr: string; part?: MeasureComponent; from?: string; to?: string; baseWas?: string; conflict?: boolean; added?: boolean };
+  const mergeItems: MergeItem[] = useMemo(() => {
+    if (!scen) return [];
+    const out: MergeItem[] = [];
+    for (const id of scenAdded) out.push({ key: `+${id}`, rowId: id, addr: rowOf.get(id)?.b.addr ?? id, added: true });
+    for (const r of scenRows) for (const c of MEASURE_COMPONENTS) {
+      if (!changedHere(r.id, c)) continue;
+      const bw = scen.base?.[r.id]?.[c];
+      out.push({ key: `${r.id}|${c}`, rowId: r.id, addr: r.b.addr ?? r.id, part: c, from: planChosen(r.id, c), to: scenChosen(r.id, c), baseWas: bw,
+        conflict: bw !== undefined && bw !== planChosen(r.id, c) && !scenAdded.includes(r.id) });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scen, scenRows, scenAdded, choices, catVer]);
+  function doMerge(ticks: Set<string>) {
+    if (!scen) return;
+    // a part of an added building only goes in with the building
+    const items = mergeItems.filter((i) => ticks.has(i.key) && (i.added || !scenAdded.includes(i.rowId) || ticks.has(`+${i.rowId}`)));
+    const next = { ...choices };
+    for (const i of items) if (i.part) next[i.rowId] = { ...(next[i.rowId] ?? {}), [i.part]: i.to ?? "" };
+    setChoices(saveChoices(next));
+    const addedB = items.filter((i) => i.added).map((i) => i.rowId);
+    if (addedB.length) saveFlags(new Set([...flagged, ...addedB]));
+    const parts = items.filter((i) => i.part).map((i) => ({ rowId: i.rowId, part: i.part! }));
+    markScenarioMerged(scen.id, parts, addedB);
+    const name = scen.name;
+    setMergeTicks(null); setActiveScenario(null);
+    void wm.msg({ title: t("Review and merge"), icon: "info", text: t("Merged \"{name}\" into the plan: {p} part changes and {b} added buildings. The scenario is kept, marked as merged; anything you did not tick stays in it.", { name, p: parts.length, b: addedB.length }) });
+  }
+  const totalsOf = (tb: MTable) => {
+    const area = (m: MTable[number]) => models.get(m.r.id)?.areaM2 ?? 0;
+    const petBefore = tb.reduce((s, m) => s + (m.base?.petKwhM2 ?? 0) * area(m), 0);
+    const petAfter = tb.reduce((s, m) => s + (m.ev?.petKwhM2 ?? m.base?.petKwhM2 ?? 0) * area(m), 0);
+    return {
+      cost: tb.reduce((s, m) => s + m.cost, 0),
+      annualSavingSEK: tb.reduce((s, m) => s + m.annual, 0),
+      lccSavingSEK: tb.reduce((s, m) => s + (m.base && m.ev ? m.base.lcc - m.ev.lcc : 0), 0),
+      cutPct: petBefore > 0 ? ((petBefore - petAfter) / petBefore) * 100 : 0,
+      meetGoal: tb.filter((m) => m.parts.length && m.climate?.meets).length,
+      n: tb.length,
+    };
+  };
   const measureTotals = useMemo(() => ({
     cost: measureTable.reduce((s, m) => s + m.cost, 0),
     savingMWh: measureTable.reduce((s, m) => s + (m.after == null ? 0 : (m.before - m.after) / 1000), 0),
@@ -486,6 +575,62 @@ export default function Wizard({ win }: { win?: Win }) {
     meetGoal: measureTable.filter((m) => m.parts.length && m.climate?.meets).length,
     designed: measureTable.filter((m) => m.parts.length).length,
   }), [measureTable]);
+
+  /* Report (2026-12-15, user: "if there is additional scenario then to be shown at the report"): every
+     scenario that still differs from the plan is compared with it there. Its changed buildings get their
+     own energy-model run while the report step is open. */
+  const addedOf = (sc: Scenario) => (sc.added ?? []).filter((id) => rowOf.has(id) && !flagged.has(id));
+  const differsIn = (sc: Scenario, rowId: string) => MEASURE_COMPONENTS.some((c) => chosenIn(sc, rowId, c) !== planChosen(rowId, c));
+  const reportScens = useMemo(() => scn.list.map((sc) => {
+    const added = addedOf(sc);
+    const rows = [...measureRows, ...added.map((id) => rowOf.get(id)!)];
+    return { sc, added, rows, diff: rows.filter((r) => added.includes(r.id) || differsIn(sc, r.id)) };
+  }).filter((x) => x.diff.length),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [scn.list, measureRows, rowOf, flagged, choices, catVer]);
+  const [afterByScen, setAfterByScen] = useState<Record<string, Record<string, RcRes>>>({});
+  const reportScenKey = JSON.stringify([catVer, reportScens.map((x) => [x.sc.id, x.diff.map((r) => [r.id, MEASURE_COMPONENTS.map((c) => chosenIn(x.sc, r.id, c))])])]);
+  useEffect(() => {
+    if (cur !== "report" || !reportScens.length) return;
+    let live = true;
+    const h = setTimeout(async () => {
+      const out: Record<string, Record<string, RcRes>> = {};
+      for (const x of reportScens) {
+        const bodies = rcBodies(x.diff, (rowId, c) => chosenIn(x.sc, rowId, c));
+        out[x.sc.id] = bodies.length ? await runBodies(bodies) : {};
+      }
+      if (live) setAfterByScen(out);
+    }, 300);
+    return () => { live = false; clearTimeout(h); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reportScenKey, cur, allBodies]);
+  const measureName = (code: string) => { const m = MEASURE_BY_CODE.get(code); return m ? (m.code.includes(":") ? m.label : `${m.code} ${m.label}`) : t("No measure"); };   // "wk:…" codes are internal
+  const scenarioReport: ReportScenario[] = useMemo(() => reportScens.map(({ sc, added, rows, diff }) => {
+    const own = afterByScen[sc.id];
+    const res: Record<string, RcRes> = { ...after };
+    for (const r of diff) for (const id of r.ids) delete res[id];
+    Object.assign(res, own ?? {});
+    const table = tableFor(rows, (rowId, c) => chosenIn(sc, rowId, c), res);
+    const planRow = new Map(measureTable.map((m) => [m.r.id, m]));
+    const tot = (tb: MTable) => { const x = totalsOf(tb); return { cost: x.cost, annualSavingSEK: x.annualSavingSEK, lccSavingSEK: x.lccSavingSEK, cutPct: x.cutPct, meetGoal: x.meetGoal, n: x.n }; };
+    return {
+      name: sc.name, mergedAt: sc.merged?.at ?? null, estimate: !own,
+      plan: tot(measureTable), scen: tot(table),
+      buildings: diff.map((r) => {
+        const p = planRow.get(r.id), s = table.find((m) => m.r.id === r.id);
+        return {
+          address: r.b.addr ?? r.id, added: added.includes(r.id),
+          changes: MEASURE_COMPONENTS.filter((c) => chosenIn(sc, r.id, c) !== planChosen(r.id, c))
+            .map((c) => ({ part: c, plan: added.includes(r.id) ? t("Not in the plan") : measureName(planChosen(r.id, c)), scenario: measureName(chosenIn(sc, r.id, c)) })),
+          planCost: p ? p.cost : null, scenCost: s?.cost ?? 0,
+          planCutPct: p?.parts.length ? p.climate?.cutPct ?? null : null, scenCutPct: s?.parts.length ? s.climate?.cutPct ?? null : null,
+          planMeets: p?.parts.length ? p.climate?.meets ?? null : null, scenMeets: s?.parts.length ? s.climate?.meets ?? null : null,
+        };
+      }),
+    };
+  }),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [reportScens, afterByScen, after, measureTable, prices, models, t]);
 
   /* ── climate goal & robustness ──────────────────────────────────────────── */
   // Today's stock in scope against the goal (Atemp-weighted PET).
@@ -812,6 +957,7 @@ export default function Wizard({ win }: { win?: Win }) {
         petBefore: m.climate?.petBase, petAfter: m.climate?.pet, cutPct: m.climate?.cutPct, meetsGoal: m.climate?.meets,
       })),
       totals: measureTable.some((m) => m.parts.length) ? measureTotals : null,
+      scenarios: scenarioReport.length ? scenarioReport : undefined,
       heatPriceSEK: heatPrice,
       studyPeriodYr: ASSUMPTIONS.studyPeriodYr.value,
       climate: {
@@ -861,7 +1007,7 @@ export default function Wizard({ win }: { win?: Win }) {
       ],
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ranked, reportRows, flagged, scoped, sc, weights, ws, ahp, recs, measureTable, measureTotals, heatPrice, elPrice, stats, stockClimate, decision, alpha, plan, plans, timeline, stage, stageBuildings, milestoneStatus, stageRegret, doneItems, t]);
+  }, [ranked, reportRows, flagged, scoped, sc, weights, ws, ahp, recs, measureTable, measureTotals, heatPrice, elPrice, stats, stockClimate, decision, alpha, plan, plans, timeline, stage, stageBuildings, milestoneStatus, stageRegret, doneItems, scenarioReport, t]);
   const reportPreview = useMemo(() => (cur === "report" ? reportHtml(reportTitle, reportContent) : ""), [step, reportTitle, reportContent]);
 
   /** review: save, then open the saved report with the "send to Framtiden" note showing. */
@@ -897,7 +1043,6 @@ export default function Wizard({ win }: { win?: Win }) {
           ))}
           <div className="small" style={{ marginTop: 12, opacity: 0.9 }}>
             {t(scoped.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: scoped.length })}<br />{stats.fac} {t("façades inspected")}<br />{measureRows.length} {t("flagged")}
-            <br /><span title={t("The scenario the Wizard shows and edits - change it in the Measures step")}>{t("Scenario:")} <b>{scen ? scen.name : t("Plan")}</b></span>
           </div>
           <div style={{ marginTop: "auto", alignSelf: "center" }}><PixelIcon name="wizard" size={64} /></div>
         </div>
@@ -1038,50 +1183,125 @@ export default function Wizard({ win }: { win?: Win }) {
                   onChange={(e) => setHeatPrice(Number(e.target.value))} />
               </div>
               {offListNote}
-              {/* ── scenario bar: what everything below shows and edits ── */}
-              <div className="row scenario-bar" style={{ flexWrap: "wrap", gap: 6, padding: "4px 6px", background: scen ? "#fff8d6" : undefined, border: "1px solid var(--shadow, #808080)" }}>
+              {/* ── scenario bar (2026-12-15): a scenario is a branch of the plan; with one open the step
+                   splits in two (plan | scenario) and "Review and merge" brings it back, like a pull request ── */}
+              <div className="row scenario-bar" style={{ flexWrap: "wrap", gap: 6, padding: "4px 6px", border: "1px solid var(--shadow, #808080)", boxShadow: scen ? "var(--raised)" : undefined }}>
                 <b>{t("Scenario:")}</b>
-                <select className="field" value={scen?.id ?? ""} onChange={(e) => setActiveScenario(e.target.value || null)} style={{ minWidth: 180 }}>
-                  <option value="">{t("Plan")}</option>
-                  {scn.list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                <select className="field" value={scen?.id ?? ""} onChange={(e) => { setActiveScenario(e.target.value || null); setAddScen(null); }} style={{ minWidth: 180 }}>
+                  <option value="">{t("Plan (no scenario open)")}</option>
+                  {scn.list.map((x) => <option key={x.id} value={x.id}>{x.name}{x.merged ? ` (${t("merged {d}", { d: new Date(x.merged.at).toLocaleDateString(locale()) })})` : ""}</option>)}
                 </select>
                 <button className="btn" onClick={() => setNewScen({ name: t("Scenario {n}", { n: scn.list.length + 1 }), scope: "all", pick: new Set(), copy: false })}>{t("New scenario…")}</button>
-                {scen && <button className="btn" onClick={async () => { const n = window.prompt(t("New name for the scenario"), scen.name); if (n) renameScenario(scen.id, n); }}>{t("Rename…")}</button>}
-                {scen && <button className="btn" onClick={async () => {
-                  const r = await wm.msg({ title: "Delete scenario", icon: "warning", buttons: ["Yes", "No"], text: t("Delete the scenario \"{name}\"? The plan is not changed.", { name: scen.name }) });
-                  if (r === "Yes") deleteScenario(scen.id);
-                }}>{t("Delete")}</button>}
-                <span className="small muted grow">
+                {scen && <>
+                  <button className="btn" onClick={() => setAddScen(addScen ? null : { q: "", pick: new Set() })}>{t("Add buildings…")}</button>
+                  <button className="btn default" disabled={!mergeItems.length}
+                    onClick={() => setMergeTicks(new Set(mergeItems.filter((i) => !i.conflict).map((i) => i.key)))}>{t("Review and merge… ({n})", { n: mergeItems.length })}</button>
+                  <button className="btn" onClick={async () => { const n = window.prompt(t("New name for the scenario"), scen.name); if (n) renameScenario(scen.id, n); }}>{t("Rename…")}</button>
+                  <button className="btn" onClick={async () => {
+                    const r = await wm.msg({ title: "Delete scenario", icon: "warning", buttons: ["Yes", "No"], text: t("Delete the scenario \"{name}\"? The plan is not changed.", { name: scen.name }) });
+                    if (r === "Yes") deleteScenario(scen.id);
+                  }}>{t("Delete")}</button>
+                  <button className="btn" onClick={() => { setActiveScenario(null); setAddScen(null); }}>{t("Close (back to the plan)")}</button>
+                </>}
+                <span className="small muted grow" style={{ whiteSpace: "normal" }}>
                   {scen
-                    ? t("You are editing \"{name}\": changes go into this scenario only; the plan stays as it is. {n} buildings changed.", { name: scen.name, n: Object.keys(scen.changes).filter((id) => measureRows.some((r) => r.id === id) && ([...MEASURE_COMPONENTS, "Heating"] as ChoiceKey[]).some((c) => changedHere(id, c))).length })
-                    : t("You are editing the plan. Make a scenario to try something else without changing the plan, then compare.")}
+                    ? t("Click a building: its plan design (left) and scenario design (right) open below, both editable. Compare, then keep the plan's or take the scenario's. Steps 4–6 only see the plan.", { name: scen.name })
+                    : t("You are editing the plan. A scenario lets you try something else next to it - other measures, more buildings - and merge what you like back into the plan.")}
                 </span>
               </div>
+              {scen && addScen && (() => {
+                const q = addScen.q.trim().toLowerCase();
+                const cand = ranked.map(({ r }) => r).filter((r) => !flagged.has(r.id) && !scenAdded.includes(r.id)
+                  && (!q || `${r.b.addrs ?? r.b.addr ?? ""} ${r.b.area ?? ""}`.toLowerCase().includes(q)));
+                return (
+                  <fieldset className="group" style={{ marginTop: 0 }}>
+                    <legend>{t("Add buildings to \"{name}\"", { name: scen.name })}</legend>
+                    <div className="row" style={{ gap: 8 }}>
+                      <label>{t("Search address or area:")} <input className="field" autoFocus value={addScen.q} onChange={(e) => setAddScen({ ...addScen, q: e.target.value })} style={{ width: 220 }} /></label>
+                      <span className="small muted">{t("{n} buildings on the list are not in the plan; ordered by rank.", { n: cand.length })}</span>
+                      <span className="grow" />
+                      <button className="btn default" disabled={!addScen.pick.size} onClick={() => { addScenarioBuildings(scen.id, [...addScen.pick]); setAddScen(null); }}>{t("Add {n}", { n: addScen.pick.size })}</button>
+                      <button className="btn" onClick={() => setAddScen(null)}>{t("Cancel")}</button>
+                    </div>
+                    <div className="sunken-panel" style={{ maxHeight: 140, overflow: "auto", marginTop: 4, padding: "2px 6px", background: "#fff" }}>
+                      {cand.slice(0, 60).map((r) => (
+                        <label key={r.id} style={{ display: "inline-block", width: 260 }}><input type="checkbox" checked={addScen.pick.has(r.id)} onChange={(e) => {
+                          const pick = new Set(addScen.pick); if (e.target.checked) pick.add(r.id); else pick.delete(r.id); setAddScen({ ...addScen, pick });
+                        }} /> {r.b.addr ?? r.id} <span className="small muted">{r.b.area ?? ""}</span></label>
+                      ))}
+                      {cand.length > 60 && <div className="small muted">{t("…and {n} more - narrow the search.", { n: cand.length - 60 })}</div>}
+                    </div>
+                  </fieldset>
+                );
+              })()}
+              {scen && mergeTicks && (() => {
+                const mName = (code?: string) => { const m = code ? MEASURE_BY_CODE.get(code) : undefined; return m ? m.label : t("not renovated"); };
+                const toggle = (k: string, on: boolean) => { const n = new Set(mergeTicks); if (on) n.add(k); else n.delete(k); setMergeTicks(n); };
+                const PART_LABEL: Record<MeasureComponent, string> = { Walls: "Walls", Windows: "Windows", Roof: "Roof", Floor: "Ground floor" };
+                const conflicts = mergeItems.filter((i) => i.conflict).length;
+                return (
+                  <div className="modal-shade">
+                    <div className="window active" role="dialog" aria-label={t("Review and merge")}
+                      style={{ left: "50%", top: "48%", transform: "translate(-50%,-50%)", width: "min(900px, 94vw)", maxHeight: "86vh", minHeight: 0, display: "flex", flexDirection: "column" }}>
+                      <div className="title-bar"><span className="title">{t("Review and merge \"{name}\" into the plan", { name: scen.name })}</span>
+                        <div className="title-btns"><button className="title-btn close" aria-label={t("Close")} onClick={() => setMergeTicks(null)}>×</button></div>
+                      </div>
+                      <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 6, minHeight: 0 }}>
+                        <div>{t("Tick what should go into the plan. Unticked changes stay in the scenario. After the merge the robustness step, the staged plan and the report use the new plan.")}</div>
+                        {conflicts > 0 && <div style={{ color: "#a00000" }}>{t("{n} parts were changed in the plan after the scenario changed them (marked \"plan changed\"). They are not ticked: tick them to replace the plan's newer choice.", { n: conflicts })}</div>}
+                        <div className="sunken-panel" style={{ padding: 0, overflow: "auto", minHeight: 0, flex: 1 }}>
+                          <table className="list sheet">
+                            <thead><tr><th /><th>{t("Building")}</th><th>{t("Part")}</th><th>{t("Plan now")}</th><th>{t("Scenario")}</th><th /></tr></thead>
+                            <tbody>
+                              {mergeItems.map((i) => {
+                                const blocked = !i.added && scenAdded.includes(i.rowId) && !mergeTicks.has(`+${i.rowId}`);
+                                return (
+                                  <tr key={i.key} style={blocked ? { color: "#808080" } : undefined}>
+                                    <td><input type="checkbox" disabled={blocked} checked={mergeTicks.has(i.key) && !blocked} onChange={(e) => toggle(i.key, e.target.checked)} /></td>
+                                    <td>{i.addr}</td>
+                                    {i.added
+                                      ? <td colSpan={3}><b>{t("Add the building to the plan (flagged)")}</b></td>
+                                      : <>
+                                          <td>{t(PART_LABEL[i.part!])}</td>
+                                          <td>{scenAdded.includes(i.rowId) ? <span className="muted">–</span> : mName(i.from)}</td>
+                                          <td><b>{mName(i.to)}</b></td>
+                                        </>}
+                                    <td className="small" style={{ whiteSpace: "normal" }}>
+                                      {i.conflict && <span style={{ color: "#a00000" }} title={t("When the scenario changed this part the plan had: {m}", { m: mName(i.baseWas) })}>{t("plan changed")}</span>}
+                                      {blocked && t("add the building first")}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div className="row" style={{ gap: 6 }}>
+                          <button className="btn" onClick={() => setMergeTicks(new Set(mergeItems.map((i) => i.key)))}>{t("Tick all")}</button>
+                          <button className="btn" onClick={() => setMergeTicks(new Set())}>{t("Untick all")}</button>
+                          <span className="grow" />
+                          <button className="btn default" disabled={!mergeTicks.size} onClick={() => doMerge(mergeTicks)}>{t("Merge {n} into the plan", { n: mergeTicks.size })}</button>
+                          <button className="btn" onClick={() => setMergeTicks(null)}>{t("Cancel")}</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
               {newScen && (
                 <fieldset className="group" style={{ marginTop: 0 }}>
                   <legend>{t("New scenario")}</legend>
                   <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
                     <label>{t("Name:")} <input className="field" value={newScen.name} onChange={(e) => setNewScen({ ...newScen, name: e.target.value })} style={{ width: 200 }} /></label>
-                    <label><input type="radio" checked={newScen.scope === "all"} onChange={() => setNewScen({ ...newScen, scope: "all" })} /> {t("About all {n} flagged buildings", { n: measureRows.length })}</label>
-                    <label><input type="radio" checked={newScen.scope === "pick"} onChange={() => setNewScen({ ...newScen, scope: "pick" })} /> {t("About some buildings only")}</label>
                     {scen && <label title={t("Start from the open scenario's changes instead of the plan")}><input type="checkbox" checked={newScen.copy} onChange={(e) => setNewScen({ ...newScen, copy: e.target.checked })} /> {t("Copy \"{name}\"", { name: scen.name })}</label>}
                     <span className="grow" />
-                    <button className="btn default" disabled={!newScen.name.trim() || (newScen.scope === "pick" && !newScen.pick.size)} onClick={() => {
-                      const s2 = createScenario(newScen.name, newScen.scope === "pick" ? [...newScen.pick] : null, newScen.copy ? scen : null);
+                    <button className="btn default" disabled={!newScen.name.trim()} onClick={() => {
+                      const s2 = createScenario(newScen.name, null, newScen.copy ? scen : null);
                       setActiveScenario(s2.id); setNewScen(null);
                     }}>{t("Create")}</button>
                     <button className="btn" onClick={() => setNewScen(null)}>{t("Cancel")}</button>
                   </div>
-                  {newScen.scope === "pick" && (
-                    <div className="row" style={{ flexWrap: "wrap", gap: "2px 12px", marginTop: 4 }}>
-                      {measureRows.map((r) => (
-                        <label key={r.id}><input type="checkbox" checked={newScen.pick.has(r.id)} onChange={(e) => {
-                          const pick = new Set(newScen.pick); if (e.target.checked) pick.add(r.id); else pick.delete(r.id); setNewScen({ ...newScen, pick });
-                        }} /> {r.b.addr}</label>
-                      ))}
-                    </div>
-                  )}
-                  <div className="small muted">{t("A scenario starts as a copy of the plan and stores only what you change; everything else follows the plan. The scenario's buildings are the ones the optimiser suggests packages for; you can still change any building.")}</div>
+                  <div className="small muted">{t("A scenario starts as a copy of the plan and stores only what you change; everything else follows the plan. Use it for a hand-made alternative - other measures, more buildings - and compare it with the plan, which the optimiser fills.")}</div>
                 </fieldset>
               )}
               {/* ── suggestions: by default the cheapest package meeting the climate goal; the
@@ -1097,11 +1317,11 @@ export default function Wizard({ win }: { win?: Win }) {
                   <span title={t("Only packages whose primary energy is at least {m} kWh/m² below the goal: the quick estimate can come out a little lower than the full energy model.", { m: GOAL_MARGIN })}>
                     {t("that meets the climate goal (−{c} % primary energy from today), for", { c: ASSUMPTIONS.cityCutPct.value })}</span>
                   <select className="field" value={cheapWhich} onChange={(e) => setCheapWhich(e.target.value as "scope" | "one")}>
-                    <option value="scope">{scen?.buildings ? t("the scenario's {n} buildings", { n: scopeIds(scen).length }) : t("all {n} flagged buildings", { n: measureRows.length })}</option>
+                    <option value="scope">{t("all {n} flagged buildings", { n: measureRows.length })}</option>
                     <option value="one" disabled={!designId}>{t("only the building open in the designer")}</option>
                   </select>
                   <button className="btn default" disabled={!!cheapBusy || !measureRows.length}
-                    onClick={() => void suggestCheapest(cheapWhich === "one" && designId ? [designId] : scopeIds(scen))}>{t("Suggest")}</button>
+                    onClick={() => void suggestCheapest(cheapWhich === "one" && designId && measureRows.some((r) => r.id === designId) ? [designId] : scopeIds(null))}>{t("Suggest")}</button>
                   {cheapBusy && <span className="small">{t("Searching {d} / {n}…", { d: cheapBusy.done + 1, n: cheapBusy.total })}</span>}
                   <span className="grow" />
                   <button className={`btn${optOpen ? " pressed" : ""}`} disabled={!measureRows.length} onClick={() => setOptOpen(!optOpen)}
@@ -1109,16 +1329,144 @@ export default function Wizard({ win }: { win?: Win }) {
                     {optOpen ? t("Back to the design") : t("More goals (optimiser)…")}</button>
                 </div>
                 <div className="row small" style={{ flexWrap: "wrap", gap: 6, marginTop: 2 }}>
-                  <span className="muted" style={{ whiteSpace: "normal", flex: "1 1 360px" }}>{t("Suggestions open in the designer marked ◇; nothing is saved until you press \"Use for this building\" or save them all.")}</span>
+                  <span className="muted" style={{ whiteSpace: "normal", flex: "1 1 360px" }}>{t("Suggestions open in the designer marked ◇; nothing is saved until you press the save button or save them all.")}{scen && <b> {t("They always go into the plan (left), so you can compare them with the scenario.")}</b>}</span>
                   {Object.keys(proposals).length > 0 && <>
                     <b style={{ color: "#8a5a00" }}>{t("Suggestions not saved: {n}", { n: Object.keys(proposals).length })}</b>
-                    <button className="btn" onClick={() => { applyPackages(proposals); setProposals({}); }}>{t("Save all suggestions")}</button>
+                    <button className="btn" onClick={() => { applyPackages(proposals); setProposals({}); }}>{t("Save all suggestions in the plan")}</button>
                     <button className="btn" onClick={() => setProposals({})}>{t("Drop all suggestions")}</button>
                   </>}
                 </div>
               </fieldset>
               {measureBusy && <div className="small">{t("Energy model: calculating the effect of the measures…")}</div>}
-              {(() => {
+              {scen && scenTable ? (() => {
+                const planBy = new Map(measureTable.map((m) => [m.r.id, m]));
+                const selId = scenTable.some((m) => m.r.id === designId) ? designId! : scenTable[0]?.r.id ?? null;
+                const initial = selId ? Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, scenChosen(selId, c)])) : undefined;
+                const pT = totalsOf(measureTable), sT = totalsOf(scenTable);
+                const delta = (a: number, b: number, f: (v: number) => string) => {
+                  const d = b - a;
+                  return Math.abs(d) < 1e-6 ? <span className="muted"> ({t("same")})</span> : <b> ({d > 0 ? "+" : "−"}{f(Math.abs(d))})</b>;
+                };
+                const PART_LABEL: Record<MeasureComponent, string> = { Walls: "Walls", Windows: "Windows", Roof: "Roof", Floor: "Ground floor" };
+                const cells = (m: MTable[number] | undefined, choose: (rowId: string, c: ChoiceKey) => string, mark: boolean, first: boolean, selected = false) => {
+                  if (!m) return <td colSpan={6} className="muted" style={{ borderLeft: first ? "3px double #000" : undefined }}>{t("not in the plan")}</td>;
+                  return <>
+                    {MEASURE_COMPONENTS.map((c, k) => {
+                      const meas = MEASURE_BY_CODE.get(choose(m.r.id, c));
+                      const ch = mark && changedHere(m.r.id, c);
+                      return <td key={c} title={meas ? `${meas.code} ${meas.label}` : t("not renovated")}
+                        style={{ maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: ch ? "bold" : undefined, borderLeft: first && k === 0 ? "3px double #000" : undefined }}>
+                        {ch && "● "}{meas ? meas.label : <span className="muted">–</span>}</td>;
+                    })}
+                    <td className="num">{m.parts.length ? sekShort(m.cost) : <span className="muted">–</span>}</td>
+                    <td className="num" style={{ fontWeight: "bold", color: !selected && m.parts.length && m.climate ? (m.climate.meets ? "var(--good)" : "#a00000") : undefined }}>
+                      {m.parts.length && m.climate ? `−${fmtN(Math.max(0, m.climate.cutPct))} %` : <span className="muted" style={{ fontWeight: "normal" }}>–</span>}</td>
+                  </>;
+                };
+                return (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minHeight: 0 }}>
+                    <div className="row small" style={{ flexWrap: "wrap", gap: "2px 16px", padding: "3px 6px", background: "#fff", border: "1px solid var(--shadow)" }}>
+                      <b>{t("Plan → scenario")}:</b>
+                      <span>{t("Investment")} {sekShort(pT.cost)} → {sekShort(sT.cost)}{delta(pT.cost, sT.cost, sekShort)}</span>
+                      <span title={t("All buildings together, area-weighted, compared with today")}>{t("Primary energy")} −{fmtN(pT.cutPct)} % → −{fmtN(sT.cutPct)} %{delta(pT.cutPct, sT.cutPct, (v) => `${fmtN(v)} ${t("points")}`)}</span>
+                      <span>{t("Energy bills saved")} {sekShort(pT.annualSavingSEK)} → {sekShort(sT.annualSavingSEK)}/{t("yr")}</span>
+                      <span>{t("Life-cycle saving")} {sekShort(pT.lccSavingSEK)} → {sekShort(sT.lccSavingSEK)}</span>
+                      <span>{t("Climate goal")} {pT.meetGoal}/{pT.n} → {sT.meetGoal}/{sT.n}</span>
+                    </div>
+                    <div className="sunken-panel" style={{ padding: 0, overflow: "auto", flex: "0 1 auto", maxHeight: "28%", minHeight: 90 }}>
+                      <table className="list sheet">
+                        <thead>
+                          <tr>
+                            <th rowSpan={2}>{t("Building")}</th>
+                            <th colSpan={6} style={{ textAlign: "center" }}>{t("PLAN - edit it on the left below")}</th>
+                            <th colSpan={6} style={{ textAlign: "center", borderLeft: "3px double #000" }}><b>{t("SCENARIO \"{name}\" - edit it on the right below", { name: scen.name })}</b></th>
+                          </tr>
+                          <tr>
+                            {[0, 1].map((k) => <Fragment key={k}>
+                              {MEASURE_COMPONENTS.map((c, j) => <th key={c} style={k === 1 && j === 0 ? { borderLeft: "3px double #000" } : undefined}>{t(PART_LABEL[c])}</th>)}
+                              <th className="num">{t("Investment")}</th>
+                              <th className="num" title={t("Cut in primary energy (heating and hot water) from today. Green = at least {c} %, Gothenburg's goal; red = less.", { c: ASSUMPTIONS.cityCutPct.value })}>{t("Cut")}</th>
+                            </Fragment>)}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {scenTable.map((sm) => {
+                            const added = scenAdded.includes(sm.r.id);
+                            return (
+                              <tr key={sm.r.id} className={sm.r.id === selId ? "sel" : undefined} style={{ cursor: "pointer" }} onClick={() => setDesignId(sm.r.id)}>
+                                <td style={{ whiteSpace: "nowrap" }}>{sm.r.b.addr}
+                                  {proposals[sm.r.id] && <span title={t("Optimiser suggestion - not saved yet")} style={{ fontWeight: "bold" }}> ◇</span>}
+                                  {added && <> <span className="small">{t("+ new")}</span> <button className="btn mini" style={{ padding: "0 4px" }} title={t("Take this building out of the scenario")}
+                                    onClick={(e) => { e.stopPropagation(); removeScenarioBuilding(scen.id, sm.r.id); }}>×</button></>}</td>
+                                {cells(added ? undefined : planBy.get(sm.r.id), chosen, false, false, sm.r.id === selId)}
+                                {cells(sm, scenChosen, true, true, sm.r.id === selId)}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="row grow" style={{ minHeight: 0, alignItems: "stretch", gap: 6 }}>
+                      {optOpen ? (
+                        <OptimiserPanel rows={scopeIds(null).map((id) => ({ id, addr: rowOf.get(id)?.b.addr ?? id }))} models={models} prices={prices} selId={selId}
+                          onOpen={(id, pkg) => { setProposals((x) => ({ ...x, [id]: pkg })); setDesignId(id); setOptOpen(false); }}
+                          onProposeAll={(byRow, none) => {
+                            setProposals((x) => ({ ...x, ...byRow })); setOptOpen(false);
+                            if (none.length) void wm.msg({ title: t("Optimiser"), icon: "info", text: <>{t("No package meets the requirements for these buildings; nothing was suggested for them:")}<br /><span className="small">{none.join(", ")}</span></> });
+                          }}
+                          onClose={() => setOptOpen(false)} />
+                      ) : selId && (models.has(selId) ? (() => {
+                        /* Plan and scenario side by side for the chosen building, no 3D (2026-12-15, user):
+                           design both, compare, then keep the plan's or take the scenario's. */
+                        const isAdded = scenAdded.includes(selId);
+                        const planInit = Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, chosen(selId, c)]));
+                        const pm = isAdded ? undefined : planBy.get(selId), sm = scenTable.find((m) => m.r.id === selId);
+                        const differs = scenDiffers(selId);
+                        const fig = (m: MTable[number] | undefined) => !m ? <span className="muted">{t("not in the plan")}</span> : !m.parts.length ? <span className="muted">{t("nothing chosen")}</span> : <>
+                          {t("Investment")} <b>{sekShort(m.cost)}</b> · {t("primary energy")} <b style={{ color: m.climate ? (m.climate.meets ? "var(--good)" : "#a00000") : undefined }}>−{fmtN(Math.max(0, m.climate?.cutPct ?? 0))} %</b>
+                          {m.base && m.ev && <> · {t("life-cycle cost")} <b>{sekShort(m.ev.lcc)}</b></>}</>;
+                        const takeScenario = () => {
+                          const next = { ...choices, [selId]: { ...(choices[selId] ?? {}), ...Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, scenChosen(selId, c)])) } };
+                          setChoices(saveChoices(next));
+                          if (isAdded) saveFlags(new Set([...flagged, selId]));
+                          markScenarioMerged(scen.id, MEASURE_COMPONENTS.map((c) => ({ rowId: selId, part: c })), isAdded ? [selId] : []);
+                        };
+                        return (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minHeight: 0, minWidth: 0 }}>
+                            <div className="row" style={{ flex: 1, minHeight: 0, alignItems: "stretch", gap: 6 }}>
+                              <div style={{ flex: "1 1 0", minWidth: 0, display: "flex" }}>
+                                {isAdded
+                                  ? <div className="hint grow">{t("This building is not in the plan yet - it comes in with the scenario. Design it on the right; \"Take the scenario's design\" adds it to the plan.")}</div>
+                                  : <DesignerBody key={`plan|${selId}|${JSON.stringify(planInit)}|${JSON.stringify(proposals[selId] ?? null)}`} rowId={selId} initial={planInit} embedded no3d
+                                      proposal={proposals[selId] ? partsOf(proposals[selId]!) : undefined} onProposalEnd={() => dropProposal(selId)} />}
+                              </div>
+                              <div style={{ flex: "1 1 0", minWidth: 0, display: "flex" }}>
+                                <DesignerBody key={`${scen.id}|${selId}|${JSON.stringify(initial)}`} rowId={selId} initial={initial} embedded no3d scenarioName={scen.name}
+                                  others={scenRows.map((x) => ({ id: x.id, addr: x.b.addr ?? x.id,
+                                    chosen: Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, scenChosen(x.id, c)])) }))} />
+                              </div>
+                            </div>
+                            <div className="row small" style={{ flexWrap: "wrap", gap: "2px 12px", padding: "4px 6px", border: "2px solid #000", background: "#fff" }}>
+                              <b>{t("Compare {a}", { a: sm?.r.b.addr ?? selId })}:</b>
+                              <span>{t("Plan")}: {fig(pm)}</span>
+                              <span>{t("Scenario")}: {fig(sm)}</span>
+                              <span className="grow" />
+                              {differs ? <>
+                                <button className="btn" onClick={() => resetScenarioBuilding(scen.id, selId)}
+                                  title={t("The scenario goes back to the plan's design for this building")}>{t("Keep the plan's design")}</button>
+                                <button className="btn default" onClick={takeScenario}
+                                  title={t("Copy the scenario's design of this building into the plan")}>{t("Take the scenario's design →")}</button>
+                              </> : <span className="muted">{t("Same design in the plan and the scenario.")}</span>}
+                            </div>
+                          </div>
+                        );
+                      })()
+                        : <div className="hint grow">{t("Waiting for the energy model of this building (EPSM RC) - it gives today's U-values and areas.")}</div>)}
+                    </div>
+                  </div>
+                );
+              })() : (
+              (() => {
                 const selId = measureTable.some((m) => m.r.id === designId) ? designId! : measureTable[0]?.r.id ?? null;
                 const sel = measureTable.find((m) => m.r.id === selId);
                 const initial = sel ? Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, chosen(sel.r.id, c)])) : undefined;
@@ -1156,7 +1504,7 @@ export default function Wizard({ win }: { win?: Win }) {
                       </table>
                     </div>
                     {optOpen ? (
-                      <OptimiserPanel rows={scopeIds(scen).map((id) => ({ id, addr: rowOf.get(id)?.b.addr ?? id }))} models={models} prices={prices} selId={selId}
+                      <OptimiserPanel rows={scopeIds(null).map((id) => ({ id, addr: rowOf.get(id)?.b.addr ?? id }))} models={models} prices={prices} selId={selId}
                         onOpen={(id, pkg) => { setProposals((x) => ({ ...x, [id]: pkg })); setDesignId(id); setOptOpen(false); }}
                         onProposeAll={(byRow, none) => {
                           setProposals((x) => ({ ...x, ...byRow })); setOptOpen(false);
@@ -1171,8 +1519,9 @@ export default function Wizard({ win }: { win?: Win }) {
                       : <div className="hint grow">{t("Waiting for the energy model of this building (EPSM RC) - it gives today's U-values and areas.")}</div>)}
                   </div>
                 );
-              })()}
-              {measureTable.length > 0 && (
+              })()
+              )}
+              {!scen && measureTable.length > 0 && (
                 <div className="row" style={{ gap: 16 }}>
                   <b>{t("Total")}:</b>
                   <span>{t("{n} of {m} buildings designed", { n: measureTotals.designed, m: measureTable.length })}</span>

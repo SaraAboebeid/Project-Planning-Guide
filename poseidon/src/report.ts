@@ -51,7 +51,19 @@ export interface ReportContent {
     milestones?: (string | { text: string; met: boolean })[]; done?: string[]; robustness?: string;   // milestone string = reports saved before 2026-12-15
     rows: { year: number; spend: number; cum: number; budgetCum: number; done: string; bill: number; co2T: number; meet: number; n: number; final?: boolean }[];
   };
+  /** Scenarios that still differ from the plan (2026-12-15): shown for comparison, the plan is what counts. */
+  scenarios?: ReportScenario[];
   notes: string[];
+}
+
+export interface ReportScenarioTotals { cost: number; annualSavingSEK: number; lccSavingSEK: number; cutPct: number; meetGoal: number; n: number }
+export interface ReportScenario {
+  name: string;
+  mergedAt: string | null;     // partly merged earlier: what is shown is what is left
+  estimate: boolean;           // the energy model had not finished: quick estimate for the changed buildings
+  plan: ReportScenarioTotals; scen: ReportScenarioTotals;
+  buildings: { address: string; added: boolean; changes: { part: string; plan: string; scenario: string }[];
+    planCost: number | null; scenCost: number; planCutPct: number | null; scenCutPct: number | null; planMeets: boolean | null; scenMeets: boolean | null }[];
 }
 
 export interface SavedReport { id: string; title: string; created_at: string; content: ReportContent }
@@ -87,6 +99,29 @@ export function reportHtml(title: string, c: ReportContent): string {
       ${lcaCols ? `<td class="n">${m.lccSavingSEK == null ? "–" : sek(m.lccSavingSEK)}</td><td class="n">${num(m.embodiedT, 1)}</td>
       <td class="n">${num(m.opCo2BeforeT, 1)} → ${num(m.opCo2AfterT, 1)}</td>
       <td class="n">${num(m.petBefore)} → <b style="color:${m.meetsGoal ? "#1b7a3a" : "#a00000"}">${num(m.petAfter)} (−${num(Math.max(0, m.cutPct ?? 0))} %)</b></td>` : ""}</tr>`).join("");
+  const pass = (ok: boolean | null, s: string) => ok == null ? s : `<span style="color:${ok ? "#1b7a3a" : "#a00000"}">${s}</span>`;
+  const signed = (v: number, f: (x: number) => string) => (v > 0 ? "+" : v < 0 ? "−" : "±") + f(Math.abs(v));
+  const scenarios = c.scenarios?.length ? `<h2>${esc(t("Scenarios not merged into the plan"))} (${c.scenarios.length})</h2>
+<div class="muted">${esc(t("Alternatives made in the Measures step. Everything else in this report (climate goal, price scenarios, staged plan) uses the plan; the scenarios are shown so they can be compared with it."))}</div>
+${c.scenarios.map((s) => {
+    const row = (label: string, x: ReportScenarioTotals, cls = "") => `<tr${cls}><td>${label}</td><td class="n">${x.n}</td><td class="n">${sek(x.cost)}</td><td class="n">${sek(x.annualSavingSEK)}</td>
+      <td class="n">${sek(x.lccSavingSEK)}</td><td class="n">−${num(Math.max(0, x.cutPct), 1)} %</td><td class="n">${x.meetGoal} / ${x.n}</td></tr>`;
+    const d = { cost: s.scen.cost - s.plan.cost, bill: s.scen.annualSavingSEK - s.plan.annualSavingSEK, lcc: s.scen.lccSavingSEK - s.plan.lccSavingSEK,
+      cut: s.scen.cutPct - s.plan.cutPct, meet: s.scen.meetGoal - s.plan.meetGoal };
+    const bld = s.buildings.map((b) => `<tr><td>${esc(b.address)}${b.added ? ` <span class="muted">(${esc(t("added in the scenario"))})</span>` : ""}</td>
+      <td>${b.changes.map((ch) => `${esc(t(ch.part))}: ${esc(ch.plan)}`).join("<br>") || "–"}</td>
+      <td>${b.changes.map((ch) => `${esc(t(ch.part))}: <b>${esc(ch.scenario)}</b>`).join("<br>") || "–"}</td>
+      <td class="n">${b.planCost == null ? "–" : sek(b.planCost)} → ${sek(b.scenCost)}</td>
+      <td class="n">${b.planCutPct == null ? "–" : pass(b.planMeets, `−${num(Math.max(0, b.planCutPct))} %`)} → ${b.scenCutPct == null ? "–" : pass(b.scenMeets, `−${num(Math.max(0, b.scenCutPct))} %`)}</td></tr>`).join("");
+    return `<h3 style="font-size:13px;margin:12px 0 4px">${esc(t("Scenario"))} "${esc(s.name)}"${s.mergedAt ? ` <span class="muted">(${esc(t("partly merged {d}; what is left", { d: new Date(s.mergedAt).toLocaleDateString(locale()) }))})</span>` : ""}</h3>
+<table><thead><tr><th></th><th>${esc(t("Buildings"))}</th><th>${esc(t("Investment"))}</th><th>${esc(t("Saving per year"))}</th><th>${esc(t("Life-cycle saving ({n} yr)", { n: c.studyPeriodYr ?? 50 }))}</th><th>${esc(t("Primary energy cut"))}</th><th>${esc(t("Meet the climate goal"))}</th></tr></thead>
+<tbody>${row(esc(t("Plan")), s.plan)}${row(`${esc(t("Scenario"))} "${esc(s.name)}"`, s.scen)}
+<tr class="totals"><td>${esc(t("Difference"))}</td><td class="n"></td><td class="n">${signed(d.cost, sek)}</td><td class="n">${signed(d.bill, sek)}</td><td class="n">${signed(d.lcc, sek)}</td>
+<td class="n">${signed(d.cut, (x) => num(x, 1))} ${esc(t("points"))}</td><td class="n">${signed(d.meet, (x) => num(x))}</td></tr></tbody></table>
+<table style="margin-top:4px"><thead><tr><th>${esc(t("Building"))}</th><th>${esc(t("Plan"))}</th><th>${esc(t("Scenario"))}</th><th>${esc(t("Investment"))}</th><th>${esc(t("Primary energy cut"))}</th></tr></thead>
+<tbody>${bld}</tbody></table>
+${s.estimate ? `<div class="muted">${esc(t("The energy model had not finished for the changed buildings; their figures are the quick estimate."))}</div>` : ""}`;
+  }).join("")}` : "";
   const dec = c.decision;
   const decision = dec ? `<h2>${esc(t("Which plan holds up if energy prices change?"))}</h2>
 <div class="muted">${esc(t("Net benefit over {n} years (energy bills saved minus investment, replacements and upkeep, present value) in each price and climate future. Regret = how much worse than the best plan for that future. Minimax regret picks the plan whose worst regret is smallest.", { n: c.studyPeriodYr ?? 50 }))}</div>
@@ -134,6 +169,7 @@ ${lcaCols ? `<th>${esc(t("Life-cycle saving ({n} yr)", { n: c.studyPeriodYr ?? 5
 ${lcaCols ? `<td class="n">${c.totals.lccSavingSEK == null ? "–" : sek(c.totals.lccSavingSEK)}</td><td class="n">${num(c.totals.embodiedT, 1)}</td>
 <td class="n">${num(c.totals.opCo2BeforeT, 1)} → ${num(c.totals.opCo2AfterT, 1)}</td><td class="n">${c.totals.meetGoal ?? "–"}</td>` : ""}</tr>` : ""}</tbody></table>
 <div class="muted">${esc(t("Heat price used:"))} ${num(c.heatPriceSEK, 2)} SEK/kWh${c.elPriceSEK != null ? ` · ${esc(t("Electricity"))} ${num(c.elPriceSEK, 2)} SEK/kWh` : ""}</div>` : ""}
+${scenarios}
 ${climate}
 ${decision}
 ${c.staged ? `<h2>${esc(t("Staged plan"))} ${c.staged.startYear}–${c.staged.startYear + c.staged.years - 1}</h2>

@@ -8,7 +8,15 @@
      flagged buildings).
    - The active scenario (per browser tab, sessionStorage) is what the whole Wizard shows and edits:
      Measures table and designer, climate goal, staged plan, report. "Plan" = no scenario.
-   Saved in the backend setting "scenarios" (shared by everyone using this Poseidon install). */
+   Saved in the backend setting "scenarios" (shared by everyone using this Poseidon install).
+
+   2026-12-15 (user: "split the page by 2 … add more buildings … merge it back like a pull request"):
+   - Only the Measures step shows a scenario, side by side with the plan; Steps 4–6 always use the plan.
+   - `added`: buildings from the list (not flagged in the plan) that the scenario brings in.
+   - `base`: the plan's measure for each part at the moment the scenario first changed it. If the
+     plan has changed that part since, the merge shows it as a conflict and lets the user choose.
+   - Merging copies the ticked changes into the plan (added buildings become flagged), removes them
+     from the scenario and stamps it `merged`; the scenario itself is kept. */
 import { useEffect, useState } from "react";
 import { getSetting, putSetting } from "./stockStore";
 
@@ -19,6 +27,9 @@ export interface Scenario {
   created: string;
   buildings: string[] | null;
   changes: Choices;
+  added?: string[];
+  base?: Choices;
+  merged?: { at: string; parts: number; buildings: number } | null;
 }
 
 const KEY = "scenarios";
@@ -64,13 +75,51 @@ export function deleteScenario(id: string) {
   if (active === id) setActiveScenario(null);
   save();
 }
-/** Set parts of buildings in a scenario: rowId → part → code. */
-export function setScenarioChoices(id: string, byRow: Choices) {
+/** Set parts of buildings in a scenario: rowId → part → code. `plan` = the plan's choices now,
+ *  remembered per part the first time the scenario changes it (to spot merge conflicts). */
+export function setScenarioChoices(id: string, byRow: Choices, plan: Choices = {}) {
   list = list.map((s) => {
     if (s.id !== id) return s;
     const changes = { ...s.changes };
-    for (const [rowId, parts] of Object.entries(byRow)) changes[rowId] = { ...(changes[rowId] ?? {}), ...parts };
-    return { ...s, changes };
+    const base: Choices = { ...(s.base ?? {}) };
+    for (const [rowId, parts] of Object.entries(byRow)) {
+      changes[rowId] = { ...(changes[rowId] ?? {}), ...parts };
+      const b = { ...(base[rowId] ?? {}) };
+      for (const part of Object.keys(parts)) if (!(part in b)) b[part] = plan[rowId]?.[part] ?? "";
+      base[rowId] = b;
+    }
+    return { ...s, changes, base };
+  });
+  save();
+}
+/** Bring buildings from the list into a scenario (not flagged in the plan). */
+export function addScenarioBuildings(id: string, rowIds: string[]) {
+  list = list.map((s) => (s.id !== id ? s : { ...s, added: [...new Set([...(s.added ?? []), ...rowIds])] }));
+  save();
+}
+/** Take an added building out of the scenario again (its changes go too). */
+export function removeScenarioBuilding(id: string, rowId: string) {
+  list = list.map((s) => {
+    if (s.id !== id) return s;
+    const changes = { ...s.changes }, base = { ...(s.base ?? {}) };
+    delete changes[rowId]; delete base[rowId];
+    return { ...s, changes, base, added: (s.added ?? []).filter((x) => x !== rowId) };
+  });
+  save();
+}
+/** After a merge: the merged parts and buildings are in the plan now, so the scenario drops them. */
+export function markScenarioMerged(id: string, parts: { rowId: string; part: string }[], buildings: string[]) {
+  list = list.map((s) => {
+    if (s.id !== id) return s;
+    const changes: Choices = JSON.parse(JSON.stringify(s.changes));
+    const base: Choices = JSON.parse(JSON.stringify(s.base ?? {}));
+    for (const { rowId, part } of parts) {
+      delete changes[rowId]?.[part]; delete base[rowId]?.[part];
+      if (changes[rowId] && !Object.keys(changes[rowId]!).length) delete changes[rowId];
+      if (base[rowId] && !Object.keys(base[rowId]!).length) delete base[rowId];
+    }
+    return { ...s, changes, base, added: (s.added ?? []).filter((x) => !buildings.includes(x)),
+      merged: { at: new Date().toISOString(), parts: parts.length, buildings: buildings.length } };
   });
   save();
 }
