@@ -591,7 +591,7 @@ export default function Wizard({ win }: { win?: Win }) {
   const [afterByScen, setAfterByScen] = useState<Record<string, Record<string, RcRes>>>({});
   const reportScenKey = JSON.stringify([catVer, reportScens.map((x) => [x.sc.id, x.diff.map((r) => [r.id, MEASURE_COMPONENTS.map((c) => chosenIn(x.sc, r.id, c))])])]);
   useEffect(() => {
-    if (cur !== "report" || !reportScens.length) return;
+    if ((cur !== "report" && cur !== "staged") || !reportScens.length) return;
     let live = true;
     const h = setTimeout(async () => {
       const out: Record<string, Record<string, RcRes>> = {};
@@ -605,12 +605,17 @@ export default function Wizard({ win }: { win?: Win }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportScenKey, cur, allBodies]);
   const measureName = (code: string) => { const m = MEASURE_BY_CODE.get(code); return m ? (m.code.includes(":") ? m.label : `${m.code} ${m.label}`) : t("No measure"); };   // "wk:…" codes are internal
-  const scenarioReport: ReportScenario[] = useMemo(() => reportScens.map(({ sc, added, rows, diff }) => {
+  /** Each differing scenario's per-building table (its changed buildings with their own energy-model run). */
+  const scenTables = useMemo(() => reportScens.map(({ sc, added, rows, diff }) => {
     const own = afterByScen[sc.id];
     const res: Record<string, RcRes> = { ...after };
     for (const r of diff) for (const id of r.ids) delete res[id];
     Object.assign(res, own ?? {});
-    const table = tableFor(rows, (rowId, c) => chosenIn(sc, rowId, c), res);
+    return { sc, added, diff, own, table: tableFor(rows, (rowId, c) => chosenIn(sc, rowId, c), res) };
+  }),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [reportScens, afterByScen, after, prices, models]);
+  const scenarioReport: ReportScenario[] = useMemo(() => scenTables.map(({ sc, added, diff, own, table }) => {
     const planRow = new Map(measureTable.map((m) => [m.r.id, m]));
     const tot = (tb: MTable) => { const x = totalsOf(tb); return { cost: x.cost, annualSavingSEK: x.annualSavingSEK, lccSavingSEK: x.lccSavingSEK, cutPct: x.cutPct, meetGoal: x.meetGoal, n: x.n }; };
     return {
@@ -630,7 +635,7 @@ export default function Wizard({ win }: { win?: Win }) {
     };
   }),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [reportScens, afterByScen, after, measureTable, prices, models, t]);
+  [scenTables, measureTable, t]);
 
   /* ── climate goal & robustness ──────────────────────────────────────────── */
   // Today's stock in scope against the goal (Atemp-weighted PET).
@@ -757,33 +762,36 @@ export default function Wizard({ win }: { win?: Win }) {
   /* A flagged building with no saved measures is staged with the default suggestion - the
      cheapest package (life-cycle cost) that meets the climate goal - so every building gets a
      timeline (2026-12-15). Marked "suggested" until measures are saved in the Measures step. */
-  const stagedDefaults = useMemo(() => {
+  const defaultsFor = (tb: MTable) => {
     const out: Record<string, Package> = {};
-    for (const m of measureTable) {
+    for (const m of tb) {
       if (Object.keys(m.pkg.envelope).length) continue;
       const bm = models.get(m.r.id);
       const best = bm ? bestPackage(bm, prices, "lcc", true) : null;
       if (best) out[m.r.id] = best.pkg;
     }
     return out;
-  }, [measureTable, models, prices]);
-  const buildStages = (p: Prices) => measureTable.flatMap((m) => {
+  };
+  const stagedDefaults = useMemo(() => defaultsFor(measureTable),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [measureTable, models, prices]);
+  const buildStagesFor = (tb: MTable, defaults: Record<string, Package>, p: Prices) => tb.flatMap((m) => {
     const bm = models.get(m.r.id);
     if (!bm) return [];
     const rec = recs.get(m.r.id) ?? {};
     const urgent = new Set(Object.entries(rec).filter(([, v]) => v.level === "needed").map(([k]) => k));
-    const dflt = stagedDefaults[m.r.id];
+    const dflt = defaults[m.r.id];
     const sb = stageItems(bm, dflt ?? m.pkg, p, dflt ? null : m.after, urgent);
     return sb.items.length ? [sb] : [];
   });
-  const scenarioStages = useMemo(() => Object.fromEntries(PRICE_SCENARIOS.map((sc) => [sc.key, buildStages(scaled(prices, sc.mult))])) as Record<string, StageBuilding[]>,
+  const scenarioStages = useMemo(() => Object.fromEntries(PRICE_SCENARIOS.map((sc) => [sc.key, buildStagesFor(measureTable, stagedDefaults, scaled(prices, sc.mult))])) as Record<string, StageBuilding[]>,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [measureTable, models, prices, recs, stagedDefaults]);
   const stageBuildings = scenarioStages.base ?? [];
   const isDone = (id: string) => stage.done[id] != null;
 
   /** Milestone rows for the solver (need already reduced by finished steps), and what each asks. */
-  const milestonePlan = useMemo(() => {
+  const milestonesFor = (stageBuildings: StageBuilding[]) => {
     const rows: { id: string; by: number; need: number; coeffs: [string, number][] }[] = [];
     const info: { m: Milestone; by: number; unreachable: string[] }[] = [];
     for (const m of stage.milestones) {
@@ -811,9 +819,47 @@ export default function Wizard({ win }: { win?: Win }) {
       info.push({ m, by, unreachable });
     }
     return { rows, info };
+  };
+  const milestonePlan = useMemo(() => milestonesFor(stageBuildings),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage.milestones, stage.startYear, stage.years, stage.done, stageBuildings]);
+  [stage.milestones, stage.startYear, stage.years, stage.done, stageBuildings]);
 
+  /** Time some buildings' measures with the staged optimiser (backend MILP). useMoves: honour the user's placements. */
+  const solveStaged = async (bs: StageBuilding[], msRows: ReturnType<typeof milestonesFor>["rows"], useMoves: boolean): Promise<PlanResult> => {
+    const g = 1 + stage.costGrowthPct / 100;
+    const after: [string, string][] = [];
+    for (const b of bs) {
+      const env = b.items.filter((i) => i.part !== "Heating");
+      const heat = b.items.find((i) => i.part === "Heating");
+      if (heat) for (const e of env) after.push([e.id, heat.id]);
+      const wall = b.items.find((i) => i.part === "Walls"), win = b.items.find((i) => i.part === "Windows");
+      if (wall && win) after.push([wall.id, win.id]);
+    }
+    const ids = new Set(bs.flatMap((b) => b.items.map((i) => i.id)));
+    // the user's placements, as plan-year indexes (a placement outside the current period is ignored)
+    const fixedNow = useMoves ? Object.fromEntries(Object.entries(stage.fixed ?? {})
+      .map(([id, yr]) => [id, yr - stage.startYear] as const).filter(([id, y]) => ids.has(id) && y >= 0 && y < stage.years)) : {};
+    const items = bs.flatMap((b) => b.items.filter((it) => !isDone(it.id)).map((it) => ({
+      id: it.id, building: b.id, cost0: it.cost,
+      costs: Array.from({ length: stage.years }, (_, y) => it.cost * Math.pow(g, y)),
+      // Deferring a part that is past its service life is charged 3 % of its cost a year (risk of failure, emergency repair).
+      values: Array.from({ length: stage.years }, (_, y) => stageValue(it, y, stage) - (stage.urgentFirst && it.urgent ? 0.03 * it.cost * y : 0)),
+    })));
+    // A finished step no longer constrains the order: drop rules that involve it.
+    const open = after.filter(([a, b]) => !isDone(a) && !isDone(b));
+    const r = await fetch("/api/poseidon/staged-plan", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ years: stage.years, budget: stage.budget, items, after: open, max_buildings_per_year: stage.maxBuildingsPerYear || null,
+        milestones: msRows, fixed: fixedNow }) });
+    const j = await r.json();
+    if (!r.ok) {
+      const e = new Error(j.detail === "moved_measures_do_not_fit"
+        ? t("Your moves do not fit: by then not enough budget has been released, or windows were placed before the walls. Move something back or raise the budget.")
+        : typeof j.detail === "string" ? j.detail : `HTTP ${r.status}`);
+      (e as Error & { moves?: boolean }).moves = j.detail === "moved_measures_do_not_fit";
+      throw e;
+    }
+    return j;
+  };
   type PlanResult = { schedule: Record<string, number | null>; status: string; covered: number; total: number; seconds: number; shortfall: Record<string, number> };
   const [plans, setPlans] = useState<Record<string, PlanResult>>({});
   const [planBusy, setPlanBusy] = useState(false);
@@ -824,36 +870,7 @@ export default function Wizard({ win }: { win?: Win }) {
     let live = true;
     const h = setTimeout(async () => {
       setPlanBusy(true); setPlanErr(null);
-      const g = 1 + stage.costGrowthPct / 100;
-      const after: [string, string][] = [];
-      for (const b of stageBuildings) {
-        const env = b.items.filter((i) => i.part !== "Heating");
-        const heat = b.items.find((i) => i.part === "Heating");
-        if (heat) for (const e of env) after.push([e.id, heat.id]);
-        const wall = b.items.find((i) => i.part === "Walls"), win = b.items.find((i) => i.part === "Windows");
-        if (wall && win) after.push([wall.id, win.id]);
-      }
-      // the user's placements, as plan-year indexes (a placement outside the current period is ignored)
-      const fixedNow = Object.fromEntries(Object.entries(stage.fixed ?? {})
-        .map(([id, yr]) => [id, yr - stage.startYear] as const).filter(([, y]) => y >= 0 && y < stage.years));
-      const solveFor = async (key: string): Promise<[string, PlanResult]> => {
-        const items = scenarioStages[key]!.flatMap((b) => b.items.filter((it) => !isDone(it.id)).map((it) => ({
-          id: it.id, building: b.id, cost0: it.cost,
-          costs: Array.from({ length: stage.years }, (_, y) => it.cost * Math.pow(g, y)),
-          // Deferring a part that is past its service life is charged 3 % of its cost a year (risk of failure, emergency repair).
-          values: Array.from({ length: stage.years }, (_, y) => stageValue(it, y, stage) - (stage.urgentFirst && it.urgent ? 0.03 * it.cost * y : 0)),
-        })));
-        // A finished step no longer constrains the order: drop rules that involve it.
-        const open = after.filter(([a, b]) => !isDone(a) && !isDone(b));
-        const r = await fetch("/api/poseidon/staged-plan", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ years: stage.years, budget: stage.budget, items, after: open, max_buildings_per_year: stage.maxBuildingsPerYear || null,
-            milestones: milestonePlan.rows, fixed: fixedNow }) });
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.detail === "moved_measures_do_not_fit"
-          ? t("Your moves do not fit: by then not enough budget has been released, or windows were placed before the walls. Move something back or raise the budget.")
-          : typeof j.detail === "string" ? j.detail : `HTTP ${r.status}`);
-        return [key, j];
-      };
+      const solveFor = async (key: string): Promise<[string, PlanResult]> => [key, await solveStaged(scenarioStages[key]!, milestonePlan.rows, true)];
       try {
         const res = await Promise.all(PRICE_SCENARIOS.map((sc) => solveFor(sc.key)));
         if (live) setPlans(Object.fromEntries(res));
@@ -878,7 +895,7 @@ export default function Wizard({ win }: { win?: Win }) {
   const unscheduled = plan ? stageBuildings.flatMap((b) => b.items.filter((i) => !isDone(i.id) && plan.schedule[i.id] == null)) : [];
 
   /** Where each milestone stands with the shown plan. */
-  const milestoneStatus = useMemo(() => {
+  const milestoneStatusFor = (stageBuildings: StageBuilding[], fullSchedule: Record<string, number | null> | null, milestonePlan: ReturnType<typeof milestonesFor>) => {
     if (!fullSchedule) return [];
     return milestonePlan.info.map(({ m, unreachable }) => {
       const doneBy = (i: StageItem) => { const y = fullSchedule[i.id]; return y != null && stage.startYear + y <= m.year; };
@@ -896,8 +913,74 @@ export default function Wizard({ win }: { win?: Win }) {
       const pct = base ? (saved / base) * 100 : 0;
       return { m, unreachable, text: t("−{p} % by {y} (goal −{g} %)", { p: Math.round(pct), y: m.year, g: m.value ?? 0 }), met: pct + 1e-9 >= (m.value ?? 0) };
     });
+  };
+  const milestoneStatus = useMemo(() => milestoneStatusFor(stageBuildings, fullSchedule, milestonePlan),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fullSchedule, milestonePlan, stageBuildings, stage.startYear]);
+  [fullSchedule, milestonePlan, stageBuildings, stage.startYear]);
+
+  /* Scenarios in the staged plan (2026-12-16, user: "show the scenarios in the staged plan too"): a scenario
+     that differs from the plan is timed by the same optimiser (same budget, years, milestones, base prices) and
+     shown read-only under the plan's timeline. The user's moves apply where the scenario has the same part. */
+  const [stageScenId, setStageScenId] = useState<string | null | undefined>(undefined);   // undefined = the first one
+  const stageScen = stageScenId === null ? null : scenTables.find((x) => x.sc.id === stageScenId) ?? scenTables[0] ?? null;
+  const scenDefaults = useMemo(() => (stageScen ? defaultsFor(stageScen.table) : {}),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stageScen, models, prices]);
+  const scenStageBuildings = useMemo(() => (stageScen ? buildStagesFor(stageScen.table, scenDefaults, prices) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stageScen, scenDefaults, prices, models, recs]);
+  const scenMilestones = useMemo(() => milestonesFor(scenStageBuildings),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [scenStageBuildings, stage.milestones, stage.startYear, stage.years]);
+  const scenPlanKey = JSON.stringify([stageScen?.sc.id ?? null, { ...stage, scenario: undefined }, scenStageBuildings.map((b) => b.items.map((i) => [i.id, Math.round(i.cost), Math.round(i.saveSekYr)]))]);
+  const [scenPlan, setScenPlan] = useState<{ key: string; res: PlanResult; movesDropped: boolean } | null>(null);
+  useEffect(() => {
+    if (step !== STEP_AT("staged") || !scenStageBuildings.length || !(stage.years >= 1) || !(stage.budget >= 0)) return;
+    let live = true;
+    const h = setTimeout(async () => {
+      let res: PlanResult, dropped = false;
+      try { res = await solveStaged(scenStageBuildings, scenMilestones.rows, true); }
+      catch (e) {
+        if (!(e as Error & { moves?: boolean }).moves) return;
+        // the user's moves were made for the plan; if they do not fit the scenario, time it freely
+        try { res = await solveStaged(scenStageBuildings, scenMilestones.rows, false); dropped = true; } catch { return; }
+      }
+      if (live) setScenPlan({ key: scenPlanKey, res, movesDropped: dropped });
+    }, 700);
+    return () => { live = false; clearTimeout(h); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scenPlanKey, step]);
+  const scenPlanNow = scenPlan?.key === scenPlanKey ? scenPlan : null;
+  const scenMilestoneStatus = useMemo(() => milestoneStatusFor(scenStageBuildings, scenPlanNow?.res.schedule ?? null, scenMilestones),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [scenPlanNow, scenStageBuildings, scenMilestones]);
+  /** Plan vs scenario, side by side: measures, investment, what fits, primary energy cut at the end, milestones. */
+  const stageSummary = (bs: StageBuilding[], schedule: Record<string, number | null>, ms: { met: boolean }[]) => {
+    const all = bs.flatMap((b) => b.items);
+    const fit = all.filter((i) => schedule[i.id] != null);
+    const pet0 = bs.reduce((s2, b) => s2 + b.base.petKwhM2 * b.areaM2, 0);
+    return { measures: all.length, fitted: fit.length, cost: all.reduce((s2, i) => s2 + i.cost, 0), fittedCost: fit.reduce((s2, i) => s2 + i.cost, 0),
+      cutPct: pet0 > 0 ? (fit.reduce((s2, i) => s2 + i.savePetKwh, 0) / pet0) * 100 : 0, milestonesMet: ms.filter((m) => m.met).length, milestones: ms.length, buildings: bs.length };
+  };
+  /** One timeline row per building: per year the parts, investment, that year's improvement and the cut so far. */
+  const timelineRowsFor = (bs: StageBuilding[], schedule: Record<string, number | null>, defaults: Record<string, Package>): TimelineRow[] => bs.map((b) => {
+    const pet0 = b.base.petKwhM2 * b.areaM2;
+    // primary energy cut once the measures scheduled up to and including year y are in place
+    const cutAfter = (y: number) => {
+      const saved = b.items.reduce((s2, i) => { const at = schedule[i.id]; return at != null && at <= y ? s2 + i.savePetKwh : s2; }, 0);
+      return pet0 > 0 ? (saved / pet0) * 100 : 0;
+    };
+    return {
+      id: b.id, name: b.address, suggested: !!defaults[b.id], pet0,
+      cost: b.items.filter((i) => schedule[i.id] != null).reduce((s2, i) => s2 + i.cost, 0),
+      end: cutAfter(stage.years - 1),
+      years: Array.from({ length: stage.years }, (_, y) => {
+        const items = b.items.filter((i) => schedule[i.id] === y);
+        return { items, cut: cutAfter(y), gain: cutAfter(y) - (y > 0 ? cutAfter(y - 1) : 0),
+          cost: items.reduce((s2, i) => s2 + i.cost, 0), savedPet: items.reduce((s2, i) => s2 + i.savePetKwh, 0) };
+      }),
+    };
+  });
 
   /** Minimax regret over the price futures: each future's optimal timing, judged in every future. */
   const stageRegret = useMemo(() => {
@@ -984,6 +1067,12 @@ export default function Wizard({ win }: { win?: Win }) {
               s: t(PRICE_SCENARIOS.find((p) => p.key === (plans[stage.scenario] ? stage.scenario : "base"))!.label),
               r: t(PRICE_SCENARIOS.find((p) => p.key === stageRegret.picks.minimaxRegret)?.label ?? "–") })
           : undefined,
+        scenario: stageScen && scenPlanNow ? {
+          name: stageScen.sc.name,
+          plan: (({ buildings, measures, fitted, cost, fittedCost, cutPct, milestonesMet, milestones }) => ({ buildings, measures, fitted, cost, fittedCost, cutPct, milestonesMet, milestones }))(stageSummary(stageBuildings, plan.schedule, milestoneStatus)),
+          scen: stageSummary(scenStageBuildings, scenPlanNow.res.schedule, scenMilestoneStatus),
+          unscheduled: scenStageBuildings.flatMap((x) => x.items.filter((i) => scenPlanNow.res.schedule[i.id] == null)).map((i) => `${i.address}: ${t(i.part === "Heating" ? "Heating system" : i.part)}`),
+        } : undefined,
         rows: timeline.map((r, y) => ({ year: r.year, spend: r.spend, cum: r.cum, budgetCum: r.budgetCum, bill: r.bill, co2T: r.co2Kg / 1000, meet: r.meet, n: stageBuildings.length,
           final: y === stage.years, done: r.done.map((i) => `${i.address}: ${t(i.part === "Heating" ? "Heating system" : i.part)}`).join(" · ") })),
       } : undefined,
@@ -1007,7 +1096,7 @@ export default function Wizard({ win }: { win?: Win }) {
       ],
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ranked, reportRows, flagged, scoped, sc, weights, ws, ahp, recs, measureTable, measureTotals, heatPrice, elPrice, stats, stockClimate, decision, alpha, plan, plans, timeline, stage, stageBuildings, milestoneStatus, stageRegret, doneItems, scenarioReport, t]);
+  }, [ranked, reportRows, flagged, scoped, sc, weights, ws, ahp, recs, measureTable, measureTotals, heatPrice, elPrice, stats, stockClimate, decision, alpha, plan, plans, timeline, stage, stageBuildings, milestoneStatus, stageRegret, doneItems, scenarioReport, stageScen, scenPlanNow, scenStageBuildings, scenMilestoneStatus, t]);
   const reportPreview = useMemo(() => (cur === "report" ? reportHtml(reportTitle, reportContent) : ""), [step, reportTitle, reportContent]);
 
   /** review: save, then open the saved report with the "send to Framtiden" note showing. */
@@ -1682,24 +1771,7 @@ export default function Wizard({ win }: { win?: Win }) {
                         startYear={stage.startYear} years={stage.years} goalPct={ASSUMPTIONS.cityCutPct.value} fmtN={fmtN} sekShort={sekShort}
                         fixed={stage.fixed ?? {}}
                         onMove={(id, y) => updateStage({ fixed: { ...(stage.fixed ?? {}), [id]: stage.startYear + y } })}
-                        rows={stageBuildings.map((b) => {
-                          const pet0 = b.base.petKwhM2 * b.areaM2;
-                          // primary energy cut once the measures scheduled up to and including year y are in place
-                          const cutAfter = (y: number) => {
-                            const saved = b.items.reduce((s2, i) => { const at = plan.schedule[i.id]; return at != null && at <= y ? s2 + i.savePetKwh : s2; }, 0);
-                            return pet0 > 0 ? (saved / pet0) * 100 : 0;
-                          };
-                          return {
-                            id: b.id, name: b.address, suggested: !!stagedDefaults[b.id], pet0,
-                            cost: b.items.filter((i) => plan.schedule[i.id] != null).reduce((s2, i) => s2 + i.cost, 0),
-                            end: cutAfter(stage.years - 1),
-                            years: Array.from({ length: stage.years }, (_, y) => {
-                              const items = b.items.filter((i) => plan.schedule[i.id] === y);
-                              return { items, cut: cutAfter(y), gain: cutAfter(y) - (y > 0 ? cutAfter(y - 1) : 0),
-                                cost: items.reduce((s2, i) => s2 + i.cost, 0), savedPet: items.reduce((s2, i) => s2 + i.savePetKwh, 0) };
-                            }),
-                          };
-                        })} />
+                        rows={timelineRowsFor(stageBuildings, plan.schedule, stagedDefaults)} />
                       <div className="small muted">{t("One row per building, one diamond per year with work: the parts done that year, the investment, that year's improvement and the building's total primary energy cut from today. Hover a part for the measure and its price. Gothenburg's goal is −{c} % by 2030.", { c: ASSUMPTIONS.cityCutPct.value })}</div>
                       {(() => {
                         const inPlan = new Set(stageBuildings.map((b) => b.id));
@@ -1716,6 +1788,58 @@ export default function Wizard({ win }: { win?: Win }) {
                               }</span>
                             ))}
                           </div>
+                        );
+                      })()}
+                    </fieldset>
+                  )}
+                  {plan && scenTables.length > 0 && (
+                    <fieldset className="group" style={{ marginTop: 0 }}>
+                      <legend>{t("Compare with a scenario")}</legend>
+                      <div className="row small" style={{ margin: "0 0 4px", gap: 8 }}>
+                        <label>{t("Scenario")}:{" "}
+                          <select value={stageScen?.sc.id ?? ""} onChange={(e) => setStageScenId(e.target.value || null)}>
+                            <option value="">{t("None")}</option>
+                            {scenTables.map((x) => <option key={x.sc.id} value={x.sc.id}>{x.sc.name}</option>)}
+                          </select>
+                        </label>
+                        <span className="muted">{t("A scenario's measures timed by the same optimiser, budget, years and milestones as the plan. For comparison only: to use it, merge it into the plan in the Measures step.")}</span>
+                      </div>
+                      {stageScen && !scenStageBuildings.length && <div className="small muted">{t("This scenario has no measures to time.")}</div>}
+                      {stageScen && scenStageBuildings.length > 0 && !scenPlanNow && <div className="small">{t("Optimising the timeline…")}</div>}
+                      {stageScen && scenPlanNow && (() => {
+                        const a = stageSummary(stageBuildings, plan.schedule, milestoneStatus);
+                        const b = stageSummary(scenStageBuildings, scenPlanNow.res.schedule, scenMilestoneStatus);
+                        const scenUnsched = scenStageBuildings.flatMap((x) => x.items.filter((i) => scenPlanNow.res.schedule[i.id] == null));
+                        const line = (label: ReactNode, x: typeof a, bold = false) => (
+                          <tr style={bold ? { fontWeight: "bold" } : undefined}>
+                            <td>{label}</td><td className="num">{x.buildings}</td><td className="num">{x.measures}</td><td className="num">{sekShort(x.cost)}</td>
+                            <td className="num" style={{ color: x.fitted < x.measures ? "#a00000" : "var(--good)" }}>{x.fitted} / {x.measures} ({sekShort(x.fittedCost)})</td>
+                            <td className="num">−{fmtN(x.cutPct, 1)} %</td>
+                            <td className="num" style={{ color: x.milestones ? (x.milestonesMet < x.milestones ? "#a00000" : "var(--good)") : undefined }}>{x.milestones ? `${x.milestonesMet} / ${x.milestones}` : "–"}</td>
+                          </tr>
+                        );
+                        return (
+                          <>
+                            <table className="list sheet wrap-head" style={{ marginBottom: 6 }}>
+                              <thead><tr><th></th><th className="num">{t("Buildings")}</th><th className="num">{t("Measures")}</th><th className="num">{t("Investment")}</th>
+                                <th className="num">{t("Fits in the budget")}</th><th className="num">{t("Primary energy cut by {y}", { y: stage.startYear + stage.years })}</th><th className="num">{t("Milestones met")}</th></tr></thead>
+                              <tbody>
+                                {line(t("Plan"), a)}
+                                {line(<>{t("Scenario")} "{stageScen.sc.name}"</>, b, true)}
+                              </tbody>
+                            </table>
+                            {scenUnsched.length > 0 && (
+                              <div className="hint small" style={{ color: "#a00000" }}>{t("Does not fit in the scenario:")} {scenUnsched.map((i) => `${i.address}: ${t(i.part === "Heating" ? "Heating system" : i.part)}`).join(" · ")}</div>
+                            )}
+                            <div className="small" style={{ margin: "2px 0 4px" }}><b>{t("Scenario")} "{stageScen.sc.name}"</b> — {t("timeline (read-only)")}</div>
+                            <TimelineChart startYear={stage.startYear} years={stage.years} goalPct={ASSUMPTIONS.cityCutPct.value} fmtN={fmtN} sekShort={sekShort}
+                              fixed={scenPlanNow.movesDropped ? {} : stage.fixed ?? {}}
+                              rows={timelineRowsFor(scenStageBuildings, scenPlanNow.res.schedule, scenDefaults)} />
+                            <div className="small muted">
+                              {scenPlanNow.movesDropped ? t("Your moves in the plan's timeline do not fit this scenario, so the optimiser timed it freely.") : t("Your moves in the plan's timeline are used where the scenario has the same part.")}
+                              {!stageScen.own && ` ${t("The energy model had not finished for the changed buildings; their figures are the quick estimate.")}`}
+                            </div>
+                          </>
                         );
                       })()}
                     </fieldset>
@@ -2154,7 +2278,7 @@ type TimelineRow = {
 function TimelineChart({ startYear, years, goalPct, rows, fmtN, sekShort, fixed, onMove }: {
   startYear: number; years: number; goalPct: number; rows: TimelineRow[];
   fmtN: (v: number, d?: number) => string; sekShort: (v: number) => string;
-  fixed: Record<string, number>; onMove: (itemId: string, planYear: number) => void;
+  fixed: Record<string, number>; onMove?: (itemId: string, planYear: number) => void;   // none = read-only (a scenario's timeline)
 }) {
   const [, t] = useLang();
   // drag a part within its own row (building) to another year
@@ -2189,22 +2313,22 @@ function TimelineChart({ startYear, years, goalPct, rows, fmtN, sekShort, fixed,
               {r.years.map((yr, y) => {
                 const urgent = yr.items.some((i) => i.urgent);
                 const key = `${r.id}|${y}`;
-                const canDrop = drag?.building === r.id;
+                const canDrop = !!onMove && drag?.building === r.id;
                 return (
                   <div key={y} style={{ ...cell, background: canDrop && over === key ? "#d4d4d4" : band, outline: canDrop ? "1px dashed #000" : undefined, outlineOffset: -2, minHeight: 34 }}
                     onDragOver={(e) => { if (canDrop) { e.preventDefault(); setOver(key); } }}
                     onDragLeave={() => setOver((o) => (o === key ? null : o))}
-                    onDrop={(e) => { e.preventDefault(); if (drag && canDrop) onMove(drag.id, y); setDrag(null); setOver(null); }}>
+                    onDrop={(e) => { e.preventDefault(); if (drag && canDrop) onMove?.(drag.id, y); setDrag(null); setOver(null); }}>
                     {yr.items.length > 0 && (
                       <div style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
                         <span style={{ flex: "none", width: 9, height: 9, marginTop: 3, transform: "rotate(45deg)", border: `2px solid ${INK}`, background: urgent ? "#fff" : INK }} />
                         <div style={{ lineHeight: 1.25 }}>
                           <div style={{ color: INK }}>{yr.items.map((i, k) => (
-                            <span key={i.id}>{k > 0 && " · "}<span draggable
+                            <span key={i.id}>{k > 0 && " · "}<span draggable={!!onMove}
                               onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", i.id); setDrag({ id: i.id, building: r.id }); }}
                               onDragEnd={() => { setDrag(null); setOver(null); }}
-                              title={`${i.label} · ${sekShort(i.cost)}${fixed[i.id] != null ? ` · ${t("placed by you")}` : ""} — ${t("drag to another year")}`}
-                              style={{ fontWeight: i.urgent ? "bold" : undefined, cursor: "grab", borderBottom: fixed[i.id] != null ? `2px solid ${INK}` : "1px dotted #a0a0a0" }}>{partName(i.part)}</span></span>
+                              title={`${i.label} · ${sekShort(i.cost)}${fixed[i.id] != null ? ` · ${t("placed by you")}` : ""}${onMove ? ` — ${t("drag to another year")}` : ""}`}
+                              style={{ fontWeight: i.urgent ? "bold" : undefined, cursor: onMove ? "grab" : "default", borderBottom: fixed[i.id] != null ? `2px solid ${INK}` : "1px dotted #a0a0a0" }}>{partName(i.part)}</span></span>
                           ))}</div>
                           <div className="small" style={{ color: SOFT }}>{sekShort(yr.cost)} · {t("−{g} % this year", { g: fmtN(yr.gain) })} <span style={{ opacity: 0.8 }}>({t("−{c} % in total", { c: fmtN(yr.cut) })})</span></div>
                         </div>

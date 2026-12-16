@@ -48,7 +48,9 @@ export interface ReportContent {
   staged?: {
     startYear: number; years: number; budget: number; carbonPriceSekT: number; costGrowthPct: number; maxBuildingsPerYear: number | null;
     planCost: number; fittedCost: number; measures: number; fitted: number; unscheduled: string[];
-    milestones?: (string | { text: string; met: boolean })[]; done?: string[]; robustness?: string;   // milestone string = reports saved before 2026-12-15
+    milestones?: (string | { text: string; met: boolean })[]; done?: string[]; robustness?: string;
+    /** A scenario timed by the same optimiser, for comparison (2026-12-16). */
+    scenario?: { name: string; plan: ReportStageSum; scen: ReportStageSum; unscheduled: string[] };   // milestone string = reports saved before 2026-12-15
     rows: { year: number; spend: number; cum: number; budgetCum: number; done: string; bill: number; co2T: number; meet: number; n: number; final?: boolean }[];
   };
   /** Scenarios that still differ from the plan (2026-12-15): shown for comparison, the plan is what counts. */
@@ -56,6 +58,7 @@ export interface ReportContent {
   notes: string[];
 }
 
+export interface ReportStageSum { buildings: number; measures: number; fitted: number; cost: number; fittedCost: number; cutPct: number; milestonesMet: number; milestones: number }
 export interface ReportScenarioTotals { cost: number; annualSavingSEK: number; lccSavingSEK: number; cutPct: number; meetGoal: number; n: number }
 export interface ReportScenario {
   name: string;
@@ -179,6 +182,16 @@ ${c.staged.unscheduled.length ? `<div style="color:#a00000">${esc(t("Does not fi
 ${c.staged.milestones?.length ? `<ul>${c.staged.milestones.map((m) => typeof m === "string" ? `<li>${esc(m)}</li>` : `<li style="color:${m.met ? "#1b7a3a" : "#a00000"}">${esc(m.text)}</li>`).join("")}</ul>` : ""}
 ${c.staged.done?.length ? `<div>${esc(t("Already done (kept fixed)"))}: ${esc(c.staged.done.join(" · "))}</div>` : ""}
 ${c.staged.robustness ? `<div>${esc(c.staged.robustness)}</div>` : ""}
+${c.staged.scenario ? (() => {
+    const s = c.staged!.scenario!, end = c.staged!.startYear + c.staged!.years;
+    const r = (label: string, x: ReportStageSum, cls = "") => `<tr${cls}><td>${label}</td><td class="n">${x.buildings}</td><td class="n">${x.measures}</td><td class="n">${sek(x.cost)}</td>
+      <td class="n">${pass(x.fitted >= x.measures, `${x.fitted} / ${x.measures}`)} (${sek(x.fittedCost)})</td><td class="n">−${num(x.cutPct, 1)} %</td>
+      <td class="n">${x.milestones ? pass(x.milestonesMet >= x.milestones, `${x.milestonesMet} / ${x.milestones}`) : "–"}</td></tr>`;
+    return `<div style="margin-top:6px"><b>${esc(t("Compared with scenario"))} "${esc(s.name)}"</b> <span class="muted">(${esc(t("same optimiser, budget, years and milestones; not merged into the plan"))})</span></div>
+<table><thead><tr><th></th><th>${esc(t("Buildings"))}</th><th>${esc(t("Measures"))}</th><th>${esc(t("Investment"))}</th><th>${esc(t("Fits in the budget"))}</th><th>${esc(t("Primary energy cut by {y}", { y: end }))}</th><th>${esc(t("Milestones met"))}</th></tr></thead>
+<tbody>${r(esc(t("Plan")), s.plan)}${r(`${esc(t("Scenario"))} "${esc(s.name)}"`, s.scen, ' class="totals"')}</tbody></table>
+${s.unscheduled.length ? `<div style="color:#a00000">${esc(t("Does not fit in the scenario:"))} ${esc(s.unscheduled.join(" · "))}</div>` : ""}`;
+  })() : ""}
 <table><thead><tr><th>${esc(t("Year"))}</th><th>${esc(t("Spend"))}</th><th>${esc(t("Spent so far / budget released"))}</th><th>${esc(t("Measures done this year"))}</th>
 <th>${esc(t("Energy bills per year"))}</th><th>${esc(t("CO₂ per year (t)"))}</th><th>${esc(t("Buildings meeting the climate goal"))}</th></tr></thead>
 <tbody>${c.staged.rows.map((r) => `<tr${r.final ? ' class="totals"' : ""}><td>${r.year}${r.final ? ` (${esc(t("after the plan"))})` : ""}</td><td class="n">${r.spend ? sek(r.spend) : "–"}</td>
