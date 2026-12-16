@@ -3,11 +3,13 @@
 Each energy declaration is placed in its DeSO area (SCB's demographic statistical areas, about
 700-2,700 residents each) by the centre of its first building outline, and gets that area's
 median equivalised disposable income per person (SEK a year) - the figure the 3D viewer's
-"Household economy" layer shows (backend /api/scb/deso-income).
+"Household economy" layer shows (backend /api/scb/deso-income) - and, since 2026-12-16, the mean,
+so the Residents view can model how incomes spread around the median (a log-normal with
+sigma = sqrt(2 ln(mean / median))).
 
 Sources (both CC0 1.0, SCB):
     areas   geodata.scb.se WFS, layer stat:DeSO_2025
-    income  statistikdatabasen table TAB6684, median value (000008AB), latest year asked for
+    income  statistikdatabasen table TAB6684, median (000008AB) and mean (000008AA), the year asked for
 
 Output framtiden/src/portfolio/portfolioSocial.json. Run from the repository root:
     python tools/framtiden/build_portfolio_social.py [year]
@@ -59,11 +61,23 @@ def main() -> None:
     with httpx.Client(timeout=120) as cl:
         fc = cl.get(WFS, params={"service": "WFS", "version": "1.1.0", "request": "GetFeature", "typeName": "stat:DeSO_2025",
                                  "outputFormat": "application/json", "srsName": "EPSG:4326", "maxFeatures": 10000, "bbox": bbox}).json()
-        js = cl.get(TAB, params={"lang": "en", "valueCodes[ContentsCode]": "000008AB", "valueCodes[Tid]": year,
+        js = cl.get(TAB, params={"lang": "en", "valueCodes[ContentsCode]": "000008AB,000008AA", "valueCodes[Tid]": year,
                                  "valueCodes[Region]": "*", "outputFormat": "json-stat2"}).json()
-    idx = js["dimension"]["Region"]["category"]["index"]
-    income = {code.split("_")[0]: js["value"][pos] for code, pos in idx.items()
-              if code.endswith("_DeSO2025") and js["value"][pos] is not None}
+    # json-stat2: one flat value array, last dimension fastest
+    dims, size = js["id"], js["size"]
+    def at(**want):
+        i = 0
+        for d, n in zip(dims, size):
+            i = i * n + js["dimension"][d]["category"]["index"][want[d]] if d in want else i * n
+        return js["value"][i]
+    tid = next(iter(js["dimension"]["Tid"]["category"]["index"]))
+    regions = [c for c in js["dimension"]["Region"]["category"]["index"] if c.endswith("_DeSO2025")]
+    income, mean = {}, {}
+    for code in regions:
+        v = at(Region=code, ContentsCode="000008AB", Tid=tid)
+        if v is not None:
+            income[code.split("_")[0]] = v
+            mean[code.split("_")[0]] = at(Region=code, ContentsCode="000008AA", Tid=tid)
     feats = [(f["properties"]["desokod"], f["geometry"]) for f in fc["features"]]
     print(f"{len(feats)} DeSO areas in the box, income for {len(income)} areas in Sweden ({year})")
 
@@ -73,12 +87,14 @@ def main() -> None:
         if code:
             found += 1
             v = income.get(code)
-            out[str(fid)] = {"deso": code, "income": round(v * 1000) if v is not None else None}
+            mv = mean.get(code)
+            out[str(fid)] = {"deso": code, "income": round(v * 1000) if v is not None else None,
+                             "mean": round(mv * 1000) if mv is not None else None}
     vals = sorted(v for v in income.values() if v is not None)
     gbg = sorted(v for c, v in income.items() if c.startswith("1480") and v is not None)
     OUT.write_text(json.dumps({
         "built": "tools/framtiden/build_portfolio_social.py", "year": year,
-        "indicator": "Median equivalised disposable income per person, SEK a year (SCB TAB6684, CC0 1.0)",
+        "indicator": "Median (and mean) equivalised disposable income per person, SEK a year (SCB TAB6684, CC0 1.0)",
         "gothenburg_median": round(gbg[len(gbg) // 2] * 1000) if gbg else None,
         "sweden_median_of_areas": round(vals[len(vals) // 2] * 1000) if vals else None,
         "declarations": out,

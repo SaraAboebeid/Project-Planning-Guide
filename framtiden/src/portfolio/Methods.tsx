@@ -20,8 +20,9 @@ const DATA: Src[] = [
   { name: "Boverket's climate database", what: "Embodied carbon of the materials (modules A1-A3, kg CO₂e per unit).", when: "The version in the project", licence: "Boverket, open data", where: "via the Wikells register's material links", url: "https://www.boverket.se/sv/klimatdeklaration/klimatdatabas/" },
   { name: "IVL service lives", what: "How long each measure lasts, for replacements within the study period (windows 40 years, heat-recovery units 25 years; insulation outlasts 50 years).", when: "IVL 2024", licence: "IVL Swedish Environmental Research Institute", where: "renovation/engine/planner/serviceLifeSE.ts" },
   { name: "Göteborg Energi", what: "District-heating price and carbon per kWh.", when: "Tariff 2024-25; environmental values 2025", licence: "Public", where: "renovation/engine/planner/hvacSystems.ts", url: "https://www.goteborgenergi.se/" },
+  { name: "GAPSIM synthetic population", what: "Synthetic residents of Gothenburg's neighbourhoods: age, sex, household type, children, apartment size. Not real people; each neighbourhood matches the census. Its split over buildings is not real, so the Residents view scales each neighbourhood's mix to the building's apartments.", when: "2019 (version 0.0.2, 2024)", licence: "CC BY 4.0 - Somanath, Thuvander & Hollberg 2024", where: "data/gapsim/ (37 neighbourhoods); tools/framtiden/build_portfolio_population.py → portfolioPopulation.json", url: "https://doi.org/10.5281/zenodo.10801935" },
   { name: "Boplats", what: "Today's rent of Poseidon's apartments advertised in Gothenburg's housing queue: address, rooms, size, floor, monthly rent. Only apartments that come up for rent are there.", when: "Scraped daily since May 2026", licence: "Public ads (boplats.se)", where: "boplats_apartments.db; tools/framtiden/build_portfolio_rents.py → portfolioRents.json", url: "https://boplats.se/" },
-  { name: "SCB neighbourhood statistics", what: "The DeSO area each building stands in and its median disposable income per person.", when: "Income 2024; DeSO 2025 areas", licence: "SCB, CC0 1.0", where: "tools/framtiden/build_portfolio_social.py → portfolioSocial.json", url: "https://www.scb.se/" },
+  { name: "SCB neighbourhood statistics", what: "The DeSO area each building stands in and its median and mean disposable income per person (the mean gives how incomes spread around the median).", when: "Income 2024; DeSO 2025 areas", licence: "SCB, CC0 1.0", where: "tools/framtiden/build_portfolio_social.py → portfolioSocial.json", url: "https://www.scb.se/" },
   { name: "Rent after renovation", what: "Swedish rules and measured rent increases after renovation (Boverket 2014:34, KTH 2020, the Swedish Union of Tenants 2022, University of Gothenburg 2023, Framtiden's negotiated increases).", when: "2014-2026", licence: "Public reports", where: "portfolio/rent.ts (sources beside each assumption)" },
 ];
 
@@ -102,6 +103,18 @@ const CALC: Block[] = [
       { eq: "rent in year Y = rent · (1 + general increase)^(Y − 2026)" },
       { eq: "rent as share of income = typical apartment's rent a year / median income per person in the area" },
     ],
+  },
+  {
+    title: "Residents and affordability",
+    text: "Each neighbourhood's synthetic apartment households (GAPSIM) are scaled to the building's apartments, so building figures are expected values. A household's yearly rent = rent per m² · its apartment size (the neighbourhood's sizes rescaled to the building's living area per apartment). Incomes in the building's DeSO area are taken as log-normal around the area's median, with the spread from its mean. A household is over the rent limit when its rent is more than the limit's share of its disposable income. Heat-vulnerable residents = aged 80+, children aged 0-5, and people aged 65-79 living alone.",
+    eqs: [
+      { eq: "households in type h = n_h,area · apartments / apartment households in the area" },
+      { eq: "σ = √(2 · ln(mean / median))" },
+      { eq: "P(over the limit) = Φ( (ln(rent / (limit · CU)) − ln(median)) / σ )" },
+      { eq: "CU = 1 + 0.51 (second adult) + 0.60 · further adults + 0.52 (first child) + 0.42 · further children" },
+      { eq: "households over the limit = Σ_h households in type h · P(over the limit)" },
+    ],
+    vars: "CU = SCB's consumption units; median, mean = equivalised disposable income per person in the DeSO area (SCB); Φ = the standard normal distribution; limit = 30 % by default (editable).",
   },
 ];
 

@@ -11,9 +11,10 @@ import PortfolioMap, { boundsOf } from "./PortfolioMap";
 import ClassBadge from "./ClassBadge";
 import Expiring from "./Expiring";
 import ClimateGoal from "./ClimateGoal";
+import Residents from "./Residents";
 
 type SortKey = "designation" | "address" | "city_area" | "apartments" | "heated_m2" | "mainClass" | "kwh_m2" | "approved" | "validUntil" | "nBuildings";
-const VIEWS = ["overview", "expiring", "goal"] as const;
+const VIEWS = ["overview", "expiring", "goal", "residents"] as const;
 type View = (typeof VIEWS)[number];
 
 export default function Portfolio() {
@@ -28,7 +29,7 @@ export default function Portfolio() {
   const [params, setParams] = useSearchParams();
   const view: View = (VIEWS as readonly string[]).includes(params.get("view") ?? "") ? (params.get("view") as View) : "overview";
   const setView = (v: View) => setParams((ps) => { const n = new URLSearchParams(ps); if (v === "overview") n.delete("view"); else n.set("view", v); return n; }, { replace: true });
-  const viewName: Record<View, string> = { overview: t("Portfolio overview"), expiring: t("Expiring declarations"), goal: t("Climate goal") };
+  const viewName: Record<View, string> = { overview: t("Portfolio overview"), expiring: t("Expiring declarations"), goal: t("Climate goal"), residents: t("Residents") };
   const [sort, setSort] = useState<{ k: SortKey; up: boolean }>({ k: "kwh_m2", up: false });
 
   const locale = lang === "sv" ? "sv-SE" : "en-GB";
@@ -143,6 +144,8 @@ export default function Portfolio() {
         <Expiring pf={pf} n0={n0} />
       ) : view === "goal" ? (
         <ClimateGoal pf={pf} n0={n0} />
+      ) : view === "residents" ? (
+        <Residents pf={pf} n0={n0} />
       ) : (
         <>
           <div className="ft-pf-grid">
