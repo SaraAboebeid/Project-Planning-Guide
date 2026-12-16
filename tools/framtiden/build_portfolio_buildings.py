@@ -2,14 +2,13 @@
 AB's Residents view (2026-12-16).
 
 Overheating = the energy model's cooling need: the heat that would have to be removed to keep indoors
-at most 25 °C (kWh per m² a year). Poseidon's homes have no cooling, so this is heat the residents
-live with. It comes from the Climate goal's runs (EPSM RC 5R1C, backend/rc_engine.py), cached per
-building body by build_portfolio_climate.py in data/framtiden_climate_cache.json, for today's
-weather and four future climates, as today and with each envelope part renewed.
-
-    after renovation = base + Σ over windows, walls, roof, ground floor (part − base)   (as climate.ts)
-    Heat-recovery ventilation is left out: the RC model reduces the ventilation all year (no summer
-    bypass), which would overstate summer overheating.
+at most 26 °C (the Public Health Agency's summer guide value, FoHMFS 2014:17), kWh per m² a year.
+Poseidon's homes have no cooling, so this is heat the residents live with. It comes from
+build_portfolio_overheat.py (EPSM RC 5R1C, backend/rc_engine.py, cooling limit 26 °C), cached per
+building body in data/framtiden_overheat_cache.json, for today's weather and four future climates,
+as today and with windows, walls, roof and ground floor renewed to Boverket's renovation U-values.
+Heat-recovery ventilation is left out: the RC model reduces the ventilation all year (no summer
+bypass), which would overstate summer overheating.
 
 A building the planner has no outline for (Lantmäteriet-only) has no model of its own: it gets its
 declaration's modelled buildings' average per m², marked "declaration".
@@ -46,7 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_portfolio_models import ring_metrics  # noqa: E402  (same body ids as the climate runs)
 
 REGISTER = REPO / "framtiden" / "src" / "renovation" / "poseidonRegister.json"
-CACHE = REPO / "data" / "framtiden_climate_cache.json"
+CACHE = REPO / "data" / "framtiden_overheat_cache.json"
 OUT = REPO / "framtiden" / "src" / "portfolio" / "portfolioBuildings.json"
 OSM_CACHE = REPO / "data" / "osm_addresses_poseidon.json"
 REVERSE_CACHE = REPO / "data" / "osm_reverse_poseidon.json"
@@ -54,20 +53,12 @@ NOMINATIM = "https://nominatim.openstreetmap.org/reverse"
 UA = {"User-Agent": "planning-tool-portfolio-builder/1.0"}
 OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
 CLIMATES = ["today", "2050m", "2050h", "2080m", "2080h"]
-PARTS = ["win", "wall", "roof", "floor"]
 
 
 def cool_m2(res: dict) -> dict:
     """Per climate: [as today, after the envelope renovation], kWh per m² a year."""
     m2 = res.get("m2") or 0
-    out = {}
-    for w in CLIMATES:
-        if w not in res or not m2:
-            continue
-        base = res[w]["base"][1]
-        after = base + sum(res[w][p][1] - base for p in PARTS if p in res[w])
-        out[w] = [round(base / m2, 1), round(max(0.0, after) / m2, 1)]
-    return out
+    return {w: [round(res[w][0] / m2, 1), round(res[w][1] / m2, 1)] for w in CLIMATES if m2 and w in res}
 
 
 def inside(x: float, y: float, ring: list) -> bool:
@@ -187,7 +178,7 @@ def main() -> None:
     OUT.write_text(json.dumps({
         "built": "tools/framtiden/build_portfolio_buildings.py",
         "climates": CLIMATES,
-        "cool_unit": "kWh per m² a year to keep indoors at most 25 °C; [as today, after windows + walls + roof + ground floor]",
+        "cool_unit": "kWh per m² a year to keep indoors at most 26 °C; [as today, after windows + walls + roof + ground floor]",
         "buildings": out,
     }, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     n = len(out)

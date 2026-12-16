@@ -48,7 +48,7 @@ export interface BuildingsData {
     share: number; floor_m2: number;
     cool: Partial<Record<ClimateKey, [number, number]>> | null; cool_from: "model" | "declaration" | null }>;
 }
-/** Overheating bands on the cooling need to keep indoors at most 25 °C, kWh per m² a year - this tool's own, not an official limit. */
+/** Overheating bands on the cooling need to keep indoors at most 26 °C, kWh per m² a year - this tool's own, not an official limit. */
 export const COOL_BANDS = [
   { label: "low", to: 5 }, { label: "moderate", to: 10 }, { label: "high", to: 20 }, { label: "very high", to: null },
 ] as const;

@@ -1,7 +1,8 @@
 /* Renovation Step 5 - the report (2026-12-04): everything from Steps 1-4 on one printable page
    for Framtiden's investment decisions - the buildings and their energy today, the ranking
    and what each part needs, the measures per building with cost, payback, life-cycle cost and
-   carbon, the targets and the strategy that holds up best, and the 10-year staged plan, with
+   carbon, the targets and the strategy that holds up best, the residents (rent burden, heat-vulnerable
+   people, overheating above 26 °C), and the 10-year staged plan, with
    the assumptions and sources. */
 import { Printer, Loader2 } from "lucide-react";
 import { useT } from "@planner/i18n";
@@ -11,6 +12,7 @@ import { ASSESSED_COMPONENTS, type RecLevel } from "./engine/planner/renovationR
 import { fmtN, sekShort, useRenovation } from "./model";
 import { useMeasures, MILESTONE_INFO } from "./RenoMeasures";
 import { LEVEL_COLOR, PART_SHORT } from "./PrioritySection";
+import ReportResidents from "./ReportResidents";
 
 const H2 = ({ children }: { children: React.ReactNode }) => <h2 style={{ fontSize: 17, margin: "0 0 10px", fontWeight: 600 }}>{children}</h2>;
 
@@ -103,6 +105,8 @@ export default function RenoReport() {
           </div>
         ))}
       </Card>
+
+      <ReportResidents rows={rows.map((r) => ({ id: r.id, lat: r.lat, lon: r.lon, addr: r.b.addr }))} H2={H2} />
 
       {x.decision && (
         <Card>

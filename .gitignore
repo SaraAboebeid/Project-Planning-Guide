@@ -107,3 +107,5 @@ data/framtiden_renovation.sqlite3*
 data/framtiden_renovation_secrets.sqlite3*
 # Reports Poseidon sent for review (backend/reviews.py)
 data/framtiden_reviews.sqlite3*
+data/framtiden_overheat_cache.json
+data/build_overheat.log

@@ -285,7 +285,11 @@ def model_inputs(building: dict, country: str, overrides: Optional[dict] = None,
 
 def simulate(building: dict, country: str, epw_path: str, overrides: Optional[dict] = None,
              hourly: bool = False) -> dict:
-    """One building, one year. Heating in kWh, kWh/m² and peak kW (+ hourly kWh if asked)."""
+    """One building, one year. Heating in kWh, kWh/m² and peak kW (+ hourly kWh if asked).
+
+    overrides["cooling_setpoint_c"] (Framtiden Residents, 2026-12-16): the indoor limit the cooling
+    need is counted above (default 25 °C); 26 °C = the Public Health Agency of Sweden's summer guide
+    value (FoHMFS 2014:17)."""
     import warnings
     from epsm_rc import Building5R1C
 
@@ -302,7 +306,7 @@ def simulate(building: dict, country: str, epw_path: str, overrides: Optional[di
         building_height_m=m["height_m"], ceiling_height_m=m["height_m"] / max(1, m["floors"]),
         ach_infiltration=m["ach_infiltration"], ach_ventilation=m["ach_ventilation"],
         heat_recovery_efficiency=m["heat_recovery"],
-        g_value=m["shgc"], frame_factor=1.0, t_set_heating=m["setpoint_c"], t_set_cooling=D.COOLING_SETPOINT_C,
+        g_value=m["shgc"], frame_factor=1.0, t_set_heating=m["setpoint_c"], t_set_cooling=float((overrides or {}).get("cooling_setpoint_c") or D.COOLING_SETPOINT_C),
         ground_temps_monthly=[m["ground_c"] if m["ground_c"] is not None else float(w["t_out"].mean())] * 12,
         latitude=w["lat"], longitude=w["lon"],
     )

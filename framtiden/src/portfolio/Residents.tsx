@@ -197,7 +197,7 @@ export default function Residents({ pf, n0 }: { pf: Portfolio; n0: (v: number | 
         </div>
         <p className="ft-pf-note">
           {t("Energy measures alone normally allow no rent increase (rents include heating); increases come with a raised standard - kitchens, bathrooms, pipes - negotiated with the Swedish Union of Tenants. The presets are measured cases (KTH 2020). Rent limit: 30 % of disposable income is a common rule of thumb; Eurostat counts more than 40 % as overburdened.")}{" "}
-          {t("Overheating = the heat that would have to be removed to keep indoors at most 25 °C, kWh per m² a year (the homes have no cooling): {b}. These bands are this tool's own, not an official limit. After renovation = new windows, walls, roof and ground floor insulation; better insulation and tighter windows keep summer heat in.", {
+          {t("Overheating = the heat that would have to be removed to keep indoors at most 26 °C (the Public Health Agency's summer guide value), kWh per m² a year (the homes have no cooling): {b}. These bands are this tool's own, not an official limit. After renovation = new windows, walls, roof and ground floor insulation; better insulation and tighter windows keep summer heat in.", {
             b: COOL_BANDS.map((x, i) => `${t(x.label)} ${i === 0 ? `< ${x.to}` : x.to == null ? `≥ ${COOL_BANDS[i - 1].to}` : `${COOL_BANDS[i - 1].to}–${x.to}`}`).join(", "),
           })}
         </p>
