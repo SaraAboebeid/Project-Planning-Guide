@@ -90,7 +90,7 @@ export default function ReportResidents({ rows, H2 }: { rows: ReportRow[]; H2: (
         <ul style={{ margin: "0 0 10px", paddingLeft: 18, lineHeight: 1.8, fontSize: 14 }}>
           <li>{t("About {p} residents in {h} households live in {n} of the {m} buildings; about {v} of them are heat-vulnerable (aged 80 or over, small children aged 0-5, or aged 65-79 living alone).", {
             p: fmtN(sum((r) => r.persons)), h: fmtN(sum((r) => r.households)), n: matched.length, m: rows.length, v: fmtN(sum((r) => r.vulnerable)) })}</li>
-          <li>{t("Households paying more than {l} % of their income in rent: about {a} ({ap}) today, {b} ({bp}) after a rent increase of {i}.", {
+          <li>{t("Households paying more than {l} % of their income in rent: about {a} ({ap}) today, {b} ({bp}) after renovation ({i}).", {
             l: fmtN(res.threshold * 100), a: fmtN(sum((r) => r.overToday)), ap: pct(sum((r) => r.overToday), sum((r) => r.households)),
             b: fmtN(sum((r) => r.overAfter)), bp: pct(sum((r) => r.overAfter), sum((r) => r.households)),
             i: inc ? t(inc.label) : `${fmtN(res.increase * 100)} %` })}</li>
