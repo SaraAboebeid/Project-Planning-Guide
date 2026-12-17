@@ -7,10 +7,16 @@
    set by clicking a table row). */
 import { useSyncExternalStore } from "react";
 import { getSetting, putSetting } from "./stockStore";
+import { activeScenario, scenarios, setScenarioList, subscribeScenarios } from "./scenarios";
+
+/* 2026-12-17: a scenario can have its own building list. While one is open, the map and the Wizard's
+   Buildings & data show and edit THAT list ("target"); the plan's list stays as it was (usePlanSelection). */
 
 const KEY = "selection";
 const CACHE = "poseidon-selection-cache-v1";   // instant start; the server's copy wins once loaded
-let sel: ReadonlySet<string> = new Set(readCache());
+let planSel: ReadonlySet<string> = new Set(readCache());
+let sel: ReadonlySet<string> = planSel;
+let target: string | null = null;     // the open scenario whose own list is edited; null = the plan
 const subs = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -20,22 +26,52 @@ function readCache(): string[] {
 function emit() { subs.forEach((f) => f()); }
 function set(next: Set<string>) {
   sel = next;
+  if (target) { emit(); setScenarioList(target, [...next]); return; }
+  planSel = next;
   try { localStorage.setItem(CACHE, JSON.stringify([...next])); } catch { /* full or blocked */ }
   emit();
   clearTimeout(timer);   // many quick clicks -> one save
-  timer = setTimeout(() => { void putSetting(KEY, [...sel]).catch(() => {}); }, 400);
+  timer = setTimeout(() => { void putSetting(KEY, [...planSel]).catch(() => {}); }, 400);
 }
 
 // The saved list, once per page load.
 void getSetting<string[]>(KEY).then((v) => {
   if (!Array.isArray(v) || timer) return;      // nothing saved yet, or the user already changed it
-  sel = new Set(v);
+  planSel = new Set(v);
+  if (!target) sel = planSel;
   try { localStorage.setItem(CACHE, JSON.stringify(v)); } catch { /* ignore */ }
   emit();
 });
 
-export const useSelection = () =>
-  useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => sel);
+/** Follow the open scenario: its own list when it has one, else the plan's. */
+function follow() {
+  const sc = activeScenario();
+  const want = sc?.list ? sc.id : null;
+  if (want === target) return;
+  target = want;
+  sel = want ? new Set(scenarios().find((s) => s.id === want)?.list ?? []) : planSel;
+  emit();
+}
+subscribeScenarios(follow);
+
+const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+/** The list being edited: the open scenario's own list, else the plan's. */
+export const useSelection = () => useSyncExternalStore(subscribe, () => sel);
+/** Always the plan's list (what the Wizard's plan, flags and report use). */
+export const usePlanSelection = () => useSyncExternalStore(subscribe, () => planSel);
+/** The scenario whose own list is being edited, or null for the plan. */
+export const useSelectionTarget = () => useSyncExternalStore(subscribe, () => target);
+/** Put buildings on the PLAN's list, whatever list is being edited (merging a scenario). */
+export function addPlanSelected(ids: string[]) {
+  const n = new Set(planSel);
+  ids.forEach((i) => n.add(i));
+  planSel = n;
+  if (!target) sel = n;
+  try { localStorage.setItem(CACHE, JSON.stringify([...n])); } catch { /* ignore */ }
+  emit();
+  clearTimeout(timer);
+  timer = setTimeout(() => { void putSetting(KEY, [...planSel]).catch(() => {}); }, 400);
+}
 
 export function toggleSelected(id: string) {
   const n = new Set(sel);

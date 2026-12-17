@@ -15,7 +15,7 @@
    Everything recomputes live: new history, photos, edits or weights. */
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useWM, type Win } from "../desktop/wm";
-import { useSelection, addSelected, removeSelected, clearSelection, showOnMap } from "../mapSelection";
+import { useSelection, usePlanSelection, addSelected, addPlanSelected, removeSelected, clearSelection, showOnMap } from "../mapSelection";
 import StockMap from "./StockMap";
 import StockTable, { type TableEmbed } from "./StockTable";
 import { useLang, buildingUse, locale } from "../i18n";
@@ -25,7 +25,7 @@ import { openApp, openFacade, openHistory } from "./launch";
 import { onChoicesSaved } from "../designer/designStore";
 import { DesignerBody } from "./MeasuresDesigner";
 import { OptimiserPanel } from "./OptimiserPanel";
-import { addScenarioBuildings, createScenario, deleteScenario, loadScenarios, markScenarioMerged, removeScenarioBuilding, renameScenario, resetScenarioBuilding, setActiveScenario, useScenarios, type Scenario } from "../scenarios";
+import { addScenarioBuildings, createScenario, deleteScenario, loadScenarios, markScenarioMerged, removeScenarioBuilding, renameScenario, resetScenarioBuilding, setActiveScenario, setScenarioChoices, setScenarioList, useScenarios, type Scenario } from "../scenarios";
 import { useStock, entrances, type Row } from "../useStock";
 import { getSetting, putSetting } from "../stockStore";
 import { inspectStreetView } from "../facadeRun";
@@ -44,14 +44,13 @@ import {
   ASSUMPTIONS, BASE_SYSTEM, CARBON, CLIMATE_FUTURES, CLIMATE_SOURCE, DEFAULT_PRICES, FUTURES, HEATING_SYSTEMS, PRICE_SCENARIOS, withClimate, annuityFactor, baselineEval, buildingModel, climateCheck, goalPet,
   evaluate, measureOptions, optimise, pickFromFront, bestPackage, GOAL_MARGIN, type Objective, stageItems, stageTimeline, stageValue, type StageBuilding, type StageItem, type StageSettings, regretMatrix, scaled, type BuildingModel, type Envelope, type OptPoint, type OptRule, type Package, type Prices,
 } from "../analysis";
-import { printReport, reportHtml, saveReport, type ReportContent, type ReportMeasureRow, type ReportScenario } from "../report";
+import { printReport, reportHtml, saveReport, type ReportContent, type ReportMaterial, type ReportMeasureRow, type ReportScenario } from "../report";
 import { openReport, reportsChanged } from "./ReportsApps";
 
 type ReportRows = "flagged" | "top20" | "all";
 
 const STEPS = [
-  { id: "data", title: "Buildings & data", blurb: "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. The ranking and the later steps use every building on the list." },
-  { id: "ranking", title: "Ranking", blurb: "Which buildings to renovate first, why, and which parts of each. Flag the buildings to plan measures for." },
+  { id: "data", title: "Buildings & data", blurb: "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. Press Rank to see which to renovate first, why, and which parts of each, and flag the buildings to plan measures for. A scenario has its own list, so you can compare other buildings or another area with the plan." },
   { id: "measures", title: "Measures", blurb: "Design the renovation of each flagged building in 3D: choose only the parts you want to renovate (walls, roof, ground floor, windows) and press the save button. Every building stays on district heating. A building starts with nothing chosen. Or let the tool suggest the cheapest package that meets the climate goal, and use the optimiser to weigh more goals. The energy model (EPSM) recalculates the heating after renovation." },
   { id: "goal", title: "Robustness & future climate", blurb: "Which plan holds up best if energy prices change and the climate gets warmer? Each plan is valued in every combination of price and climate future; minimax regret picks the plan whose worst case is least bad. Whether each building meets the climate goal is shown in Measures." },
   { id: "staged", title: "Staged plan", blurb: "Spread your plan over the years within a budget. Enter the number of years and the budget; the optimiser decides which measure is done in which year and recalculates the timeline." },
@@ -101,8 +100,25 @@ export default function Wizard({ win }: { win?: Win }) {
     const fresh = openedAt !== firstAt.current || Date.now() - Number(openedAt ?? 0) < 5000;
     if (fresh && win?.props?.scope === "selection") setStep(0);
   }, [openedAt]);  // eslint-disable-line react-hooks/exhaustive-deps
-  const listRows = useMemo(() => rows.filter((r) => r.ids.some((id) => picked.has(id))), [rows, picked]);
+  /* 2026-12-17: `picked` is the list being edited - the open scenario's own list when it has one, else the
+     plan's. The plan (ranking, flags, measures, report) always uses the plan's list. */
+  const planPicked = usePlanSelection();
+  const listRows = useMemo(() => rows.filter((r) => r.ids.some((id) => planPicked.has(id))), [rows, planPicked]);
+  /** What Step 1 shows: the list being edited. */
+  const stepRows = useMemo(() => rows.filter((r) => r.ids.some((id) => picked.has(id))), [rows, picked]);
+  const rowsById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+  /** Each scenario's own list as rows (scenarios with a list only). */
+  const scnLists = useScenarios().list;
+  const scenListRows = useMemo(() => {
+    const m = new Map<string, Row[]>();
+    for (const sc of scnLists) if (sc.list) { const ids = new Set(sc.list); m.set(sc.id, rows.filter((r) => r.ids.some((id) => ids.has(id)))); }
+    return m;
+  }, [rows, scnLists]);
   const [pane, setPane] = useState<Pane>("both");
+  /* Step 1 (2026-12-17, user): the ranking is folded into Buildings & data, shown when Rank is pressed. */
+  const [rankOn, setRankOn] = useState(() => sessionStorage.getItem("poseidon-rank-on") === "1");
+  useEffect(() => { sessionStorage.setItem("poseidon-rank-on", rankOn ? "1" : "0"); }, [rankOn]);
+  const [newList, setNewList] = useState<{ name: string; copy: boolean } | null>(null);
   const allIds = useMemo(() => rows.flatMap((r) => r.ids), [rows]);
 
   /* ── scope: filters + buildings ticked off by hand (saved, shared) ── */
@@ -125,7 +141,7 @@ export default function Wizard({ win }: { win?: Win }) {
     return true;
   };
   /** Rows of the list the filters leave visible in the table (display only). */
-  const filtered = useMemo(() => listRows.filter(matches), [listRows, sc, classes]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const filtered = useMemo(() => stepRows.filter(matches), [stepRows, sc, classes]);  // eslint-disable-line react-hooks/exhaustive-deps
   /** Every Poseidon building matching the filters - "Add all that match". */
   const stockMatches = useMemo(() => filtersOn ? rows.filter(matches) : [], [rows, sc, classes, filtersOn]);  // eslint-disable-line react-hooks/exhaustive-deps
   const toAdd = stockMatches.filter((r) => !r.ids.some((id) => picked.has(id)));
@@ -133,14 +149,17 @@ export default function Wizard({ win }: { win?: Win }) {
   const scoped = listRows;
   const tableEmbed = useMemo<TableEmbed>(() => {
     const ids = new Set(filtered.map((r) => r.id));
-    const byId = new Map(listRows.map((r) => [r.id, r]));
+    const byId = new Map(stepRows.map((r) => [r.id, r]));
     return {
       only: (r) => ids.has(r.id),
       isOn: () => true,                       // every row shown is on the list
       setOn: (list, on) => { if (!on) removeSelected(list.flatMap((id) => byId.get(id)?.ids ?? [id])); },
       onRowClick: (r) => showOnMap(r.ids),
+      // Rank sits in the table's toolbar, next to Download Excel / Re-run RC / Add column (2026-12-17, user)
+      toolbar: <button className="btn default" onClick={() => setRankOn(true)}
+        title={t("Rank the buildings on the list: which to renovate first, why, and which parts of each")}>{t("Rank")}</button>,
     };
-  }, [filtered, listRows]);
+  }, [filtered, stepRows, t]);
   /** Areas and streets in the whole stock, for the drop-downs. */
   const areas = useMemo(() => {
     const c = new Map<string, number>();
@@ -162,12 +181,19 @@ export default function Wizard({ win }: { win?: Win }) {
   const saveFlags = (next: Set<string>) => { setFlagged(next); void putSetting("flagged", [...next]).catch(() => {}); };
 
   /* ── ranking (the planner's computePriorities, via src/ranking.ts) ── */
+  /** Buildings outside the plan's list that a scenario or Step 1 works on: they need verdicts and models too. */
+  const extraRows = useMemo(() => {
+    const on = new Set(scoped.map((r) => r.id)), out = new Map<string, Row>();
+    for (const r of [...stepRows, ...[...scenListRows.values()].flat()]) if (!on.has(r.id)) out.set(r.id, r);
+    return [...out.values()];
+  }, [scoped, stepRows, scenListRows]);
   const { ranked, recs } = useMemo(() => {
-    const facade = Object.fromEntries(scoped.filter((r) => r.facade).map((r) => [r.id, r.facade!]));
     const ranked = rankRows(scoped, weights, ` ${t("space heating (energy model)")}`);
+    const all = [...scoped, ...extraRows];
+    const facade = Object.fromEntries(all.filter((r) => r.facade).map((r) => [r.id, r.facade!]));
 
     // Per-component verdicts. U-values only where they are real data (not a national default).
-    const recB: RecBuilding[] = scoped.map((r) => {
+    const recB: RecBuilding[] = all.map((r) => {
       const real = (part: "wall" | "roof" | "win" | "floor") => {
         const s = r.rc?.u_source?.[part] as USource | undefined;
         return s && s !== "default" ? r.rc?.u_used?.[part] ?? null : null;
@@ -175,7 +201,7 @@ export default function Wizard({ win }: { win?: Win }) {
       return { key: r.id, label: r.b.addr ?? r.id, yearBuilt: r.b.year ?? null, floors: Number(r.v.floors) || null,
         heightM: Number(r.v.height_m) || null, u: { Walls: real("wall"), Windows: real("win"), Roof: real("roof"), Floor: real("floor") } };
     });
-    const history = Object.fromEntries(scoped.filter((r) => r.history).map((r) => [r.id, r.history!]));
+    const history = Object.fromEntries(all.filter((r) => r.history).map((r) => [r.id, r.history!]));
     const comps = recommendComponents(recB, facade, history, { useBbrTargets: true });
     const recs = new Map<string, Record<string, { level: RecLevel; reasons: string[] }>>();
     for (const c of comps) for (const b of c.buildings) {
@@ -184,7 +210,11 @@ export default function Wizard({ win }: { win?: Win }) {
       recs.set(b.key, m);
     }
     return { ranked, recs };
-  }, [scoped, weights, t]);
+  }, [scoped, extraRows, weights, t]);
+  /** Step 1's ranking: the plan's, or the open scenario's own list ranked on its own. */
+  const editingPlan = picked === planPicked;
+  const stepRanked = useMemo(() => (editingPlan ? ranked : rankRows(stepRows, weights, ` ${t("space heating (energy model)")}`)),
+    [editingPlan, ranked, stepRows, weights, t]);
 
   /* ── batch façade inspection ── */
   const [topN, setTopN] = useState(10);
@@ -228,6 +258,12 @@ export default function Wizard({ win }: { win?: Win }) {
       `poseidon_renovation_priority_${new Date().toISOString().slice(0, 10)}.xlsx`);
   }
 
+  const stepStats = useMemo(() => ({
+    rc: stepRows.filter((r) => r.rc && !r.rc.error).length,
+    defU: stepRows.filter(hasDefaultU).length,
+    hist: stepRows.filter((r) => r.history?.renovations.length).length,
+    fac: stepRows.filter((r) => r.facade).length,
+  }), [stepRows]);
   /* ── stats for the Data step ── */
   const stats = useMemo(() => ({
     rc: scoped.filter((r) => r.rc && !r.rc.error).length,
@@ -282,11 +318,13 @@ export default function Wizard({ win }: { win?: Win }) {
   /* Measures step (2026-12-14): the building list + the Measures designer embedded for the chosen
      building; the "Table" and "Compare" views were removed (user: too much). */
   const [designId, setDesignId] = useState<string | null>(() => sessionStorage.getItem("poseidon-design-building"));
+  /** The plan building open on the left when a scenario with its own list is open (2026-12-17). */
+  const [planDesignId, setPlanDesignId] = useState<string | null>(null);
   useEffect(() => { if (designId) sessionStorage.setItem("poseidon-design-building", designId); }, [designId]);
   const catVer = useCatalogueVersion();
   /** A building's U-value today for a part (what EPSM RC used) - added insulation builds on it. */
   const U_KEY: Record<MeasureComponent, "wall" | "win" | "roof" | "floor"> = { Walls: "wall", Windows: "win", Roof: "roof", Floor: "floor" };
-  const rowOf = useMemo(() => new Map(ranked.map(({ r }) => [r.id, r])), [ranked]);
+  const rowOf = rowsById;   // every Poseidon building: a scenario's own list can be anywhere
   const u0Of = (rowId: string, c: MeasureComponent): number | null => rowOf.get(rowId)?.rc?.u_used?.[U_KEY[c]] ?? null;
   /** The catalogue's cheapest measure meeting the building regulations, for parts that need work; heating kept. */
   const bbrSuggested = (rowId: string, c: ChoiceKey): string => {
@@ -297,6 +335,8 @@ export default function Wizard({ win }: { win?: Win }) {
   /** The choice in a scenario: its own change, else the plan's. */
   const chosenIn = (sc: Scenario | null, rowId: string, c: ChoiceKey): string => {
     const v = sc?.changes[rowId]?.[c];
+    // a scenario with its own list: its own design only - a building starts with nothing (2026-12-17)
+    if (sc?.list) return v && (c === "Heating" || MEASURE_BY_CODE.get(v)) ? v : "";
     if (v !== undefined && (!v || c === "Heating" || MEASURE_BY_CODE.get(v))) return v;
     return planChosen(rowId, c);
   };
@@ -333,9 +373,9 @@ export default function Wizard({ win }: { win?: Win }) {
   /* Building models for the analysis (RC baseline, areas, U today). */
   const models = useMemo(() => {
     const m = new Map<string, BuildingModel>();
-    for (const r of scoped) { const bm = buildingModel(r.id, r.b.addr ?? r.id, r.rc); if (bm) m.set(r.id, bm); }
+    for (const r of [...scoped, ...extraRows]) { const bm = buildingModel(r.id, r.b.addr ?? r.id, r.rc); if (bm) m.set(r.id, bm); }
     return m;
-  }, [scoped]);
+  }, [scoped, extraRows]);
 
   /* Optimiser: Pareto fronts per flagged building (computed on demand, cached per catalogue/prices). */
   const [fronts, setFronts] = useState<Record<string, OptPoint[]>>({});
@@ -345,10 +385,15 @@ export default function Wizard({ win }: { win?: Win }) {
   const [optOpen, setOptOpen] = useState(false);
   const [proposals, setProposals] = useState<Record<string, Package>>({});
   /** Buildings the open scenario brings in from the list (not flagged in the plan). */
-  const scenAdded = useMemo(() => (scen?.added ?? []).filter((id) => rowOf.has(id) && !flagged.has(id)), [scen, rowOf, flagged]);
+  const planIds = useMemo(() => new Set(measureRows.map((r) => r.id)), [measureRows]);
+  const scenAdded = useMemo(() => (scen?.list
+    ? (scenListRows.get(scen.id) ?? []).map((r) => r.id).filter((id) => !planIds.has(id))
+    : (scen?.added ?? []).filter((id) => rowOf.has(id) && !flagged.has(id))), [scen, scenListRows, planIds, rowOf, flagged]);
   /** The scenario's buildings: the flagged ones plus those it added. */
-  const scenRows = useMemo(() => (scen ? [...measureRows, ...scenAdded.map((id) => rowOf.get(id)!)] : []), [scen, measureRows, scenAdded, rowOf]);
+  const scenRows = useMemo(() => (!scen ? [] : scen.list ? scenListRows.get(scen.id) ?? []
+    : [...measureRows, ...scenAdded.map((id) => rowOf.get(id)!)]), [scen, scenListRows, measureRows, scenAdded, rowOf]);
   const scopeIds = (sc: Scenario | null) => {
+    if (sc?.list) return scenRows.map((r) => r.id);
     const ids = measureRows.map((r) => r.id);
     const own = sc?.buildings ? ids.filter((id) => sc.buildings!.includes(id)) : ids;
     return sc ? [...own, ...scenAdded] : own;
@@ -375,6 +420,37 @@ export default function Wizard({ win }: { win?: Win }) {
     setProposals((x) => ({ ...x, ...byRow }));
     if (ids.length === 1 && byRow[ids[0]!]) setDesignId(ids[0]!);
     if (none.length) await wm.msg({ title: t("Suggest packages"), icon: "info", text: <>{t("No package in the catalogue cuts these buildings' primary energy by {c} % from today, or their energy model is not ready; nothing was suggested for them:", { c: ASSUMPTIONS.cityCutPct.value })}<br /><span className="small">{none.join(", ")}</span></> });
+  }
+  /** Cheapest goal-meeting package for every scenario building with nothing chosen, saved IN the scenario
+      (2026-12-17, user: a scenario starts with nothing; a button fills it). */
+  async function suggestForScenario() {
+    if (!scen) return;
+    const ids = scenRows.map((r) => r.id).filter((id) => !MEASURE_COMPONENTS.some((c) => scenChosen(id, c)));
+    const byRow: Record<string, Partial<Record<string, string>>> = {};
+    const none: string[] = [];
+    for (let i = 0; i < ids.length; i++) {
+      setCheapBusy({ done: i, total: ids.length });
+      await new Promise((res) => setTimeout(res, 0));
+      const bm = models.get(ids[i]!);
+      const p = bm ? bestPackage(bm, prices, cheapBy, true) : null;
+      if (p) byRow[ids[i]!] = Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, p.pkg.envelope[c] ?? ""]));
+      else none.push(rowOf.get(ids[i]!)?.b.addr ?? ids[i]!);
+    }
+    setCheapBusy(null);
+    if (Object.keys(byRow).length) setScenarioChoices(scen.id, byRow, choices);
+    await wm.msg({ title: t("Suggest for the scenario"), icon: "info", text: <>
+      {t("Suggested packages for {n} of the scenario's buildings without measures.", { n: Object.keys(byRow).length })}
+      {none.length > 0 && <><br />{t("No package meets the climate goal, or the energy model is not ready, for:")} <span className="small">{none.join(", ")}</span></>}</> });
+  }
+  /** An older scenario (measures on the plan's flagged buildings) gets a list of its own (2026-12-17, user):
+      its buildings now and their measures as they are now (the plan's where it changed nothing). */
+  function giveOwnList() {
+    if (!scen || scen.list) return;
+    const byRow: Record<string, Partial<Record<string, string>>> = {};
+    for (const r of scenRows) byRow[r.id] = Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, scenChosen(r.id, c)]));
+    setScenarioChoices(scen.id, byRow, choices);
+    // the plan's whole list plus any buildings the scenario added, so the map shows something to edit
+    setScenarioList(scen.id, [...new Set([...planPicked, ...scenRows.flatMap((r) => r.ids)])]);
   }
   /* New scenario form */
   const [newScen, setNewScen] = useState<{ name: string; scope: "all" | "pick"; pick: Set<string>; copy: boolean } | null>(null);
@@ -506,6 +582,52 @@ export default function Wizard({ win }: { win?: Win }) {
     const annual = ev && base ? base.opCostYr - ev.opCostYr : 0;
     return { r, parts, cost, before, after: afterKwh, payback: annual > 0 && cost > 0 ? cost / annual : null, annual, ev, base, climate, pkg };
   });
+  /** The materials each building's measures need (2026-12-17): every layer of added insulation with its
+      thickness, area and volume; windows with their area and number at the priced module; a complete
+      Sektionsdata part (no layers known) by its area. Same areas as tableFor. */
+  const materialsOf = (tb: { r: Row; parts: unknown[] }[], choose: (rowId: string, c: ChoiceKey) => string) => {
+    const byBuilding: { address: string; items: ReportMaterial[] }[] = [];
+    const total = new Map<string, ReportMaterial>();
+    for (const { r, parts } of tb) {
+      if (!parts.length) continue;
+      const addr = r.b.addr ?? r.id;
+      const area: Record<MeasureComponent, number> = { Walls: r.rc?.wall_area_m2 ?? 0, Windows: r.rc?.window_area_m2 ?? 0, Roof: r.rc?.roof_area_m2 ?? 0, Floor: r.rc?.roof_area_m2 ?? 0 };
+      const items: ReportMaterial[] = [];
+      for (const c of MEASURE_COMPONENTS) {
+        const m = MEASURE_BY_CODE.get(choose(r.id, c));
+        const a = area[c];
+        if (!m || !(a > 0)) continue;
+        if (m.layers?.length) {
+          for (const l of m.layers) {
+            if (!(l.t > 0) || (!l.cost && !l.co2 && !l.name)) continue;   // an air gap
+            items.push({ part: c, name: l.name, kind: "layer", thicknessMm: l.t, areaM2: a, volumeM3: (a * l.t) / 1000, pieces: null,
+              cost: l.cost * a, co2Kg: l.co2 == null ? null : l.co2 * a, buildings: [addr] });
+          }
+        } else if (m.window) {
+          const piece = m.costPerM2 > 0 ? m.window.costPerPiece / m.costPerM2 : 0;
+          items.push({ part: c, name: m.label, kind: "window", thicknessMm: null, areaM2: a, volumeM3: null, pieces: piece > 0 ? Math.ceil(a / piece) : null,
+            cost: m.costPerM2 * a, co2Kg: m.co2PerM2 == null ? null : m.co2PerM2 * a, buildings: [addr] });
+        } else {
+          items.push({ part: c, name: m.code.includes(":") ? m.label : `${m.code} ${m.label}`, kind: "part", thicknessMm: null, areaM2: a, volumeM3: null, pieces: null,
+            cost: m.costPerM2 * a, co2Kg: m.co2PerM2 == null ? null : m.co2PerM2 * a, buildings: [addr] });
+        }
+      }
+      if (!items.length) continue;
+      byBuilding.push({ address: addr, items });
+      for (const it of items) {
+        const k = `${it.part}|${it.name}|${it.thicknessMm ?? ""}`;
+        const x = total.get(k);
+        if (!x) { total.set(k, { ...it, buildings: [...it.buildings] }); continue; }
+        x.areaM2 += it.areaM2; x.cost += it.cost;
+        x.volumeM3 = x.volumeM3 == null || it.volumeM3 == null ? x.volumeM3 ?? it.volumeM3 : x.volumeM3 + it.volumeM3;
+        x.pieces = x.pieces == null || it.pieces == null ? x.pieces ?? it.pieces : x.pieces + it.pieces;
+        x.co2Kg = x.co2Kg == null && it.co2Kg == null ? null : (x.co2Kg ?? 0) + (it.co2Kg ?? 0);
+        if (!x.buildings.includes(it.buildings[0]!)) x.buildings.push(it.buildings[0]!);
+      }
+    }
+    const order = (m: ReportMaterial) => MEASURE_COMPONENTS.indexOf(m.part as MeasureComponent);
+    return { total: [...total.values()].sort((a, b) => order(a) - order(b) || b.cost - a.cost), byBuilding };
+  };
   const measureTable = useMemo(() => tableFor(measureRows, chosen, after),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [measureRows, after, prices, runKey, choices, models]);
@@ -521,16 +643,19 @@ export default function Wizard({ win }: { win?: Win }) {
   type MTable = typeof measureTable;
   /** What merging the open scenario would change in the plan: added buildings, then each changed part.
       A conflict = the plan changed that part after the scenario first changed it. */
-  type MergeItem = { key: string; rowId: string; addr: string; part?: MeasureComponent; from?: string; to?: string; baseWas?: string; conflict?: boolean; added?: boolean };
+  type MergeItem = { key: string; rowId: string; addr: string; part?: MeasureComponent; from?: string; to?: string; baseWas?: string; conflict?: boolean; added?: boolean; overwrite?: boolean };
   const mergeItems: MergeItem[] = useMemo(() => {
     if (!scen) return [];
     const out: MergeItem[] = [];
     for (const id of scenAdded) out.push({ key: `+${id}`, rowId: id, addr: rowOf.get(id)?.b.addr ?? id, added: true });
     for (const r of scenRows) for (const c of MEASURE_COMPONENTS) {
       if (!changedHere(r.id, c)) continue;
+      // own list: a part the scenario left empty is "nothing chosen", not "remove the plan's measure"
+      if (scen.list && !scenChosen(r.id, c) && planIds.has(r.id)) continue;
       const bw = scen.base?.[r.id]?.[c];
+      const overwrite = !!scen.list && planIds.has(r.id) && !!planChosen(r.id, c);
       out.push({ key: `${r.id}|${c}`, rowId: r.id, addr: r.b.addr ?? r.id, part: c, from: planChosen(r.id, c), to: scenChosen(r.id, c), baseWas: bw,
-        conflict: bw !== undefined && bw !== planChosen(r.id, c) && !scenAdded.includes(r.id) });
+        conflict: !scen.list && bw !== undefined && bw !== planChosen(r.id, c) && !scenAdded.includes(r.id), overwrite });
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -543,7 +668,7 @@ export default function Wizard({ win }: { win?: Win }) {
     for (const i of items) if (i.part) next[i.rowId] = { ...(next[i.rowId] ?? {}), [i.part]: i.to ?? "" };
     setChoices(saveChoices(next));
     const addedB = items.filter((i) => i.added).map((i) => i.rowId);
-    if (addedB.length) saveFlags(new Set([...flagged, ...addedB]));
+    if (addedB.length) { saveFlags(new Set([...flagged, ...addedB])); addPlanSelected(addedB.flatMap((id) => rowOf.get(id)?.ids ?? [id])); }
     const parts = items.filter((i) => i.part).map((i) => ({ rowId: i.rowId, part: i.part! }));
     markScenarioMerged(scen.id, parts, addedB);
     const name = scen.name;
@@ -561,6 +686,11 @@ export default function Wizard({ win }: { win?: Win }) {
       cutPct: petBefore > 0 ? ((petBefore - petAfter) / petBefore) * 100 : 0,
       meetGoal: tb.filter((m) => m.parts.length && m.climate?.meets).length,
       n: tb.length,
+      areaM2: tb.reduce((s, m) => s + area(m), 0),
+      savingMWh: tb.reduce((s, m) => s + (m.after == null ? 0 : (m.before - m.after) / 1000), 0),
+      embodiedT: tb.reduce((s, m) => s + (m.ev?.embodiedKg ?? 0) / 1000, 0),
+      opCo2BeforeT: tb.reduce((s, m) => s + (m.base?.opCarbonYr ?? 0) / 1000, 0),
+      opCo2AfterT: tb.reduce((s, m) => s + ((m.parts.length ? m.ev?.opCarbonYr : m.base?.opCarbonYr) ?? 0) / 1000, 0),
     };
   };
   const measureTotals = useMemo(() => ({
@@ -582,12 +712,13 @@ export default function Wizard({ win }: { win?: Win }) {
   const addedOf = (sc: Scenario) => (sc.added ?? []).filter((id) => rowOf.has(id) && !flagged.has(id));
   const differsIn = (sc: Scenario, rowId: string) => MEASURE_COMPONENTS.some((c) => chosenIn(sc, rowId, c) !== planChosen(rowId, c));
   const reportScens = useMemo(() => scn.list.map((sc) => {
-    const added = addedOf(sc);
-    const rows = [...measureRows, ...added.map((id) => rowOf.get(id)!)];
+    const own = sc.list ? scenListRows.get(sc.id) ?? [] : null;
+    const added = own ? own.map((r) => r.id).filter((id) => !planIds.has(id)) : addedOf(sc);
+    const rows = own ?? [...measureRows, ...added.map((id) => rowOf.get(id)!)];
     return { sc, added, rows, diff: rows.filter((r) => added.includes(r.id) || differsIn(sc, r.id)) };
   }).filter((x) => x.diff.length),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [scn.list, measureRows, rowOf, flagged, choices, catVer]);
+  [scn.list, scenListRows, planIds, measureRows, rowOf, flagged, choices, catVer]);
   const [afterByScen, setAfterByScen] = useState<Record<string, Record<string, RcRes>>>({});
   const reportScenKey = JSON.stringify([catVer, reportScens.map((x) => [x.sc.id, x.diff.map((r) => [r.id, MEASURE_COMPONENTS.map((c) => chosenIn(x.sc, r.id, c))])])]);
   useEffect(() => {
@@ -1040,6 +1171,7 @@ export default function Wizard({ win }: { win?: Win }) {
         petBefore: m.climate?.petBase, petAfter: m.climate?.pet, cutPct: m.climate?.cutPct, meetsGoal: m.climate?.meets,
       })),
       totals: measureTable.some((m) => m.parts.length) ? measureTotals : null,
+      materials: materialsOf(measureTable.filter((m) => m.parts.length && m.after != null), chosen),
       scenarios: scenarioReport.length ? scenarioReport : undefined,
       heatPriceSEK: heatPrice,
       studyPeriodYr: ASSUMPTIONS.studyPeriodYr.value,
@@ -1145,8 +1277,50 @@ export default function Wizard({ win }: { win?: Win }) {
 
           {!loading && cur === "data" && (
             <>
+              {/* ── scenario bar (2026-12-17, user: "create the scenario in step 1 … different buildings in the 2
+                   scenarios"): the plan's list, or a scenario's own list - the map and table edit the one open ── */}
+              <div className="row scenario-bar small" style={{ flexWrap: "wrap", gap: 6, padding: "4px 6px", border: "1px solid var(--shadow, #808080)", boxShadow: scen?.list ? "var(--raised)" : undefined }}>
+                <b>{t("List:")}</b>
+                <select className="field" value={scen?.id ?? ""} onChange={(e) => setActiveScenario(e.target.value || null)} style={{ minWidth: 180 }}>
+                  <option value="">{t("Main plan")}</option>
+                  {scn.list.map((x) => <option key={x.id} value={x.id}>{t("Scenario: {name}", { name: x.name })}{x.list ? "" : ` – ${t("the plan's buildings")}`}</option>)}
+                </select>
+                <button className="btn" onClick={() => setNewList({ name: t("Scenario {n}", { n: scn.list.length + 1 }), copy: false })}>{t("New scenario…")}</button>
+                {scen && <>
+                  {!scen.list && <button className="btn default" onClick={giveOwnList}
+                    title={t("Copy the plan's list (and the buildings the scenario added) into a list of its own, keeping the scenario's measures; then add or remove buildings on the map without changing the plan")}>{t("Give it its own buildings")}</button>}
+                  <button className="btn" onClick={() => { const n = window.prompt(t("New name for the scenario"), scen.name); if (n) renameScenario(scen.id, n); }}>{t("Rename…")}</button>
+                  <button className="btn" onClick={async () => {
+                    const r = await wm.msg({ title: "Delete scenario", icon: "warning", buttons: ["Yes", "No"], text: t("Delete the scenario \"{name}\"? The plan is not changed.", { name: scen.name }) });
+                    if (r === "Yes") deleteScenario(scen.id);
+                  }}>{t("Delete…")}</button>
+                  <button className="btn" onClick={() => setActiveScenario(null)}>{t("Close (back to the plan)")}</button>
+                </>}
+                <span className="muted" style={{ flex: "1 1 320px", whiteSpace: "normal" }}>
+                  {scen?.list
+                    ? t("You are editing the list of scenario \"{name}\": clicks on the map and drawn areas go into this list, not the plan's. Buildings you add start with no measures; design them, or ask for suggestions, in Measures, and compare with the plan there.", { name: scen.name })
+                    : scen ? t("This scenario has no buildings of its own: it changes measures on the plan's flagged buildings. Press \"Give it its own buildings\" to add or remove buildings for it.")
+                    : t("You are editing the plan's list. A scenario has its own list - other buildings or another area - so you can compare what it costs and saves with the plan, then merge what you like.")}
+                </span>
+              </div>
+              {newList && (
+                <fieldset className="group" style={{ marginTop: 0 }}>
+                  <legend>{t("New scenario")}</legend>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+                    <label>{t("Name:")} <input className="field" autoFocus value={newList.name} onChange={(e) => setNewList({ ...newList, name: e.target.value })} style={{ width: 200 }} /></label>
+                    <span>{t("Start with:")}</span>
+                    <label><input type="radio" checked={!newList.copy} onChange={() => setNewList({ ...newList, copy: false })} /> {t("an empty list")}</label>
+                    <label><input type="radio" checked={newList.copy} onChange={() => setNewList({ ...newList, copy: true })} /> {t("a copy of the plan's list ({n})", { n: listRows.length })}</label>
+                    <button className="btn default" disabled={!newList.name.trim()} onClick={() => {
+                      const s2 = createScenario(newList.name, null, null, newList.copy ? [...planPicked] : []);
+                      setActiveScenario(s2.id); setNewList(null);
+                    }}>{t("Create")}</button>
+                    <button className="btn" onClick={() => setNewList(null)}>{t("Cancel")}</button>
+                  </div>
+                </fieldset>
+              )}
               <div className="row small" style={{ gap: 6, flexWrap: "wrap" }}>
-                <span><b>{t(listRows.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: listRows.length })}</b></span>
+                <span><b>{t(stepRows.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: stepRows.length })}</b></span>
                 <button className="btn" disabled={picked.size >= allIds.length} onClick={() => addSelected(allIds)}>{t("Select all Poseidon buildings")}</button>
                 <button className="btn" disabled={!picked.size} onClick={() => { if (confirm(t("Take every building off the list?"))) clearSelection(); }}>{t("Clear list")}</button>
                 <span className="grow" />
@@ -1163,6 +1337,45 @@ export default function Wizard({ win }: { win?: Win }) {
               )}
               {pane !== "map" && (
               <div className="col grow" style={{ gap: 6, minWidth: 0, minHeight: 0 }}>
+              {rankOn ? (
+                <>
+                  <div className="row" style={{ flexWrap: "wrap" }}>
+                    <button className="btn pressed" aria-pressed onClick={() => setRankOn(false)}>{t("Back to the building data")}</button>
+                    {editingPlan && <>
+                      <button className="btn" onClick={exportRanking}>
+                        <span className="row" style={{ gap: 6 }}><PixelIcon name="report" size={16} />{t("Download Excel…")}</span>
+                      </button>
+                      <button className="btn" onClick={() => saveFlags(new Set(ranked.slice(0, topN).map(({ r }) => r.id)))}>{t("Flag top")} {topN}</button>
+                      <button className="btn" disabled={!flagged.size} onClick={() => saveFlags(new Set())}>{t("Clear flags")}</button>
+                    </>}
+                    {!editingPlan && <span className="small muted">{t("Every building on a scenario's list is in the scenario; flags belong to the plan.")}</span>}
+                  </div>
+                  {editingPlan && offListNote}
+                  <PartsLegend />
+                  <div className="small muted">
+                    {t("Ranked by energy need {e}%, façade condition {f}% and building characteristics {c}%. Buildings without a façade inspection are ranked on the other two.",
+                      { e: Math.round(weights.E * 100), f: Math.round(weights.F * 100), c: Math.round(weights.C * 100) })}
+                  </div>
+                  <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
+                    <table className="list sheet">
+                      <thead><tr>
+                        <th className="num">#</th><th title={t("Flagged for renovation")}>⚑</th><th>{t("Address")}</th>
+                        <th>{t("Priority")}</th><th title={t(C_LABEL.E)}>{t("Energy")}</th><th title={t(C_LABEL.F)}>{t("Façade")}</th><th title={t(C_LABEL.C)}>{t("Building")}</th>
+                        <th title={t("How much of the score rests on real data rather than defaults")}>{t("Data quality")}</th>
+                        <th title={t("Walls, windows, roof, floor, heating: red = renovation needed, yellow = worth considering, green = OK")}>{t("Parts")}</th><th>{t("Why")}</th>
+                      </tr></thead>
+                      <tbody>
+                        {stepRanked.map(({ p, r }, i) => (
+                          <RankRow key={r.id} i={i} p={p} r={r} flagged={editingPlan && flagged.has(r.id)} rec={recs.get(r.id)} bar={bar}
+                            onFlag={editingPlan ? () => { const n = new Set(flagged); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); saveFlags(n); } : undefined}
+                            onHistory={() => openHistory(wm, r.id, r.b.addr ?? r.id)} onFacade={() => openFacade(wm, r.id, r.b.addr ?? r.id)} />
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : (
+              <>
               <fieldset className="group" style={{ marginTop: 0 }}>
                 <legend>{t("Filter")}</legend>
                 <div className="row" style={{ flexWrap: "wrap" }}>
@@ -1201,61 +1414,27 @@ export default function Wizard({ win }: { win?: Win }) {
                     {t("Select all that match the filters ({n})", { n: toAdd.length })}
                   </button>
                 )}
-                {filtersOn && listRows.length > filtered.length && (
-                  <span className="muted">{t("{n} on the list hidden by the filters", { n: listRows.length - filtered.length })}</span>
+                {filtersOn && stepRows.length > filtered.length && (
+                  <span className="muted">{t("{n} on the list hidden by the filters", { n: stepRows.length - filtered.length })}</span>
                 )}
               </div>
               <div className="row" style={{ gap: 14, flexWrap: "wrap" }}>
-                <span>{new Intl.NumberFormat(locale()).format(Math.round(scoped.reduce((s, r) => s + (r.b.atemp ?? 0), 0)))} m² Atemp</span>
-                <span>{t("Energy model result:")} <b>{stats.rc}</b></span>
-                <span className="u-default">{t("National default U-values:")} <b>{stats.defU}</b></span>
-                <span>{t("Renovations recorded:")} <b>{stats.hist}</b></span>
-                <span>{t("Façades inspected:")} <b>{stats.fac}</b></span>
+                <span>{new Intl.NumberFormat(locale()).format(Math.round(stepRows.reduce((s, r) => s + (r.b.atemp ?? 0), 0)))} m² Atemp</span>
+                <span>{t("Energy model result:")} <b>{stepStats.rc}</b></span>
+                <span className="u-default">{t("National default U-values:")} <b>{stepStats.defU}</b></span>
+                <span>{t("Renovations recorded:")} <b>{stepStats.hist}</b></span>
+                <span>{t("Façades inspected:")} <b>{stepStats.fac}</b></span>
               </div>
               {/* the full Building Table (every column, editing, Excel), limited to the list;
                   unticking a row takes it off the list, clicking a row shows it on the map */}
               <div className="col grow" style={{ minHeight: 0, border: "1px solid #808080" }}>
-                {listRows.length ? <StockTable embed={tableEmbed} />
+                {stepRows.length ? <StockTable embed={tableEmbed} />
                   : <div className="muted" style={{ padding: 12 }}>{t("The list is empty. Click Poseidon buildings on the map or draw an area around them, or use Select all Poseidon buildings.")}</div>}
               </div>
-              </div>
+              </>
               )}
               </div>
-            </>
-          )}
-
-          {!loading && cur === "ranking" && (
-            <>
-              <div className="row" style={{ flexWrap: "wrap" }}>
-                <button className="btn default" onClick={exportRanking}>
-                  <span className="row" style={{ gap: 6 }}><PixelIcon name="report" size={16} />{t("Download Excel…")}</span>
-                </button>
-                <button className="btn" onClick={() => saveFlags(new Set(ranked.slice(0, topN).map(({ r }) => r.id)))}>{t("Flag top")} {topN}</button>
-                <button className="btn" disabled={!flagged.size} onClick={() => saveFlags(new Set())}>{t("Clear flags")}</button>
-                <button className="btn" onClick={() => openApp(wm, "stocktable")}>{t("Open Building Table")}</button>
-              </div>
-              {offListNote}
-              <PartsLegend />
-              <div className="small muted">
-                {t("Ranked by energy need {e}%, façade condition {f}% and building characteristics {c}%. Buildings without a façade inspection are ranked on the other two.",
-                  { e: Math.round(weights.E * 100), f: Math.round(weights.F * 100), c: Math.round(weights.C * 100) })}
-              </div>
-              <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
-                <table className="list sheet">
-                  <thead><tr>
-                    <th className="num">#</th><th title={t("Flagged for renovation")}>⚑</th><th>{t("Address")}</th>
-                    <th>{t("Priority")}</th><th title={t(C_LABEL.E)}>{t("Energy")}</th><th title={t(C_LABEL.F)}>{t("Façade")}</th><th title={t(C_LABEL.C)}>{t("Building")}</th>
-                    <th title={t("How much of the score rests on real data rather than defaults")}>{t("Data quality")}</th>
-                    <th title={t("Walls, windows, roof, floor, heating: red = renovation needed, yellow = worth considering, green = OK")}>{t("Parts")}</th><th>{t("Why")}</th>
-                  </tr></thead>
-                  <tbody>
-                    {ranked.map(({ p, r }, i) => (
-                      <RankRow key={r.id} i={i} p={p} r={r} flagged={flagged.has(r.id)} rec={recs.get(r.id)} bar={bar}
-                        onFlag={() => { const n = new Set(flagged); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); saveFlags(n); }}
-                        onHistory={() => openHistory(wm, r.id, r.b.addr ?? r.id)} onFacade={() => openFacade(wm, r.id, r.b.addr ?? r.id)} />
-                    ))}
-                  </tbody>
-                </table>
+              )}
               </div>
             </>
           )}
@@ -1280,11 +1459,16 @@ export default function Wizard({ win }: { win?: Win }) {
                   <option value="">{t("Plan (no scenario open)")}</option>
                   {scn.list.map((x) => <option key={x.id} value={x.id}>{x.name}{x.merged ? ` (${t("merged {d}", { d: new Date(x.merged.at).toLocaleDateString(locale()) })})` : ""}</option>)}
                 </select>
-                <button className="btn" onClick={() => setNewScen({ name: t("Scenario {n}", { n: scn.list.length + 1 }), scope: "all", pick: new Set(), copy: false })}>{t("New scenario…")}</button>
+                <button className="btn" title={t("A new scenario starts in Step 1 with its own list of buildings")}
+                  onClick={() => { setStep(STEP_AT("data")); setNewList({ name: t("Scenario {n}", { n: scn.list.length + 1 }), copy: false }); }}>{t("New scenario…")}</button>
                 {scen && <>
-                  <button className="btn" onClick={() => setAddScen(addScen ? null : { q: "", pick: new Set() })}>{t("Add buildings…")}</button>
+                  {scen.list
+                    ? <button className="btn" onClick={() => setStep(STEP_AT("data"))} title={t("Add or remove buildings on the map in Step 1")}>{t("Edit its list (Step 1)…")}</button>
+                    : <button className="btn" onClick={() => setAddScen(addScen ? null : { q: "", pick: new Set() })}>{t("Add buildings…")}</button>}
+                  <button className="btn" disabled={!!cheapBusy || !scenRows.length} onClick={() => void suggestForScenario()}
+                    title={t("Fill the scenario's buildings that have no measures with the cheapest package that meets the climate goal (saved in the scenario; the plan is not changed)")}>{t("Suggest for the scenario")}</button>
                   <button className="btn default" disabled={!mergeItems.length}
-                    onClick={() => setMergeTicks(new Set(mergeItems.filter((i) => !i.conflict).map((i) => i.key)))}>{t("Review and merge… ({n})", { n: mergeItems.length })}</button>
+                    onClick={() => setMergeTicks(new Set(mergeItems.filter((i) => !i.conflict && !i.overwrite).map((i) => i.key)))}>{t("Review and merge… ({n})", { n: mergeItems.length })}</button>
                   <button className="btn" onClick={async () => { const n = window.prompt(t("New name for the scenario"), scen.name); if (n) renameScenario(scen.id, n); }}>{t("Rename…")}</button>
                   <button className="btn" onClick={async () => {
                     const r = await wm.msg({ title: "Delete scenario", icon: "warning", buttons: ["Yes", "No"], text: t("Delete the scenario \"{name}\"? The plan is not changed.", { name: scen.name }) });
@@ -1294,7 +1478,7 @@ export default function Wizard({ win }: { win?: Win }) {
                 </>}
                 <span className="small muted grow" style={{ whiteSpace: "normal" }}>
                   {scen
-                    ? t("Click a building: its plan design (left) and scenario design (right) open below, both editable. Compare, then keep the plan's or take the scenario's. Steps 4–6 only see the plan.", { name: scen.name })
+                    ? t("Click a building: its plan design (left) and scenario design (right) open below, both editable. Compare, then keep the plan's or take the scenario's. Steps 3–5 only see the plan.", { name: scen.name })
                     : t("You are editing the plan. A scenario lets you try something else next to it - other measures, more buildings - and merge what you like back into the plan.")}
                 </span>
               </div>
@@ -1357,6 +1541,7 @@ export default function Wizard({ win }: { win?: Win }) {
                                         </>}
                                     <td className="small" style={{ whiteSpace: "normal" }}>
                                       {i.conflict && <span style={{ color: "#a00000" }} title={t("When the scenario changed this part the plan had: {m}", { m: mName(i.baseWas) })}>{t("plan changed")}</span>}
+                                      {i.overwrite && <span style={{ color: "#a00000" }} title={t("Merging replaces the plan's measure for this part")}>{t("replaces the plan's")}</span>}
                                       {blocked && t("add the building first")}
                                     </td>
                                   </tr>
@@ -1437,8 +1622,8 @@ export default function Wizard({ win }: { win?: Win }) {
                   return Math.abs(d) < 1e-6 ? <span className="muted"> ({t("same")})</span> : <b> ({d > 0 ? "+" : "−"}{f(Math.abs(d))})</b>;
                 };
                 const PART_LABEL: Record<MeasureComponent, string> = { Walls: "Walls", Windows: "Windows", Roof: "Roof", Floor: "Ground floor" };
-                const cells = (m: MTable[number] | undefined, choose: (rowId: string, c: ChoiceKey) => string, mark: boolean, first: boolean, selected = false) => {
-                  if (!m) return <td colSpan={6} className="muted" style={{ borderLeft: first ? "3px double #000" : undefined }}>{t("not in the plan")}</td>;
+                const cells = (m: MTable[number] | undefined, choose: (rowId: string, c: ChoiceKey) => string, mark: boolean, first: boolean, selected = false, empty = t("not in the plan")) => {
+                  if (!m) return <td colSpan={6} className="muted" style={{ borderLeft: first ? "3px double #000" : undefined }}>{empty}</td>;
                   return <>
                     {MEASURE_COMPONENTS.map((c, k) => {
                       const meas = MEASURE_BY_CODE.get(choose(m.r.id, c));
@@ -1452,8 +1637,7 @@ export default function Wizard({ win }: { win?: Win }) {
                       {m.parts.length && m.climate ? `−${fmtN(Math.max(0, m.climate.cutPct))} %` : <span className="muted" style={{ fontWeight: "normal" }}>–</span>}</td>
                   </>;
                 };
-                return (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minHeight: 0 }}>
+                const compareBar = (
                     <div className="row small" style={{ flexWrap: "wrap", gap: "2px 16px", padding: "3px 6px", background: "#fff", border: "1px solid var(--shadow)" }}>
                       <b>{t("Plan → scenario")}:</b>
                       <span>{t("Investment")} {sekShort(pT.cost)} → {sekShort(sT.cost)}{delta(pT.cost, sT.cost, sekShort)}</span>
@@ -1461,7 +1645,109 @@ export default function Wizard({ win }: { win?: Win }) {
                       <span>{t("Energy bills saved")} {sekShort(pT.annualSavingSEK)} → {sekShort(sT.annualSavingSEK)}/{t("yr")}</span>
                       <span>{t("Life-cycle saving")} {sekShort(pT.lccSavingSEK)} → {sekShort(sT.lccSavingSEK)}</span>
                       <span>{t("Climate goal")} {pT.meetGoal}/{pT.n} → {sT.meetGoal}/{sT.n}</span>
+                      <span title={t("Investment ÷ heated floor area of the buildings in each")}>{t("Per m²")} {pT.areaM2 ? `${fmtN(pT.cost / pT.areaM2)} SEK` : "–"} → {sT.areaM2 ? `${fmtN(sT.cost / sT.areaM2)} SEK` : "–"}</span>
+                      <span title={t("Investment ÷ heat saved a year")}>{t("Per MWh saved a year")} {pT.savingMWh > 0 ? sekShort(pT.cost / pT.savingMWh) : "–"} → {sT.savingMWh > 0 ? sekShort(sT.cost / sT.savingMWh) : "–"}</span>
+                      <span>{t("Embodied carbon")} {fmtN(pT.embodiedT)} → {fmtN(sT.embodiedT)} t</span>
+                      <span>{t("CO₂ from energy use after")} {fmtN(pT.opCo2AfterT, 1)} → {fmtN(sT.opCo2AfterT, 1)} t/{t("yr")}</span>
+                      {scen.list && (() => {
+                        const sIds = new Set(scenTable.map((m) => m.r.id));
+                        const both = measureTable.filter((m) => sIds.has(m.r.id)).length;
+                        return <span>{t("Buildings: only in the plan {a} · only in the scenario {b} · in both {c}", { a: measureTable.length - both, b: scenTable.length - both, c: both })}</span>;
+                      })()}
                     </div>
+                );
+                if (scen.list) {
+                  /* A scenario with its own list (2026-12-17, user: "both have different list of buildings"): the plan's
+                     buildings and the scenario's side by side, each with its own table and designer - not paired row by row. */
+                  const planSel = measureTable.some((m) => m.r.id === planDesignId) ? planDesignId! : measureTable[0]?.r.id ?? null;
+                  const scenSel = selId;
+                  const fig = (m: MTable[number] | undefined) => !m ? null : !m.parts.length ? <span className="muted">{t("nothing chosen")}</span> : <>
+                    {t("Investment")} <b>{sekShort(m.cost)}</b> · {t("primary energy")} <b style={{ color: m.climate ? (m.climate.meets ? "var(--good)" : "#a00000") : undefined }}>−{fmtN(Math.max(0, m.climate?.cutPct ?? 0))} %</b></>;
+                  const side = (which: "plan" | "scen") => {
+                    const tb = which === "plan" ? measureTable : scenTable;
+                    const sel = which === "plan" ? planSel : scenSel;
+                    const choose = which === "plan" ? chosen : scenChosen;
+                    const m = tb.find((x) => x.r.id === sel);
+                    const init = sel ? Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, choose(sel, c)])) : undefined;
+                    const other = which === "plan" ? new Set(scenTable.map((x) => x.r.id)) : planIds;
+                    return (
+                      <div style={{ flex: "1 1 0", minWidth: 0, display: "flex", flexDirection: "column", gap: 4, minHeight: 0 }}>
+                        <div className="sunken-panel" style={{ padding: 0, overflow: "auto", flex: "0 1 auto", maxHeight: 190, minHeight: 90 }}>
+                          <table className="list sheet">
+                            <thead>
+                              <tr><th colSpan={7} style={{ textAlign: "center" }}>{which === "plan"
+                                ? t("PLAN - {n} flagged buildings", { n: measureTable.length })
+                                : <b>{t("SCENARIO \"{name}\" - {n} buildings", { name: scen.name, n: scenTable.length })}</b>}</th></tr>
+                              <tr><th>{t("Building")}</th>{MEASURE_COMPONENTS.map((c) => <th key={c}>{t(PART_LABEL[c])}</th>)}
+                                <th className="num">{t("Investment")}</th><th className="num">{t("Cut")}</th></tr>
+                            </thead>
+                            <tbody>
+                              {tb.length ? tb.map((x) => (
+                                <tr key={x.r.id} className={x.r.id === sel ? "sel" : undefined} style={{ cursor: "pointer" }}
+                                  onClick={() => (which === "plan" ? setPlanDesignId(x.r.id) : setDesignId(x.r.id))}>
+                                  <td style={{ whiteSpace: "nowrap" }}>{x.r.b.addr}
+                                    {other.has(x.r.id) && <span className="small muted" title={t("This building is in both the plan and the scenario")}> ({t("in both")})</span>}
+                                    {which === "scen" && <> <button className="btn mini" style={{ padding: "0 4px" }} title={t("Take this building out of the scenario")}
+                                      onClick={(e) => { e.stopPropagation(); setScenarioList(scen.id, scen.list!.filter((id) => !x.r.ids.includes(id))); }}>×</button></>}</td>
+                                  {cells(x, choose, false, false, x.r.id === sel)}
+                                </tr>
+                              )) : <tr><td colSpan={7} className="muted" style={{ whiteSpace: "normal", padding: 8 }}>{which === "plan"
+                                ? t("The plan has no flagged buildings. Choose Main plan in Step 1, press Rank and flag the buildings to plan measures for.")
+                                : t("The scenario's list is empty. Add buildings on the map in Step 1.")}</td></tr>}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
+                          {!sel ? <div className="hint grow">{which === "plan" ? t("No plan building to design.") : t("No scenario building to design.")}</div>
+                            : !models.has(sel) ? <div className="hint grow">{t("Waiting for the energy model of this building (EPSM RC) - it gives today's U-values and areas.")}</div>
+                            : which === "plan"
+                              ? <DesignerBody key={`plan|${sel}|${JSON.stringify(init)}|${JSON.stringify(proposals[sel] ?? null)}`} rowId={sel} initial={init} embedded no3d
+                                  proposal={proposals[sel] ? partsOf(proposals[sel]!) : undefined} onProposalEnd={() => dropProposal(sel)} />
+                              : <DesignerBody key={`${scen.id}|${sel}|${JSON.stringify(init)}`} rowId={sel} initial={init} embedded no3d scenarioName={scen.name}
+                                  others={scenRows.map((y) => ({ id: y.id, addr: y.b.addr ?? y.id,
+                                    chosen: Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, scenChosen(y.id, c)])) }))} />}
+                        </div>
+                        {sel && m && (
+                          <div className="row small" style={{ flexWrap: "wrap", gap: "2px 12px", padding: "4px 6px", border: "2px solid #000", background: "#fff" }}>
+                            <b>{m.r.b.addr}:</b> <span>{fig(m)}</span>
+                            <span className="grow" />
+                            {which === "scen" && scenDiffers(sel) && m.parts.length > 0 && (
+                              <button className="btn default" title={t("Copy the scenario's design of this building into the plan")} onClick={() => {
+                                const isAdded = !planIds.has(sel);
+                                setChoices(saveChoices({ ...choices, [sel]: { ...(choices[sel] ?? {}), ...Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, scenChosen(sel, c)])) } }));
+                                if (isAdded) { saveFlags(new Set([...flagged, sel])); addPlanSelected(rowOf.get(sel)?.ids ?? [sel]); }
+                                markScenarioMerged(scen.id, MEASURE_COMPONENTS.map((c) => ({ rowId: sel, part: c })), isAdded ? [sel] : []);
+                              }}>{planIds.has(sel) ? t("Take the scenario's design →") : t("Add to the plan with this design →")}</button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  };
+                  return (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minHeight: 0 }}>
+                      {compareBar}
+                      {optOpen ? (
+                        <OptimiserPanel rows={scopeIds(null).map((id) => ({ id, addr: rowOf.get(id)?.b.addr ?? id }))} models={models} prices={prices} selId={planSel}
+                          onOpen={(id, pkg) => { setProposals((x) => ({ ...x, [id]: pkg })); setPlanDesignId(id); setOptOpen(false); }}
+                          onProposeAll={(byRow, none) => {
+                            setProposals((x) => ({ ...x, ...byRow })); setOptOpen(false);
+                            if (none.length) void wm.msg({ title: t("Optimiser"), icon: "info", text: <>{t("No package meets the requirements for these buildings; nothing was suggested for them:")}<br /><span className="small">{none.join(", ")}</span></> });
+                          }}
+                          onClose={() => setOptOpen(false)} />
+                      ) : (
+                        <div className="row grow" style={{ minHeight: 0, alignItems: "stretch", gap: 6 }}>
+                          {side("plan")}
+                          <div style={{ borderLeft: "3px double #000" }} />
+                          {side("scen")}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+                return (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minHeight: 0 }}>
+                    {compareBar}
                     <div className="sunken-panel" style={{ padding: 0, overflow: "auto", flex: "0 1 auto", maxHeight: "28%", minHeight: 90 }}>
                       <table className="list sheet">
                         <thead>
@@ -1479,6 +1765,13 @@ export default function Wizard({ win }: { win?: Win }) {
                           </tr>
                         </thead>
                         <tbody>
+                          {scen.list && measureTable.filter((m) => !scenTable.some((x) => x.r.id === m.r.id)).map((pm) => (
+                            <tr key={`p|${pm.r.id}`}>
+                              <td style={{ whiteSpace: "nowrap" }}>{pm.r.b.addr} <span className="small muted">{t("plan only")}</span></td>
+                              {cells(pm, chosen, false, false)}
+                              {cells(undefined, scenChosen, true, true, false, t("not in the scenario"))}
+                            </tr>
+                          ))}
                           {scenTable.map((sm) => {
                             const added = scenAdded.includes(sm.r.id);
                             return (
@@ -1486,7 +1779,7 @@ export default function Wizard({ win }: { win?: Win }) {
                                 <td style={{ whiteSpace: "nowrap" }}>{sm.r.b.addr}
                                   {proposals[sm.r.id] && <span title={t("Optimiser suggestion - not saved yet")} style={{ fontWeight: "bold" }}> ◇</span>}
                                   {added && <> <span className="small">{t("+ new")}</span> <button className="btn mini" style={{ padding: "0 4px" }} title={t("Take this building out of the scenario")}
-                                    onClick={(e) => { e.stopPropagation(); removeScenarioBuilding(scen.id, sm.r.id); }}>×</button></>}</td>
+                                    onClick={(e) => { e.stopPropagation(); if (scen.list) setScenarioList(scen.id, scen.list.filter((id) => !sm.r.ids.includes(id))); else removeScenarioBuilding(scen.id, sm.r.id); }}>×</button></>}</td>
                                 {cells(added ? undefined : planBy.get(sm.r.id), chosen, false, false, sm.r.id === selId)}
                                 {cells(sm, scenChosen, true, true, sm.r.id === selId)}
                               </tr>
@@ -1517,7 +1810,7 @@ export default function Wizard({ win }: { win?: Win }) {
                         const takeScenario = () => {
                           const next = { ...choices, [selId]: { ...(choices[selId] ?? {}), ...Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, scenChosen(selId, c)])) } };
                           setChoices(saveChoices(next));
-                          if (isAdded) saveFlags(new Set([...flagged, selId]));
+                          if (isAdded) { saveFlags(new Set([...flagged, selId])); addPlanSelected(rowOf.get(selId)?.ids ?? [selId]); }
                           markScenarioMerged(scen.id, MEASURE_COMPONENTS.map((c) => ({ rowId: selId, part: c })), isAdded ? [selId] : []);
                         };
                         return (
@@ -1541,8 +1834,10 @@ export default function Wizard({ win }: { win?: Win }) {
                               <span>{t("Scenario")}: {fig(sm)}</span>
                               <span className="grow" />
                               {differs ? <>
-                                <button className="btn" onClick={() => resetScenarioBuilding(scen.id, selId)}
-                                  title={t("The scenario goes back to the plan's design for this building")}>{t("Keep the plan's design")}</button>
+                                {!isAdded && <button className="btn" onClick={() => scen.list
+                                  ? setScenarioChoices(scen.id, { [selId]: Object.fromEntries(MEASURE_COMPONENTS.map((c) => [c, planChosen(selId, c)])) }, choices)
+                                  : resetScenarioBuilding(scen.id, selId)}
+                                  title={t("The scenario goes back to the plan's design for this building")}>{t("Keep the plan's design")}</button>}
                                 <button className="btn default" onClick={takeScenario}
                                   title={t("Copy the scenario's design of this building into the plan")}>{t("Take the scenario's design →")}</button>
                               </> : <span className="muted">{t("Same design in the plan and the scenario.")}</span>}
@@ -1588,7 +1883,7 @@ export default function Wizard({ win }: { win?: Win }) {
                               })()}
                             </tr>
                           ))}
-                          {!measureTable.length && <tr><td colSpan={3} className="muted" style={{ padding: 8, whiteSpace: "normal" }}>{t("Flag buildings in the Ranking step to plan measures for them.")}</td></tr>}
+                          {!measureTable.length && <tr><td colSpan={3} className="muted" style={{ padding: 8, whiteSpace: "normal" }}>{t("Press Rank in Step 1 and flag the buildings to plan measures for them.")}</td></tr>}
                         </tbody>
                       </table>
                     </div>
@@ -1641,7 +1936,7 @@ export default function Wizard({ win }: { win?: Win }) {
                   </>}
                   {optBusy && <span className="small">{t("Optimising {d} / {n}…", { d: optBusy.done + 1, n: optBusy.total })}</span>}
                 </div>
-                {!measureRows.length ? <div className="muted">{t("Flag buildings in the Ranking step to plan measures for them.")}</div>
+                {!measureRows.length ? <div className="muted">{t("Press Rank in Step 1 and flag the buildings to plan measures for them.")}</div>
                   : !decision ? <div className="muted">{t("Waiting for the energy model results of the flagged buildings…")}</div> : (
                   <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
                     <table className="list sheet wrap-head">
@@ -2240,7 +2535,7 @@ function RankRow({ i, p, r, flagged, rec, bar, onFlag, onHistory, onFacade }: {
   i: number; p: PriorityResult; r: Row; flagged: boolean;
   rec: Record<string, { level: RecLevel; reasons: string[] }> | undefined;
   bar: (v: number, color: string, w?: number) => ReactElement;
-  onFlag: () => void; onHistory: () => void; onFacade: () => void;
+  onFlag?: () => void; onHistory: () => void; onFacade: () => void;
 }) {
   const [, t] = useLang();
   const sc = (k: CriterionKey) => p.scores[k].available
@@ -2249,7 +2544,7 @@ function RankRow({ i, p, r, flagged, rec, bar, onFlag, onHistory, onFacade }: {
   return (
     <tr className={flagged ? "flagged" : undefined}>
       <td className="num">{i + 1}</td>
-      <td><input type="checkbox" checked={flagged} onChange={onFlag} /></td>
+      <td><input type="checkbox" checked={flagged} disabled={!onFlag} onChange={onFlag} /></td>
       <td title={`${buildingUse(r.b.use)} · ${r.b.year ?? "?"}`}>{r.b.addr}</td>
       <td style={{ whiteSpace: "nowrap" }}>{bar(p.P, "var(--brand)", 70)} <b>{Math.round(p.P)}</b></td>
       <td>{sc("E")}</td>

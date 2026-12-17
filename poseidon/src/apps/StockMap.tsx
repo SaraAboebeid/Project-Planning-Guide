@@ -14,6 +14,7 @@ import { useWM } from "../desktop/wm";
 import { EpcChip, fmt } from "../ui";
 import { openApp, openWizard } from "./launch";
 import { useSelection, toggleSelected, addSelected, clearSelection, inside, useFocus } from "../mapSelection";
+import { useScenarios } from "../scenarios";
 import {
   exportEdits, loadMapData, loadServerEdits, revertEdits, saveEdits, statusOf, toggle, useEdits, useSync,
   type MapBuilding, type MapData, type Status,
@@ -291,16 +292,38 @@ export default function StockMap({ embedded = false }: { embedded?: boolean }) {
 
   const selStatus = sel ? statusOf(sel, edits) : null;
 
+  const background = (
+    <label className="row" style={{ gap: 4 }}>
+      {t("Background:")}
+      <select className="field" value={basemap} onChange={(e) => setBasemap(e.target.value)}>
+        {choices.map((b) => <option key={b.id} value={b.id}>{t(b.label)}</option>)}
+      </select>
+    </label>
+  );
+  // a scenario with its own list is open: the map edits that list (mapSelection.ts)
+  const scenList = useScenarios().active;
+  const editing = scenList?.list ? (
+    <span className="small" style={{ fontWeight: "bold", padding: "1px 6px", border: "1px solid #000", background: "#ffffe1" }}
+      title={t("Clicks and drawn areas add buildings to this scenario's own list; the plan's list is not changed")}>
+      {t("Editing the list of scenario \"{name}\"", { name: scenList.name })}
+    </span>
+  ) : null;
+  const drawBtns = <>
+    <button className="btn" disabled={!data} onClick={() => drawing ? finishRef.current() : startDraw()}
+      title={t("Click corners on the map; double-click or press Enter to select the Poseidon buildings inside")}>
+      {drawing ? t("Finish area") : t("Draw area")}
+    </button>
+    {drawing && <button className="btn" onClick={stopDraw}>{t("Cancel")}</button>}
+  </>;
+
   return (
     <>
       <div className="row" style={{ padding: "4px 4px 2px", flexWrap: "wrap" }}>
-        <button className="btn" disabled={!data} onClick={zoomToPoseidon}>{t("Zoom to Poseidon")}</button>
-        <label className="row" style={{ gap: 4 }}>
-          {t("Background:")}
-          <select className="field" value={basemap} onChange={(e) => setBasemap(e.target.value)}>
-            {choices.map((b) => <option key={b.id} value={b.id}>{t(b.label)}</option>)}
-          </select>
-        </label>
+        {/* in the Wizard's Buildings & data (2026-12-17, user): no "Zoom to Poseidon"; Draw area on the left, Background on the right */}
+        {embedded && drawBtns}
+        {editing}
+        {!embedded && <button className="btn" disabled={!data} onClick={zoomToPoseidon}>{t("Zoom to Poseidon")}</button>}
+        {!embedded && background}
         <label className="row" style={{ gap: 4 }}>
           <input type="checkbox" checked={showOthers} onChange={(e) => setShowOthers(e.target.checked)} />
           {t("Show other apartment blocks")}
@@ -311,12 +334,7 @@ export default function StockMap({ embedded = false }: { embedded?: boolean }) {
             {t("Quick select")}
           </label>
         )}
-        <span className="tb-sep" />
-        <button className="btn" disabled={!data} onClick={() => drawing ? finishRef.current() : startDraw()}
-          title={t("Click corners on the map; double-click or press Enter to select the Poseidon buildings inside")}>
-          {drawing ? t("Finish area") : t("Draw area")}
-        </button>
-        {drawing && <button className="btn" onClick={stopDraw}>{t("Cancel")}</button>}
+        {!embedded && <><span className="tb-sep" />{drawBtns}</>}
         {/* in the wizard the list count and "Clear list" sit above the map and table */}
         {!embedded && <button className="btn" disabled={!nPicked} onClick={clearSelection}>{t("Clear selection")}</button>}
         {!embedded && (
@@ -326,6 +344,7 @@ export default function StockMap({ embedded = false }: { embedded?: boolean }) {
           </button>
         )}
         <span className="grow" />
+        {embedded && <span style={{ marginLeft: "auto" }}>{background}</span>}
         {!embedded && <>
         <button className="btn default" disabled={!data || (sync !== "unsaved" && sync !== "offline")} onClick={save}>
           {sync === "saving" ? t("Saving…") : t("Save")}

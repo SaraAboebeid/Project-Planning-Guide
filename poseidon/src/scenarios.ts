@@ -17,6 +17,15 @@
      plan has changed that part since, the merge shows it as a conflict and lets the user choose.
    - Merging copies the ticked changes into the plan (added buildings become flagged), removes them
      from the scenario and stamps it `merged`; the scenario itself is kept. */
+/* 2026-12-17 (user: "create the scenario in step 1 … look at different buildings in the 2 scenarios and see
+   what would cost me more or less"; "its own list … compare two different areas"):
+   - `list`: the scenario's OWN building list (outline ids, like the plan's map selection). While such a
+     scenario is open the Poseidon Map and the Wizard's Buildings & data edit this list, not the plan's.
+   - Its measures are its own: a building starts with nothing chosen (not the plan's design). "Suggest"
+     fills them on request.
+   - Merging adds its buildings to the plan's list (flagged) and copies the ticked measures; where a
+     building is in both with different measures, the merge window shows what would be overwritten.
+   Scenarios without `list` work as before (a branch of the plan's flagged buildings). */
 import { useEffect, useState } from "react";
 import { getSetting, putSetting } from "./stockStore";
 
@@ -30,6 +39,8 @@ export interface Scenario {
   added?: string[];
   base?: Choices;
   merged?: { at: string; parts: number; buildings: number } | null;
+  /** Its own building list (outline ids); absent = the plan's flagged buildings (+ added). */
+  list?: string[];
 }
 
 const KEY = "scenarios";
@@ -39,6 +50,8 @@ let loaded = false;
 let active: string | null = sessionStorage.getItem(ACTIVE_KEY);
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
+/** Called on every change of the scenarios or the open one (mapSelection.ts follows the open scenario's list). */
+export function subscribeScenarios(f: () => void) { listeners.add(f); return () => { listeners.delete(f); }; }
 
 export async function loadScenarios(): Promise<void> {
   const v = await getSetting<Scenario[]>(KEY).catch(() => null);
@@ -57,10 +70,11 @@ export function setActiveScenario(id: string | null) {
   emit();
 }
 
-export function createScenario(name: string, buildings: string[] | null, from?: Scenario | null): Scenario {
+export function createScenario(name: string, buildings: string[] | null, from?: Scenario | null, ownList?: string[]): Scenario {
   const s: Scenario = {
     id: `s${Date.now().toString(36)}`, name: name.trim() || "Scenario", created: new Date().toISOString(),
     buildings, changes: from ? JSON.parse(JSON.stringify(from.changes)) : {},
+    ...(ownList ? { list: [...ownList] } : {}),
   };
   list = [...list, s];
   save();
@@ -92,6 +106,11 @@ export function setScenarioChoices(id: string, byRow: Choices, plan: Choices = {
   });
   save();
 }
+/** Replace a scenario's own building list (outline ids). */
+export function setScenarioList(id: string, ids: string[]) {
+  list = list.map((s) => (s.id !== id ? s : { ...s, list: [...ids] }));
+  save();
+}
 /** Bring buildings from the list into a scenario (not flagged in the plan). */
 export function addScenarioBuildings(id: string, rowIds: string[]) {
   list = list.map((s) => (s.id !== id ? s : { ...s, added: [...new Set([...(s.added ?? []), ...rowIds])] }));
@@ -111,6 +130,7 @@ export function removeScenarioBuilding(id: string, rowId: string) {
 export function markScenarioMerged(id: string, parts: { rowId: string; part: string }[], buildings: string[]) {
   list = list.map((s) => {
     if (s.id !== id) return s;
+    if (s.list) return { ...s, merged: { at: new Date().toISOString(), parts: parts.length, buildings: buildings.length } };
     const changes: Choices = JSON.parse(JSON.stringify(s.changes));
     const base: Choices = JSON.parse(JSON.stringify(s.base ?? {}));
     for (const { rowId, part } of parts) {

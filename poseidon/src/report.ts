@@ -25,6 +25,18 @@ export interface ReportMeasureRow {
   petBefore?: number; petAfter?: number; cutPct?: number; meetsGoal?: boolean;
 }
 
+/** One material of the planned measures (2026-12-17, user: "quantities of materials needed").
+ *  A layer of added insulation, a window type, or a complete part priced per m² (no layers known). */
+export interface ReportMaterial {
+  part: string; name: string; kind: "layer" | "window" | "part";
+  thicknessMm: number | null;   // layer thickness
+  areaM2: number;               // area it covers (for a window: window area)
+  volumeM3: number | null;      // layer: area × thickness
+  pieces: number | null;        // windows: number at the module size priced
+  cost: number; co2Kg: number | null;
+  buildings: string[];          // addresses it is used on
+}
+
 export interface ReportDecisionRow {
   label: string; invest: number; carbonT: number; meet: number; n: number;
   benefits: number[]; maxRegret: number; hurwicz: number; range: number; isBaseline?: boolean;
@@ -53,6 +65,8 @@ export interface ReportContent {
     scenario?: { name: string; plan: ReportStageSum; scen: ReportStageSum; unscheduled: string[] };   // milestone string = reports saved before 2026-12-15
     rows: { year: number; spend: number; cum: number; budgetCum: number; done: string; bill: number; co2T: number; meet: number; n: number; final?: boolean }[];
   };
+  /** Materials needed for the plan's measures, per building and in total (2026-12-17). */
+  materials?: { total: ReportMaterial[]; byBuilding: { address: string; items: ReportMaterial[] }[] };
   /** Scenarios that still differ from the plan (2026-12-15): shown for comparison, the plan is what counts. */
   scenarios?: ReportScenario[];
   notes: string[];
@@ -125,6 +139,20 @@ ${c.scenarios.map((s) => {
 <tbody>${bld}</tbody></table>
 ${s.estimate ? `<div class="muted">${esc(t("The energy model had not finished for the changed buildings; their figures are the quick estimate."))}</div>` : ""}`;
   }).join("")}` : "";
+  const mat = c.materials;
+  const matRow = (m: ReportMaterial, withB: boolean) => `<tr><td>${esc(t(m.part))}</td><td>${esc(m.name)}${m.kind === "part" ? ` <span class="muted">(${esc(t("complete part, no layers"))})</span>` : ""}</td>
+      <td class="n">${m.thicknessMm == null ? "–" : `${num(m.thicknessMm)} mm`}</td><td class="n">${num(m.areaM2)} m²</td>
+      <td class="n">${m.volumeM3 == null ? "–" : `${num(m.volumeM3, 1)} m³`}</td><td class="n">${m.pieces == null ? "–" : `≈ ${num(m.pieces)}`}</td>
+      <td class="n">${sek(m.cost)}</td><td class="n">${m.co2Kg == null ? "–" : num(m.co2Kg / 1000, 1)}</td>${withB ? `<td class="n">${m.buildings.length}</td>` : ""}</tr>`;
+  const matHead = (withB: boolean) => `<thead><tr><th>${esc(t("Part"))}</th><th>${esc(t("Material"))}</th><th>${esc(t("Thickness"))}</th><th>${esc(t("Area"))}</th><th>${esc(t("Volume"))}</th>
+      <th>${esc(t("Windows (pieces)"))}</th><th>${esc(t("Cost"))}</th><th>${esc(t("Embodied carbon (t CO₂e)"))}</th>${withB ? `<th>${esc(t("Buildings"))}</th>` : ""}</tr></thead>`;
+  const materials = mat?.total.length ? `<h2>${esc(t("Materials needed"))}</h2>
+<div class="muted">${esc(t("Quantities for the planned measures, from the energy model's wall, roof, ground-floor and window areas. Volume = area × thickness. Windows: number at the module size priced. Cost includes Wikells' overheads; carbon A1–A3."))}</div>
+<h3 style="font-size:13px;margin:8px 0 4px">${esc(t("All buildings together"))}</h3>
+<table>${matHead(true)}<tbody>${mat.total.map((m) => matRow(m, true)).join("")}
+<tr class="totals"><td colspan="6">${esc(t("Total"))}</td><td class="n">${sek(mat.total.reduce((a, m) => a + m.cost, 0))}</td><td class="n">${num(mat.total.reduce((a, m) => a + (m.co2Kg ?? 0), 0) / 1000, 1)}</td><td></td></tr></tbody></table>
+<h3 style="font-size:13px;margin:10px 0 4px">${esc(t("Per building"))}</h3>
+<table>${matHead(false)}<tbody>${mat.byBuilding.map((b) => `<tr class="totals"><td colspan="8">${esc(b.address)}</td></tr>${b.items.map((m) => matRow(m, false)).join("")}`).join("")}</tbody></table>` : "";
   const dec = c.decision;
   const decision = dec ? `<h2>${esc(t("Which plan holds up if energy prices change?"))}</h2>
 <div class="muted">${esc(t("Net benefit over {n} years (energy bills saved minus investment, replacements and upkeep, present value) in each price and climate future. Regret = how much worse than the best plan for that future. Minimax regret picks the plan whose worst regret is smallest.", { n: c.studyPeriodYr ?? 50 }))}</div>
@@ -172,6 +200,7 @@ ${lcaCols ? `<th>${esc(t("Life-cycle saving ({n} yr)", { n: c.studyPeriodYr ?? 5
 ${lcaCols ? `<td class="n">${c.totals.lccSavingSEK == null ? "–" : sek(c.totals.lccSavingSEK)}</td><td class="n">${num(c.totals.embodiedT, 1)}</td>
 <td class="n">${num(c.totals.opCo2BeforeT, 1)} → ${num(c.totals.opCo2AfterT, 1)}</td><td class="n">${c.totals.meetGoal ?? "–"}</td>` : ""}</tr>` : ""}</tbody></table>
 <div class="muted">${esc(t("Heat price used:"))} ${num(c.heatPriceSEK, 2)} SEK/kWh${c.elPriceSEK != null ? ` · ${esc(t("Electricity"))} ${num(c.elPriceSEK, 2)} SEK/kWh` : ""}</div>` : ""}
+${materials}
 ${scenarios}
 ${climate}
 ${decision}

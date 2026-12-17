@@ -241,6 +241,8 @@ export interface TableEmbed {
   setOn: (ids: string[], on: boolean) => void;
   /** Row clicked (the wizard shows it on its map). */
   onRowClick?: (r: Row) => void;
+  /** Extra toolbar buttons after "Discard changes" (the Wizard's Rank, 2026-12-17). */
+  toolbar?: import("react").ReactNode;
 }
 
 export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmbed }) {
@@ -390,6 +392,7 @@ export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmb
         <span className="tb-sep" />
         <button className="btn default" disabled={!pending || saving} onClick={saveToDb}>{saving ? t("Saving…") : t("Save to database")}{pending ? ` (${pending})` : ""}</button>
         <button className="btn" disabled={!pending || saving} onClick={discard}>{t("Discard changes")}</button>
+        {embed?.toolbar && <><span className="tb-sep" />{embed.toolbar}</>}
         <span className="grow" />
         <label htmlFor="flt">{t("Filter:")}</label>
         <input id="flt" className="field" style={{ width: 200 }} value={filter} onChange={(e) => setFilter(e.target.value)}
