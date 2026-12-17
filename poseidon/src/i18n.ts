@@ -1619,6 +1619,17 @@ const SV: Record<string, string> = {
   "No plan building to design.": "Ingen byggnad i planen att utforma.",
   "No scenario building to design.": "Ingen byggnad i scenariot att utforma.",
   "Add to the plan with this design →": "Lägg till i planen med den här utformningen →",
+  "Temporary housing": "Evakuering",
+  "plan": "plan",
+  "scenario": "scenario",
+  "Households moved": "Evakuerade hushåll",
+  "Months": "Månader",
+  "Rent for temporary housing, SEK per household and month:": "Hyra för evakueringsbostad, kr per hushåll och månad:",
+  "Moving out and back, SEK per household:": "Flytt ut och tillbaka, kr per hushåll:",
+  "Cost = households × (months × rent + moving). Added to the building's investment, its life-cycle cost and the staged plan, and shown in the report. Counted only for buildings with measures.": "Kostnad = hushåll × (månader × hyra + flytt). Läggs till byggnadens investering, livscykelkostnad och etappplan och visas i rapporten. Räknas bara för byggnader med åtgärder.",
+  "About {n} apartments (heated area ÷ 70 m²) - type the real number": "Cirka {n} lägenheter (uppvärmd area ÷ 70 m²) – skriv det verkliga antalet",
+  "{h} households × {m} months": "{h} hushåll × {m} månader",
+  "Households moved out while their building is renovated. Cost = households × (months × {rent} SEK rent + {move} SEK moving). Included in the investment, the life-cycle saving and the staged plan above.": "Hushåll som flyttar ut medan deras byggnad renoveras. Kostnad = hushåll × (månader × {rent} kr hyra + {move} kr flytt). Ingår i investeringen, livscykelbesparingen och etappplanen ovan.",
 };
 
 export const README: Record<Lang, string> = {

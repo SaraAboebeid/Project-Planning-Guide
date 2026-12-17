@@ -47,7 +47,6 @@ import {
 import { printReport, reportHtml, saveReport, type ReportContent, type ReportMaterial, type ReportMeasureRow, type ReportScenario } from "../report";
 import { openReport, reportsChanged } from "./ReportsApps";
 
-type ReportRows = "flagged" | "top20" | "all";
 
 const STEPS = [
   { id: "data", title: "Buildings & data", blurb: "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. Press Rank to see which to renovate first, why, and which parts of each, and flag the buildings to plan measures for. A scenario has its own list, so you can compare other buildings or another area with the plan." },
@@ -76,6 +75,13 @@ interface ScopeSettings {
 }
 const DEFAULT_SCOPE: ScopeSettings = { q: "", area: "", yearFrom: "", yearTo: "", classes: [] };
 type Pane = "both" | "map" | "table";
+/** Temporary housing while a building is renovated, typed in by Poseidon (2026-12-17). */
+interface TempHousing {
+  rentPerMonth: number | null;          // SEK per household and month
+  movingPerHousehold: number | null;    // SEK per household, out and back
+  byRow: Record<string, { households?: number | null; months?: number | null }>;
+}
+const TEMP_DEFAULT: TempHousing = { rentPerMonth: null, movingPerHousehold: null, byRow: {} };
 
 /** Saaty slider: −8…8 ↦ 1/9…9 (0 = equally important). */
 const toSaaty = (s: number) => (s >= 0 ? s + 1 : 1 / (1 - s));
@@ -318,6 +324,7 @@ export default function Wizard({ win }: { win?: Win }) {
   /* Measures step (2026-12-14): the building list + the Measures designer embedded for the chosen
      building; the "Table" and "Compare" views were removed (user: too much). */
   const [designId, setDesignId] = useState<string | null>(() => sessionStorage.getItem("poseidon-design-building"));
+  const [tempOpen, setTempOpen] = useState(false);
   /** The plan building open on the left when a scenario with its own list is open (2026-12-17). */
   const [planDesignId, setPlanDesignId] = useState<string | null>(null);
   useEffect(() => { if (designId) sessionStorage.setItem("poseidon-design-building", designId); }, [designId]);
@@ -355,6 +362,16 @@ export default function Wizard({ win }: { win?: Win }) {
     return v && (c === "Heating" || MEASURE_BY_CODE.get(v)) ? v : "";
   };
   const saveChoices = (next: typeof choices) => { void putSetting("measures", next).catch(() => {}); return next; };
+  /* Temporary housing while a building is renovated (2026-12-17, user: "can be added manually by Poseidon, and
+     added to the cost, also to the report"). Typed in per building; counted only for buildings with measures.
+     cost = households × (months × rent per household and month + moving per household). Shared setting. */
+  const [temp, setTemp] = useState<TempHousing>(TEMP_DEFAULT);
+  useEffect(() => { getSetting<TempHousing>("temp-housing").then((v) => v && setTemp({ ...TEMP_DEFAULT, ...v, byRow: v.byRow ?? {} })); }, []);
+  const saveTemp = (next: TempHousing) => { setTemp(next); void putSetting("temp-housing", next).catch(() => {}); };
+  const tempOf = (rowId: string) => {
+    const x = temp.byRow[rowId], h = x?.households ?? 0, mo = x?.months ?? 0;
+    return { households: h, months: mo, cost: h > 0 ? h * (mo * (temp.rentPerMonth ?? 0) + (temp.movingPerHousehold ?? 0)) : 0 };
+  };
   /** Set a whole package (all parts + heating) on several buildings at once - always in the PLAN
       (2026-12-15, user: the optimiser works on the plan; scenarios are the alternatives you compare it with). */
   const applyPackages = (byRow: Record<string, Package>) => applyPlanPackages(byRow);
@@ -578,9 +595,12 @@ export default function Wizard({ win }: { win?: Win }) {
     const sys = HEATING_SYSTEMS.find((s) => s.id === pkg.heating);
     if (ev && sys && sys.id !== BASE_SYSTEM)
       parts.push({ component: "Heating system", measure: sys.name, uBefore: null, uAfter: null, areaM2: 0, cost: ev.investHeating });
+    const th = tempOf(r.id);
+    const tempCost = parts.length ? th.cost : 0;
+    if (tempCost > 0) parts.push({ component: "Temporary housing", measure: t("{h} households × {m} months", { h: th.households, m: th.months }), uBefore: null, uAfter: null, areaM2: 0, cost: tempCost });
     const cost = parts.reduce((s, p) => s + p.cost, 0);
     const annual = ev && base ? base.opCostYr - ev.opCostYr : 0;
-    return { r, parts, cost, before, after: afterKwh, payback: annual > 0 && cost > 0 ? cost / annual : null, annual, ev, base, climate, pkg };
+    return { r, parts, cost, before, after: afterKwh, payback: annual > 0 && cost > 0 ? cost / annual : null, annual, ev, base, climate, pkg, temp: tempCost };
   });
   /** The materials each building's measures need (2026-12-17): every layer of added insulation with its
       thickness, area and volume; windows with their area and number at the priced module; a complete
@@ -630,7 +650,7 @@ export default function Wizard({ win }: { win?: Win }) {
   };
   const measureTable = useMemo(() => tableFor(measureRows, chosen, after),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [measureRows, after, prices, runKey, choices, models]);
+    [measureRows, after, prices, runKey, choices, models, temp]);
   /** The open scenario's table: buildings it does not change keep the plan's energy-model result. */
   const scenTable = useMemo(() => {
     if (!scen) return null;
@@ -639,7 +659,7 @@ export default function Wizard({ win }: { win?: Win }) {
     Object.assign(res, afterScen);
     return tableFor(scenRows, scenChosen, res);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scen, scenRows, after, afterScen, prices, choices, models, catVer]);
+  }, [scen, scenRows, after, afterScen, prices, choices, models, catVer, temp]);
   type MTable = typeof measureTable;
   /** What merging the open scenario would change in the plan: added buildings, then each changed part.
       A conflict = the plan changed that part after the scenario first changed it. */
@@ -682,7 +702,7 @@ export default function Wizard({ win }: { win?: Win }) {
     return {
       cost: tb.reduce((s, m) => s + m.cost, 0),
       annualSavingSEK: tb.reduce((s, m) => s + m.annual, 0),
-      lccSavingSEK: tb.reduce((s, m) => s + (m.base && m.ev ? m.base.lcc - m.ev.lcc : 0), 0),
+      lccSavingSEK: tb.reduce((s, m) => s + (m.base && m.ev ? m.base.lcc - m.ev.lcc - m.temp : 0), 0),
       cutPct: petBefore > 0 ? ((petBefore - petAfter) / petBefore) * 100 : 0,
       meetGoal: tb.filter((m) => m.parts.length && m.climate?.meets).length,
       n: tb.length,
@@ -699,7 +719,7 @@ export default function Wizard({ win }: { win?: Win }) {
     heatBeforeMWh: measureTable.reduce((s, m) => s + m.before / 1000, 0),
     annualSavingSEK: measureTable.reduce((s, m) => s + m.annual, 0),
     embodiedT: measureTable.reduce((s, m) => s + (m.ev?.embodiedKg ?? 0) / 1000, 0),
-    lccSavingSEK: measureTable.reduce((s, m) => s + (m.base && m.ev ? m.base.lcc - m.ev.lcc : 0), 0),
+    lccSavingSEK: measureTable.reduce((s, m) => s + (m.base && m.ev ? m.base.lcc - m.ev.lcc - m.temp : 0), 0),
     opCo2BeforeT: measureTable.reduce((s, m) => s + (m.base?.opCarbonYr ?? 0) / 1000, 0),
     opCo2AfterT: measureTable.reduce((s, m) => s + (m.ev?.opCarbonYr ?? 0) / 1000, 0),
     meetGoal: measureTable.filter((m) => m.parts.length && m.climate?.meets).length,
@@ -745,7 +765,7 @@ export default function Wizard({ win }: { win?: Win }) {
     return { sc, added, diff, own, table: tableFor(rows, (rowId, c) => chosenIn(sc, rowId, c), res) };
   }),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [reportScens, afterByScen, after, prices, models]);
+  [reportScens, afterByScen, after, prices, models, temp]);
   const scenarioReport: ReportScenario[] = useMemo(() => scenTables.map(({ sc, added, diff, own, table }) => {
     const planRow = new Map(measureTable.map((m) => [m.r.id, m]));
     const tot = (tb: MTable) => { const x = totalsOf(tb); return { cost: x.cost, annualSavingSEK: x.annualSavingSEK, lccSavingSEK: x.lccSavingSEK, cutPct: x.cutPct, meetGoal: x.meetGoal, n: x.n }; };
@@ -913,11 +933,15 @@ export default function Wizard({ win }: { win?: Win }) {
     const urgent = new Set(Object.entries(rec).filter(([, v]) => v.level === "needed").map(([k]) => k));
     const dflt = defaults[m.r.id];
     const sb = stageItems(bm, dflt ?? m.pkg, p, dflt ? null : m.after, urgent);
+    // temporary housing goes with the building's envelope works, shared by their cost
+    const tc = tempOf(m.r.id).cost, env = sb.items.filter((i) => i.part !== "Heating");
+    const envCost = env.reduce((a, i) => a + i.cost, 0);
+    if (tc > 0) for (const i of env) i.cost += envCost > 0 ? (tc * i.cost) / envCost : tc / env.length;
     return sb.items.length ? [sb] : [];
   });
   const scenarioStages = useMemo(() => Object.fromEntries(PRICE_SCENARIOS.map((sc) => [sc.key, buildStagesFor(measureTable, stagedDefaults, scaled(prices, sc.mult))])) as Record<string, StageBuilding[]>,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [measureTable, models, prices, recs, stagedDefaults]);
+    [measureTable, models, prices, recs, stagedDefaults, temp]);
   const stageBuildings = scenarioStages.base ?? [];
   const isDone = (id: string) => stage.done[id] != null;
 
@@ -1132,11 +1156,10 @@ export default function Wizard({ win }: { win?: Win }) {
 
   /* ── report ─────────────────────────────────────────────────────────────── */
   const [reportTitle, setReportTitle] = useState(() => `${t("Renovation priorities")} ${new Date().toISOString().slice(0, 10)}`);
-  const [reportRows, setReportRows] = useState<ReportRows>("top20");
   const [savingReport, setSavingReport] = useState(false);
   const reportContent: ReportContent = useMemo(() => {
     const rankRows = ranked.map(({ p, r }, i) => ({ p, r, i }))
-      .filter(({ r, i }) => reportRows === "all" || flagged.has(r.id) || (reportRows === "top20" && i < 20));
+      .filter(({ r, i }) => flagged.has(r.id) || i < 20);
     const geoFixed = scoped.filter((r) => r.rc?.geometry && r.rc.geometry !== "ok" && r.rc.geometry !== "outline_mismatch").length;
     const geoBad = scoped.filter((r) => r.rc?.geometry === "outline_mismatch").length;
     // the list's areas, most buildings first
@@ -1167,11 +1190,18 @@ export default function Wizard({ win }: { win?: Win }) {
         cost: m.cost, annualSavingSEK: m.annual, paybackYr: m.payback,
         heating: m.ev?.system.name, embodiedT: m.ev ? m.ev.embodiedKg / 1000 : undefined,
         opCo2BeforeT: m.base ? m.base.opCarbonYr / 1000 : undefined, opCo2AfterT: m.ev ? m.ev.opCarbonYr / 1000 : undefined,
-        lccSavingSEK: m.base && m.ev ? m.base.lcc - m.ev.lcc : undefined,
+        lccSavingSEK: m.base && m.ev ? m.base.lcc - m.ev.lcc - m.temp : undefined,
         petBefore: m.climate?.petBase, petAfter: m.climate?.pet, cutPct: m.climate?.cutPct, meetsGoal: m.climate?.meets,
       })),
       totals: measureTable.some((m) => m.parts.length) ? measureTotals : null,
       materials: materialsOf(measureTable.filter((m) => m.parts.length && m.after != null), chosen),
+      tempHousing: (() => {
+        const rows = measureTable.filter((m) => m.temp > 0).map((m) => {
+          const x = tempOf(m.r.id);
+          return { address: m.r.b.addr ?? m.r.id, households: x.households, months: x.months, cost: x.cost };
+        });
+        return rows.length ? { rentPerMonth: temp.rentPerMonth ?? 0, movingPerHousehold: temp.movingPerHousehold ?? 0, rows, total: rows.reduce((a, r) => a + r.cost, 0) } : undefined;
+      })(),
       scenarios: scenarioReport.length ? scenarioReport : undefined,
       heatPriceSEK: heatPrice,
       studyPeriodYr: ASSUMPTIONS.studyPeriodYr.value,
@@ -1228,7 +1258,7 @@ export default function Wizard({ win }: { win?: Win }) {
       ],
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ranked, reportRows, flagged, scoped, sc, weights, ws, ahp, recs, measureTable, measureTotals, heatPrice, elPrice, stats, stockClimate, decision, alpha, plan, plans, timeline, stage, stageBuildings, milestoneStatus, stageRegret, doneItems, scenarioReport, stageScen, scenPlanNow, scenStageBuildings, scenMilestoneStatus, t]);
+  }, [ranked, flagged, scoped, sc, weights, ws, ahp, recs, measureTable, measureTotals, heatPrice, elPrice, stats, stockClimate, decision, alpha, plan, plans, timeline, stage, stageBuildings, milestoneStatus, stageRegret, doneItems, scenarioReport, stageScen, scenPlanNow, scenStageBuildings, scenMilestoneStatus, temp, t]);
   const reportPreview = useMemo(() => (cur === "report" ? reportHtml(reportTitle, reportContent) : ""), [step, reportTitle, reportContent]);
 
   /** review: save, then open the saved report with the "send to Framtiden" note showing. */
@@ -1611,6 +1641,53 @@ export default function Wizard({ win }: { win?: Win }) {
                   </>}
                 </div>
               </fieldset>
+              {(() => {
+                /* Temporary housing panel (2026-12-17): the plan's buildings, and a scenario's own ones */
+                const tRows = [...measureRows, ...(scen?.list ? scenRows.filter((r) => !planIds.has(r.id)) : [])];
+                const num = (v: string) => (v.trim() === "" ? null : Math.max(0, Number(v) || 0));
+                const setRow = (id: string, patch: { households?: number | null; months?: number | null }) =>
+                  saveTemp({ ...temp, byRow: { ...temp.byRow, [id]: { ...temp.byRow[id], ...patch } } });
+                const total = measureTable.reduce((a, m) => a + m.temp, 0);
+                return (
+                  <fieldset className="group" style={{ marginTop: 0 }}>
+                    <legend>
+                      <button className={`btn mini${tempOpen ? " pressed" : ""}`} onClick={() => setTempOpen(!tempOpen)}>{tempOpen ? "▼" : "►"}</button>{" "}
+                      {t("Temporary housing")} <span className="small">({t("plan")}: {sekShort(total)})</span>
+                    </legend>
+                    {tempOpen && <>
+                      <div className="row small" style={{ flexWrap: "wrap", gap: 8 }}>
+                        <label>{t("Rent for temporary housing, SEK per household and month:")} <input className="field" type="number" style={{ width: 90 }}
+                          value={temp.rentPerMonth ?? ""} onChange={(e) => saveTemp({ ...temp, rentPerMonth: num(e.target.value) })} /></label>
+                        <label>{t("Moving out and back, SEK per household:")} <input className="field" type="number" style={{ width: 90 }}
+                          value={temp.movingPerHousehold ?? ""} onChange={(e) => saveTemp({ ...temp, movingPerHousehold: num(e.target.value) })} /></label>
+                        <span className="muted" style={{ flex: "1 1 260px", whiteSpace: "normal" }}>{t("Cost = households × (months × rent + moving). Added to the building's investment, its life-cycle cost and the staged plan, and shown in the report. Counted only for buildings with measures.")}</span>
+                      </div>
+                      <div className="sunken-panel" style={{ padding: 0, maxHeight: 180, overflow: "auto", marginTop: 4 }}>
+                        <table className="list sheet">
+                          <thead><tr><th>{t("Building")}</th><th className="num">{t("Households moved")}</th><th className="num">{t("Months")}</th><th className="num">{t("Cost")}</th></tr></thead>
+                          <tbody>
+                            {tRows.length ? tRows.map((r) => {
+                              const x = temp.byRow[r.id], c = tempOf(r.id).cost;
+                              const est = r.b.atemp ? Math.round(r.b.atemp / 70) : null;
+                              return (
+                                <tr key={r.id}>
+                                  <td>{r.b.addr}{scen?.list && !planIds.has(r.id) && <span className="small muted"> ({t("scenario")})</span>}</td>
+                                  <td className="num"><input className="field" type="number" style={{ width: 70 }} value={x?.households ?? ""}
+                                    placeholder={est ? `≈ ${est}` : ""} title={est ? t("About {n} apartments (heated area ÷ 70 m²) - type the real number", { n: est }) : undefined}
+                                    onChange={(e) => setRow(r.id, { households: num(e.target.value) })} /></td>
+                                  <td className="num"><input className="field" type="number" style={{ width: 60 }} value={x?.months ?? ""}
+                                    onChange={(e) => setRow(r.id, { months: num(e.target.value) })} /></td>
+                                  <td className="num">{c > 0 ? sekShort(c) : <span className="muted">–</span>}</td>
+                                </tr>
+                              );
+                            }) : <tr><td colSpan={4} className="muted">{t("Press Rank in Step 1 and flag the buildings to plan measures for them.")}</td></tr>}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>}
+                  </fieldset>
+                );
+              })()}
               {measureBusy && <div className="small">{t("Energy model: calculating the effect of the measures…")}</div>}
               {scen && scenTable ? (() => {
                 const planBy = new Map(measureTable.map((m) => [m.r.id, m]));
@@ -2199,12 +2276,6 @@ export default function Wizard({ win }: { win?: Win }) {
               <div className="row" style={{ flexWrap: "wrap" }}>
                 <label>{t("Title:")}</label>
                 <input className="field" style={{ width: 340 }} value={reportTitle} onChange={(e) => setReportTitle(e.target.value)} />
-                <label>{t("Ranking in the report:")}</label>
-                <select className="field" value={reportRows} onChange={(e) => setReportRows(e.target.value as ReportRows)}>
-                  <option value="flagged">{t("flagged buildings")}</option>
-                  <option value="top20">{t("top 20 + flagged")}</option>
-                  <option value="all">{t("all buildings in scope")}</option>
-                </select>
                 <span className="grow" />
                 <button className="btn default" disabled={savingReport} onClick={() => doSaveReport()}>{savingReport ? t("Saving…") : t("Save report")}</button>
                 <button className="btn" disabled={savingReport} onClick={() => doSaveReport(true)}

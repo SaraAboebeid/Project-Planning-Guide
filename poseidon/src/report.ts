@@ -67,6 +67,8 @@ export interface ReportContent {
   };
   /** Materials needed for the plan's measures, per building and in total (2026-12-17). */
   materials?: { total: ReportMaterial[]; byBuilding: { address: string; items: ReportMaterial[] }[] };
+  /** Temporary housing for tenants while their building is renovated, typed in by Poseidon (2026-12-17). */
+  tempHousing?: { rentPerMonth: number; movingPerHousehold: number; total: number; rows: { address: string; households: number; months: number; cost: number }[] };
   /** Scenarios that still differ from the plan (2026-12-15): shown for comparison, the plan is what counts. */
   scenarios?: ReportScenario[];
   notes: string[];
@@ -201,6 +203,11 @@ ${lcaCols ? `<td class="n">${c.totals.lccSavingSEK == null ? "–" : sek(c.total
 <td class="n">${num(c.totals.opCo2BeforeT, 1)} → ${num(c.totals.opCo2AfterT, 1)}</td><td class="n">${c.totals.meetGoal ?? "–"}</td>` : ""}</tr>` : ""}</tbody></table>
 <div class="muted">${esc(t("Heat price used:"))} ${num(c.heatPriceSEK, 2)} SEK/kWh${c.elPriceSEK != null ? ` · ${esc(t("Electricity"))} ${num(c.elPriceSEK, 2)} SEK/kWh` : ""}</div>` : ""}
 ${materials}
+${c.tempHousing ? `<h2>${esc(t("Temporary housing"))}</h2>
+<div class="muted">${esc(t("Households moved out while their building is renovated. Cost = households × (months × {rent} SEK rent + {move} SEK moving). Included in the investment, the life-cycle saving and the staged plan above.", { rent: num(c.tempHousing.rentPerMonth), move: num(c.tempHousing.movingPerHousehold) }))}</div>
+<table><thead><tr><th>${esc(t("Building"))}</th><th>${esc(t("Households moved"))}</th><th>${esc(t("Months"))}</th><th>${esc(t("Cost"))}</th></tr></thead>
+<tbody>${c.tempHousing.rows.map((r) => `<tr><td>${esc(r.address)}</td><td class="n">${num(r.households)}</td><td class="n">${num(r.months)}</td><td class="n">${sek(r.cost)}</td></tr>`).join("")}
+<tr class="totals"><td>${esc(t("Total"))}</td><td class="n">${num(c.tempHousing.rows.reduce((a, r) => a + r.households, 0))}</td><td></td><td class="n">${sek(c.tempHousing.total)}</td></tr></tbody></table>` : ""}
 ${scenarios}
 ${climate}
 ${decision}
