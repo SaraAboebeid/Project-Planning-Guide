@@ -168,7 +168,7 @@ ${r.benefits.map((b) => `<td class="n">${sek(b)}</td>`).join("")}<td class="n">$
   const climate = cl ? `<h2>${esc(t(cl.goal))}</h2>
 <div>${esc(t(cl.basis))} <span class="muted">(${esc(cl.source)})</span></div>
 <div>${esc(t("Buildings in scope today ({n}): average primary energy (weighted by heated floor area) {pet} kWh/m²; the goal means about {target} kWh/m² on average.", { pet: num(cl.stockPet), target: num(cl.stockTarget), n: cl.stockN }))}</div>
-${c.totals?.meetGoal != null ? `<div>${esc(t("With the planned measures: {ok} of {n} flagged buildings cut their primary energy by at least {c} %.", { ok: c.totals.meetGoal, n: c.measures.length, c: cl.cutPct }))}</div>` : ""}` : "";
+${c.totals?.meetGoal != null ? `<div>${esc(t("With the planned measures: {ok} of {n} buildings cut their primary energy by at least {c} %.", { ok: c.totals.meetGoal, n: c.measures.length, c: cl.cutPct }))}</div>` : ""}` : "";
   return `<!doctype html><html lang="${locale().slice(0, 2)}"><head><meta charset="utf-8"><title>${esc(title)}</title>
 <style>
   body { font: 12px/1.45 Tahoma, "Segoe UI", Arial, sans-serif; color: #000; margin: 18px 22px; background: #fff; }

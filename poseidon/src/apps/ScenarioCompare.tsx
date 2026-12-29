@@ -100,7 +100,7 @@ export default function ScenarioCompare({ columns, rows, prices, studyYears, goa
       </div>
       <div className="sunken-panel" style={{ padding: 0, flex: "none" }}>
         <table className="list sheet">
-          <thead><tr><th>{t("All {n} flagged buildings", { n: rows.length })}</th>{cols.map((c) => <th key={c.id} className="num">{c.id === plan.id ? t(c.name) : c.name}</th>)}</tr></thead>
+          <thead><tr><th>{t("All {n} buildings on the list", { n: rows.length })}</th>{cols.map((c) => <th key={c.id} className="num">{c.id === plan.id ? t(c.name) : c.name}</th>)}</tr></thead>
           <tbody>
             {ROWS.map((x) => {
               const b = best(x.k, x.low);

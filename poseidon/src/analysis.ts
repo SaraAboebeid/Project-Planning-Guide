@@ -43,11 +43,28 @@ export const ASSUMPTIONS = {
      primary energy today. Replaces the housing companies' fixed 84 kWh/m². */
   cityCutPct: { value: 30, source: "Göteborgs Stad miljö- och klimatprogram 2021–2030: primary energy use in homes and premises −30 % by 2030 (city-wide, vs 2010); applied here to each building against its use today" },
 };
-const N = ASSUMPTIONS.studyPeriodYr.value;
-const R = ASSUMPTIONS.discountRate.value;
+/* Editable in the Assumptions window (2026-12-29, user): study period, discount rate and the climate goal.
+   Live bindings - setAssumptions() updates them and tells the subscribers (the Wizard re-mounts). */
+export const ASSUMPTION_DEFAULTS = { studyPeriodYr: 50, discountRate: 0.03, cityCutPct: 30 };
+export type EditableAssumptions = Partial<Record<keyof typeof ASSUMPTION_DEFAULTS, number | null>>;
+let N = ASSUMPTIONS.studyPeriodYr.value;
+let R = ASSUMPTIONS.discountRate.value;
 const F_DH = (24 * ASSUMPTIONS.degreeDays.value) / 1000;          // kWh per (W/K) per year
 export const annuityFactor = (r = R, n = N) => (r <= 0 ? n : (1 - Math.pow(1 + r, -n)) / r);
-const AF = annuityFactor();
+let AF = annuityFactor();
+let assumptionVer = 0;
+const assumptionListeners = new Set<() => void>();
+export function setAssumptions(a: EditableAssumptions | null) {
+  const d = ASSUMPTION_DEFAULTS;
+  ASSUMPTIONS.studyPeriodYr.value = Math.max(1, Math.round(a?.studyPeriodYr ?? d.studyPeriodYr));
+  ASSUMPTIONS.discountRate.value = Math.max(0, a?.discountRate ?? d.discountRate);
+  ASSUMPTIONS.cityCutPct.value = Math.min(100, Math.max(0, a?.cityCutPct ?? d.cityCutPct));
+  N = ASSUMPTIONS.studyPeriodYr.value; R = ASSUMPTIONS.discountRate.value; AF = annuityFactor();
+  assumptionVer++;
+  assumptionListeners.forEach((l) => l());
+}
+export const assumptionVersion = () => assumptionVer;
+export function subscribeAssumptions(l: () => void) { assumptionListeners.add(l); return () => { assumptionListeners.delete(l); }; }
 const pv = (amount: number, year: number) => amount / Math.pow(1 + R, year);
 
 export type CarrierKey = "district_heating" | "electricity" | "biomass";

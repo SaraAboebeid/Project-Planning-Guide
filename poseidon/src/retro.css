@@ -357,3 +357,5 @@ table.sheet tr.sel td.pending { background: #f4a259; color: #000; }
 .col-x { margin-left: 4px; padding: 0 3px; font: inherit; font-size: 11px; line-height: 1; border: 1px solid transparent; background: transparent; cursor: pointer; color: inherit; }
 .col-x:hover { border-color: currentColor; background: rgba(0, 0, 0, 0.08); }
 .tb-sep { width: 1px; align-self: stretch; margin: 2px 4px; border-left: 1px solid #808080; border-right: 1px solid #fff; }
+/* Notice bar (2026-12-29): a raised grey strip with a pixel icon - the Windows look, not a coloured banner. */
+.notice-bar { gap: 8px; padding: 3px 6px; background: var(--face); box-shadow: var(--raised); }

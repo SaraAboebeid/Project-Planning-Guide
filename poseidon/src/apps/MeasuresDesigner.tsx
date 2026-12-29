@@ -11,7 +11,8 @@
    "Use for this building" saves the parts as measures (designer/designStore.ts) and writes them
    into the Wizard's choices for this building, so the Measures table, the energy model run, the
    optimiser's comparison, the staged plan and the report all use them. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { PixelIcon } from "../icons/PixelIcon";
 import type { Win } from "../desktop/wm";
 import { useLang, locale } from "../i18n";
 import { useStock } from "../useStock";
@@ -51,8 +52,12 @@ export default function MeasuresDesigner({ win }: { win: Win }) {
 /** Another building the saved design can be copied to, with what it has now (part → code). */
 export interface CopyTarget { id: string; addr: string; chosen: Partial<Record<string, string>> }
 
-export function DesignerBody({ rowId, initial: initialProp, embedded = false, others, proposal, onProposalEnd, scenarioName, no3d = false }: {
+export function DesignerBody({ rowId, initial: initialProp, embedded = false, others, proposal, onProposalEnd, scenarioName, no3d = false, extra, top }: {
   rowId: string; initial?: Partial<Record<string, string>>; embedded?: boolean;
+  /** Shown under the building's design summary - the Wizard's temporary-housing line (2026-12-29). */
+  extra?: ReactNode;
+  /** Above the part tabs - the Wizard's Optimise line (2026-12-29, user). */
+  top?: ReactNode;
   /** "Copy to other buildings…" (2026-12-14): the buildings the saved design can be copied to. */
   others?: CopyTarget[];
   /** The optimiser's package (part → code, "" = keep; Heating), shown as an UNSAVED design (2026-12-14). */
@@ -326,6 +331,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
             {scenarioName ? t("SCENARIO \"{name}\" - saving changes this scenario only", { name: scenarioName }) : t("PLAN - saving changes the plan")}
           </div>
         )}
+        {top}
         <div className="tabs">
           {STEPS.map((s, i) => (
             <button key={s} className={`tab${step === s ? " on" : ""}`} onClick={() => setStep(s)}>{i + 1} {t(STEP_LABEL[s])}{changed(s) ? " ●" : ""}</button>
@@ -406,8 +412,9 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
           {/* ── the whole building with this design ── */}
           <fieldset className="group" style={{ marginTop: "auto" }}>
             {proposal && (
-              <div className="small" style={{ background: "#ffffe1", border: "1px solid #8a5a00", padding: "3px 6px", marginBottom: 4, whiteSpace: "normal" }}>
-                <b>{t("Optimiser suggestion - not saved yet.")}</b> {t("Parts marked ● differ from what is saved. Change anything you like, then press the save button to keep it, or drop the suggestion.")}
+              <div className="small row notice-bar" style={{ marginBottom: 4, whiteSpace: "normal", alignItems: "flex-start" }}>
+                <PixelIcon name="warning" size={16} />
+                <span><b>{t("Optimiser suggestion - not saved yet.")}</b> {t("Parts marked ● differ from what is saved. Change anything you like, then press the save button to keep it, or drop the suggestion.")}</span>
               </div>
             )}
             <legend>{t("This building with the design")}</legend>
@@ -442,6 +449,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
               <span title={t("Materials as installed, plus the heating plant including its replacements")}>{t("Embodied carbon")}: <b>{nf((co2Env + ev.embodiedHeatingKg) / 1000, 1)}</b> t CO₂e</span>
             </div>
             </>}
+            {extra}
             <div className="row" style={{ marginTop: 6, flexWrap: "wrap" }}>
               <button className="btn default" disabled={busy || (!anything && !unsaved)} onClick={() => void use()}>{busy ? t("Saving…") : scenarioName ? t("Save in \"{name}\"", { name: scenarioName }) : embedded ? t("Save in the plan") : t("Use for this building")}</button>
               <button className="btn" disabled={!unsaved} onClick={reset}>{proposal ? t("Drop the suggestion") : t("Undo changes")}</button>

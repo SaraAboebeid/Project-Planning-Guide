@@ -13,7 +13,7 @@
    service life (IVL), façade defects, U-value vs BBR.
 
    Everything recomputes live: new history, photos, edits or weights. */
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useWM, type Win } from "../desktop/wm";
 import { useSelection, usePlanSelection, addSelected, addPlanSelected, removeSelected, clearSelection, showOnMap } from "../mapSelection";
 import StockMap from "./StockMap";
@@ -39,9 +39,10 @@ import { rcRun, rowResult, type RcBody, type RcRes, type USource } from "../rc";
 import { MEASURE_BY_CODE, MEASURE_COMPONENTS, U_FIELD, recommendedMeasure, uAfter, type Measure, type MeasureComponent } from "../catalogue";
 import { BBR_RENOVATION_U, COMPONENT_LIFE } from "../planner/serviceLifeSE";
 import { useCatalogueVersion } from "../catalogueStore";
-import { price as hvacPrice, setCarrier, useHvacVersion } from "../hvacStore";
+import { carbon as hvacCarbon, price as hvacPrice, setCarrier, useHvacVersion } from "../hvacStore";
+import { AssumptionsDialog, assumptionRows, type AssumptionValues } from "./AssumptionsDialog";
 import {
-  ASSUMPTIONS, BASE_SYSTEM, CARBON, CLIMATE_FUTURES, CLIMATE_SOURCE, DEFAULT_PRICES, FUTURES, HEATING_SYSTEMS, PRICE_SCENARIOS, withClimate, annuityFactor, baselineEval, buildingModel, climateCheck, goalPet,
+  ASSUMPTIONS, BASE_SYSTEM, CARBON, assumptionVersion, setAssumptions, subscribeAssumptions, type EditableAssumptions, CLIMATE_FUTURES, CLIMATE_SOURCE, DEFAULT_PRICES, FUTURES, HEATING_SYSTEMS, PRICE_SCENARIOS, withClimate, annuityFactor, baselineEval, buildingModel, climateCheck, goalPet,
   evaluate, measureOptions, optimise, pickFromFront, bestPackage, GOAL_MARGIN, type Objective, stageItems, stageTimeline, stageValue, type StageBuilding, type StageItem, type StageSettings, regretMatrix, scaled, type BuildingModel, type Envelope, type OptPoint, type OptRule, type Package, type Prices,
 } from "../analysis";
 import { printReport, reportHtml, saveReport, type ReportContent, type ReportMaterial, type ReportMeasureRow, type ReportScenario } from "../report";
@@ -49,8 +50,8 @@ import { openReport, reportsChanged } from "./ReportsApps";
 
 
 const STEPS = [
-  { id: "data", title: "Buildings & data", blurb: "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. Press Rank to see which to renovate first, why, and which parts of each, and flag the buildings to plan measures for. A scenario has its own list, so you can compare other buildings or another area with the plan." },
-  { id: "measures", title: "Measures", blurb: "Design the renovation of each flagged building in 3D: choose only the parts you want to renovate (walls, roof, ground floor, windows) and press the save button. Every building stays on district heating. A building starts with nothing chosen. Or let the tool suggest the cheapest package that meets the climate goal, and use the optimiser to weigh more goals. The energy model (EPSM) recalculates the heating after renovation." },
+  { id: "data", title: "Buildings & data", blurb: "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. Press Rank to see which to renovate first, why, and which parts of each; flagged buildings come first in Measures. A scenario has its own list, so you can compare other buildings or another area with the plan." },
+  { id: "measures", title: "Measures", blurb: "Design your own package for each building in 3D - choose only the parts you want to renovate and press the save button - or press Optimise to let the tool pick the package that best meets your goal and the climate goal. Then add a scenario to try an alternative next to the plan, and combine what you like into the plan. Every building stays on district heating; the energy model (EPSM) recalculates the heating after renovation." },
   { id: "goal", title: "Robustness & future climate", blurb: "Which plan holds up best if energy prices change and the climate gets warmer? Each plan is valued in every combination of price and climate future; minimax regret picks the plan whose worst case is least bad. Whether each building meets the climate goal is shown in Measures." },
   { id: "staged", title: "Staged plan", blurb: "Spread your plan over the years within a budget. Enter the number of years and the budget; the optimiser decides which measure is done in which year and recalculates the timeline." },
   { id: "report", title: "Report", blurb: "Save the ranking and measures as a report in the Reports folder, or print it." },
@@ -87,7 +88,18 @@ const TEMP_DEFAULT: TempHousing = { rentPerMonth: null, movingPerHousehold: null
 const toSaaty = (s: number) => (s >= 0 ? s + 1 : 1 / (1 - s));
 const fromSaaty = (v: number) => (v >= 1 ? Math.round(v - 1) : -Math.round(1 / v - 1));
 
+/** Study period, discount rate and climate goal are read all over the Wizard: when they change in the
+    Assumptions window the whole Wizard re-mounts, so every figure is worked out again (2026-12-29). */
+let assumptionsLoad: Promise<void> | null = null;
 export default function Wizard({ win }: { win?: Win }) {
+  const ver = useSyncExternalStore(subscribeAssumptions, assumptionVersion);
+  useEffect(() => {
+    assumptionsLoad ??= getSetting<EditableAssumptions>("assumptions").then((v) => { if (v) setAssumptions(v); }).catch(() => {});
+  }, []);
+  return <WizardInner key={ver} win={win} />;
+}
+
+function WizardInner({ win }: { win?: Win }) {
   const wm = useWM();
   const [, t] = useLang();
   const { data, rows, allBodies, st } = useStock();
@@ -124,7 +136,8 @@ export default function Wizard({ win }: { win?: Win }) {
   /* Step 1 (2026-12-17, user): the ranking is folded into Buildings & data, shown when Rank is pressed. */
   const [rankOn, setRankOn] = useState(() => sessionStorage.getItem("poseidon-rank-on") === "1");
   useEffect(() => { sessionStorage.setItem("poseidon-rank-on", rankOn ? "1" : "0"); }, [rankOn]);
-  const [newList, setNewList] = useState<{ name: string; copy: boolean } | null>(null);
+  /** Step 1 opened from Measures to choose a scenario's buildings: show "Done - back to Measures" (2026-12-29). */
+  const [backToMeasures, setBackToMeasures] = useState(false);
   const allIds = useMemo(() => rows.flatMap((r) => r.ids), [rows]);
 
   /* ── scope: filters + buildings ticked off by hand (saved, shared) ── */
@@ -250,7 +263,7 @@ export default function Wizard({ win }: { win?: Win }) {
   function exportRanking() {
     const head = [t("Rank"), t("Address"), t("Priority (0–100)"), t("Energy"), t("Façade"), t("Building"), t("Data quality"), t("Why"),
       ...ASSESSED_COMPONENTS.map((c) => t(c)), t("RC heating (kWh/m²·yr)"), t("Year"), t("Energy class"),
-      t("Past renovations"), t("Façade inspection"), t("Flagged for renovation")];
+      t("Past renovations"), t("Façade inspection"), t("Priority")];
     const body = ranked.map(({ p, r }, i) => [
       i + 1, r.b.addr, Math.round(p.P), Math.round(p.scores.E.value),
       p.scores.F.available ? Math.round(p.scores.F.value) : null, Math.round(p.scores.C.value),
@@ -307,7 +320,8 @@ export default function Wizard({ win }: { win?: Win }) {
   const prices: Prices = useMemo(() => ({ district_heating: heatPrice, electricity: elPrice, biomass: hvacPrice("biomass") }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [heatPrice, elPrice, hvacVer]);
-  const measureRows = useMemo(() => ranked.filter(({ r }) => flagged.has(r.id)).map(({ r }) => r), [ranked, flagged]);
+  /** Every building on the plan's list (2026-12-29: no flagging needed); flagged ones first, then rank order. */
+  const measureRows = useMemo(() => [...ranked.filter(({ r }) => flagged.has(r.id)), ...ranked.filter(({ r }) => !flagged.has(r.id))].map(({ r }) => r), [ranked, flagged]);
   /** Flagged buildings that are no longer on the list (e.g. re-cut into entrances): the steps skip them, so say so. */
   const flaggedOffList = useMemo(() => {
     const on = new Set(measureRows.map((r) => r.id));
@@ -315,10 +329,10 @@ export default function Wizard({ win }: { win?: Win }) {
   }, [rows, flagged, measureRows]);
   const offListNote = flaggedOffList.length > 0 && (
     <div className="small" style={{ color: "#a00000", margin: "4px 0" }}>
-      {t("Flagged but not on the list, so the steps leave it out:")}{" "}
+      {t("Priority buildings that are not on the list, so the steps leave them out:")}{" "}
       {flaggedOffList.map((r, i) => <span key={r.id}>{i > 0 && "; "}<b>{r.b.addr ?? r.id}</b></span>)}{" "}
       <button className="btn mini" onClick={() => addSelected(flaggedOffList.flatMap((r) => r.ids))}>{t("Add to the list")}</button>{" "}
-      <button className="btn mini" onClick={() => saveFlags(new Set([...flagged].filter((id) => !flaggedOffList.some((r) => r.id === id))))}>{t("Remove the flag")}</button>
+      <button className="btn mini" onClick={() => saveFlags(new Set([...flagged].filter((id) => !flaggedOffList.some((r) => r.id === id))))}>{t("Remove the priority")}</button>
     </div>
   );
   /* Measures step (2026-12-14): the building list + the Measures designer embedded for the chosen
@@ -367,6 +381,29 @@ export default function Wizard({ win }: { win?: Win }) {
      cost = households × (months × rent per household and month + moving per household). Shared setting. */
   const [temp, setTemp] = useState<TempHousing>(TEMP_DEFAULT);
   useEffect(() => { getSetting<TempHousing>("temp-housing").then((v) => v && setTemp({ ...TEMP_DEFAULT, ...v, byRow: v.byRow ?? {} })); }, []);
+  /** Temporary housing for one building, in the designer's "This building with the design" box (2026-12-29, user). */
+  const tempLine = (id: string) => {
+    const x = temp.byRow[id], c = tempOf(id).cost, atemp = rowOf.get(id)?.b.atemp;
+    const est = atemp ? Math.round(atemp / 70) : null;
+    const num = (v: string) => (v.trim() === "" ? null : Math.max(0, Number(v) || 0));
+    const setRow = (patch: { households?: number | null; months?: number | null }) =>
+      saveTemp({ ...temp, byRow: { ...temp.byRow, [id]: { ...temp.byRow[id], ...patch } } });
+    return (
+      <div className="row small" style={{ gap: 4, flexWrap: "wrap", marginTop: 6 }}
+        title={t("Temporary housing while the building is renovated. Added to its investment, life-cycle cost and the staged plan when the building has measures.")}>
+        <span>{t("Tenants move out:")}</span>
+        <input className="field" type="number" min={0} style={{ width: 54 }} value={x?.households ?? ""} placeholder={est ? `≈ ${est}` : ""}
+          title={est ? t("About {n} apartments (heated area ÷ 70 m²) - type the real number", { n: est }) : undefined} onChange={(e) => setRow({ households: num(e.target.value) })} />
+        <span>{t("households ×")}</span>
+        <input className="field" type="number" min={0} style={{ width: 44 }} value={x?.months ?? ""} onChange={(e) => setRow({ months: num(e.target.value) })} />
+        <span>{t("months")} =</span>
+        <b>{c > 0 ? sekShort(c) : "–"}</b>
+        {(temp.rentPerMonth == null || temp.movingPerHousehold == null)
+          ? <button className="btn mini" onClick={() => setAssOpen(true)}>{t("Set rent and moving cost…")}</button>
+          : <span className="muted">({t("{r} SEK/month, moving {m} SEK", { r: fmtN(temp.rentPerMonth), m: fmtN(temp.movingPerHousehold) })})</span>}
+      </div>
+    );
+  };
   const saveTemp = (next: TempHousing) => { setTemp(next); void putSetting("temp-housing", next).catch(() => {}); };
   const tempOf = (rowId: string) => {
     const x = temp.byRow[rowId], h = x?.households ?? 0, mo = x?.months ?? 0;
@@ -400,12 +437,47 @@ export default function Wizard({ win }: { win?: Win }) {
   /* Multi-objective optimiser (2026-12-14): its packages are SUGGESTIONS per building, shown
      unsaved in the designer until the user saves them (one by one, or all at once). */
   const [optOpen, setOptOpen] = useState(false);
+  const [optMulti, setOptMulti] = useState(false);
+  /** Optimise, inside the designer (2026-12-29, user): the plan's side optimises the plan (unsaved
+      suggestions), a scenario's side fills the scenario. "this building" or every building on that side. */
+  const optLine = (side: "plan" | "scen", id: string) => {
+    const plan = side === "plan", multi = plan && optMulti;
+    return (
+      <div className="row small" style={{ gap: 4, flexWrap: "wrap", marginBottom: 4 }}>
+        <b>{t("Optimise for")}</b>
+        <select className="field" value={multi ? "multi" : cheapBy} onChange={(e) => {
+          if (e.target.value === "multi") setOptMulti(true); else { setOptMulti(false); setOptOpen(false); setCheapBy(e.target.value as Objective); }
+        }}>
+          <option value="lcc">{t("lowest life-cycle cost")}</option>
+          <option value="invest">{t("lowest investment today")}</option>
+          <option value="embodied">{t("lowest carbon from materials")}</option>
+          <option value="lifeCarbon">{t("lowest total carbon (materials + energy use)")}</option>
+          {plan && <option value="multi">{t("several goals at once…")}</option>}
+        </select>
+        {!multi && <select className="field" value={cheapWhich} onChange={(e) => setCheapWhich(e.target.value as "scope" | "one")}>
+          <option value="one">{t("this building")}</option>
+          <option value="scope">{plan ? t("all {n} buildings on the list", { n: measureRows.length }) : t("the scenario's buildings without measures")}</option>
+        </select>}
+        <button className={`btn default${optOpen && multi ? " pressed" : ""}`} disabled={!!cheapBusy}
+          title={multi ? t("Weigh more goals at once - embodied carbon, carbon from energy use, primary energy, disruption - and compare the best trade-offs")
+            : t("Only packages that meet the climate goal: primary energy −{c} % from today", { c: ASSUMPTIONS.cityCutPct.value })}
+          onClick={() => {
+            if (multi) { setOptOpen(!optOpen); return; }
+            if (plan) void suggestCheapest(cheapWhich === "one" ? [id] : scopeIds(null));
+            else void suggestForScenario(cheapWhich === "one" ? [id] : undefined);
+          }}>{multi && optOpen ? t("Close the optimiser") : t("Optimise")}</button>
+        {cheapBusy ? <span>{t("Searching {d} / {n}…", { d: cheapBusy.done + 1, n: cheapBusy.total })}</span>
+          : !multi && <span className="muted">{t("meets the climate goal (−{c} %) - or build your own below", { c: ASSUMPTIONS.cityCutPct.value })}</span>}
+      </div>
+    );
+  };
+  const [addForm, setAddForm] = useState<{ name: string; same: boolean } | null>(null);
   const [proposals, setProposals] = useState<Record<string, Package>>({});
   /** Buildings the open scenario brings in from the list (not flagged in the plan). */
   const planIds = useMemo(() => new Set(measureRows.map((r) => r.id)), [measureRows]);
   const scenAdded = useMemo(() => (scen?.list
     ? (scenListRows.get(scen.id) ?? []).map((r) => r.id).filter((id) => !planIds.has(id))
-    : (scen?.added ?? []).filter((id) => rowOf.has(id) && !flagged.has(id))), [scen, scenListRows, planIds, rowOf, flagged]);
+    : (scen?.added ?? []).filter((id) => rowOf.has(id) && !planIds.has(id))), [scen, scenListRows, planIds, rowOf]);
   /** The scenario's buildings: the flagged ones plus those it added. */
   const scenRows = useMemo(() => (!scen ? [] : scen.list ? scenListRows.get(scen.id) ?? []
     : [...measureRows, ...scenAdded.map((id) => rowOf.get(id)!)]), [scen, scenListRows, measureRows, scenAdded, rowOf]);
@@ -421,7 +493,7 @@ export default function Wizard({ win }: { win?: Win }) {
   /* The default (2026-12-14): Framtiden's drivers - the cheapest package that meets the climate goal.
      The multi-goal optimiser is the extra for weighing carbon, primary energy or disruption too. */
   const [cheapBy, setCheapBy] = useState<Objective>("lcc");
-  const [cheapWhich, setCheapWhich] = useState<"scope" | "one">("scope");
+  const [cheapWhich, setCheapWhich] = useState<"scope" | "one">("one");
   const [cheapBusy, setCheapBusy] = useState<{ done: number; total: number } | null>(null);
   async function suggestCheapest(ids: string[]) {
     const byRow: Record<string, Package> = {};
@@ -440,9 +512,9 @@ export default function Wizard({ win }: { win?: Win }) {
   }
   /** Cheapest goal-meeting package for every scenario building with nothing chosen, saved IN the scenario
       (2026-12-17, user: a scenario starts with nothing; a button fills it). */
-  async function suggestForScenario() {
+  async function suggestForScenario(only?: string[]) {
     if (!scen) return;
-    const ids = scenRows.map((r) => r.id).filter((id) => !MEASURE_COMPONENTS.some((c) => scenChosen(id, c)));
+    const ids = only ?? scenRows.map((r) => r.id).filter((id) => !MEASURE_COMPONENTS.some((c) => scenChosen(id, c)));
     const byRow: Record<string, Partial<Record<string, string>>> = {};
     const none: string[] = [];
     for (let i = 0; i < ids.length; i++) {
@@ -729,7 +801,7 @@ export default function Wizard({ win }: { win?: Win }) {
   /* Report (2026-12-15, user: "if there is additional scenario then to be shown at the report"): every
      scenario that still differs from the plan is compared with it there. Its changed buildings get their
      own energy-model run while the report step is open. */
-  const addedOf = (sc: Scenario) => (sc.added ?? []).filter((id) => rowOf.has(id) && !flagged.has(id));
+  const addedOf = (sc: Scenario) => (sc.added ?? []).filter((id) => rowOf.has(id) && !planIds.has(id));
   const differsIn = (sc: Scenario, rowId: string) => MEASURE_COMPONENTS.some((c) => chosenIn(sc, rowId, c) !== planChosen(rowId, c));
   const reportScens = useMemo(() => scn.list.map((sc) => {
     const own = sc.list ? scenListRows.get(sc.id) ?? [] : null;
@@ -800,7 +872,7 @@ export default function Wizard({ win }: { win?: Win }) {
   // estimate so they compare like with like (your plan's RC figures are in Measures).
   const [alpha, setAlpha] = useState(0.5);
   const [showAdvanced, setShowAdvanced] = useState(false);   // Hurwicz optimism: an advanced setting, hidden by default
-  type Strategy = { id: string; label: string; byRow: Record<string, Package> | null; isBaseline?: boolean };
+  type Strategy = { id: string; label: string; byRow: Record<string, Package> | null; isBaseline?: boolean; isScenario?: boolean };
   const strategies: Strategy[] = useMemo(() => {
     const ids = measureRows.map((r) => r.id).filter((id) => models.has(id));
     const from = (f: (id: string) => Package | null) => {
@@ -817,11 +889,21 @@ export default function Wizard({ win }: { win?: Win }) {
       { id: "lcc", label: "Optimiser: lowest life-cycle cost", byRow: front("lcc") },
       { id: "carbon", label: "Optimiser: lowest life-cycle carbon", byRow: front("carbon") },
       { id: "goal", label: "Optimiser: cheapest that meets the climate goal", byRow: front("goal") },
+      // every scenario, tested next to the plan (2026-12-29, user): its own buildings and its own measures
+      ...scn.list.flatMap((sc): Strategy[] => {
+        const sIds = (sc.list ? (scenListRows.get(sc.id) ?? []).map((r) => r.id) : [...ids, ...addedOf(sc)]).filter((id) => models.has(id));
+        const pk = packageWith((id, c) => chosenIn(sc, id, c));
+        const byRow = Object.fromEntries(sIds.map((id) => [id, pk(id)]));
+        if (!Object.values(byRow).some((p) => Object.keys(p.envelope).length)) return [];   // nothing designed yet
+        return [{ id: `scen:${sc.id}`, label: t("Scenario: {name}", { name: sc.name }), byRow, isScenario: true }];
+      }),
     ];
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [measureRows, models, fronts, choices, recs, catVer, scen]);
+  }, [measureRows, models, fronts, choices, recs, catVer, scen, scn.list, scenListRows]);
   useEffect(() => { if (cur === "goal") void ensureFronts(measureRows.map((r) => r.id)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [step, measureRows, fronts]);
 
+  /** Robustness rows: your plan, then the scenarios, then the standard packages for reference (2026-12-29). */
+  const rankOf = (r: { id: string; isScenario?: boolean }) => (r.id === "yours" ? 0 : r.isScenario ? 1 : 2);
   const decision = useMemo(() => {
     const af = annuityFactor();
     const valid = strategies.filter((s) => s.byRow && Object.keys(s.byRow).length);
@@ -841,7 +923,7 @@ export default function Wizard({ win }: { win?: Win }) {
       }
       const n = Object.keys(s.byRow!).length;
       // the climate goal is a requirement: only plans where every building meets it can be picked
-      return { id: s.id, label: s.label, isBaseline: s.isBaseline, invest, carbonT: carbon / 1000, meet, n, eligible: !s.isBaseline && meet === n,
+      return { id: s.id, label: s.label, isBaseline: s.isBaseline, isScenario: s.isScenario, invest, carbonT: carbon / 1000, meet, n, eligible: !s.isBaseline && meet === n,
         benefits: benefits.map((b) => b - life) };
     });
     const rm = regretMatrix(rows, alpha);
@@ -875,7 +957,7 @@ export default function Wizard({ win }: { win?: Win }) {
     { id: "epbd2035", year: 2035, kind: "portfolio", value: 20, enabled: false },
     { id: "zeb2050", year: 2050, kind: "building", value: null, enabled: false },
   ];
-  type StageState = StageSettings & { urgentFirst: boolean; milestones: Milestone[]; done: Record<string, number>; scenario: string; v?: number;
+  type StageState = StageSettings & { urgentFirst: boolean; priorityFirst?: boolean; milestones: Milestone[]; done: Record<string, number>; scenario: string; v?: number;
     /** measures the user dragged to a year themselves: item id → calendar year (the optimiser plans the rest around them) */
     fixed?: Record<string, number> };
   // Default (2026-12-15, user): stage the measures over the years left before Gothenburg's 2030 goal
@@ -883,7 +965,7 @@ export default function Wizard({ win }: { win?: Win }) {
   const START = new Date().getFullYear() + 1;
   const DEFAULT_STAGE: StageState = {
     startYear: START, years: Math.max(1, 2030 - START), budget: 20_000_000, carbonPriceSekT: 0, costGrowthPct: 0,
-    maxBuildingsPerYear: null, urgentFirst: true, milestones: DEFAULT_MILESTONES, done: {}, scenario: "base", v: 3, fixed: {},
+    maxBuildingsPerYear: null, urgentFirst: true, priorityFirst: true, milestones: DEFAULT_MILESTONES, done: {}, scenario: "base", v: 3, fixed: {},
   };
   const [stage, setStage] = useState<StageState>(DEFAULT_STAGE);
   useEffect(() => {
@@ -907,6 +989,25 @@ export default function Wizard({ win }: { win?: Win }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const updateStage = (p: Partial<StageState>) => setStage((s) => { const n = { ...s, ...p }; void putSetting("staged-settings", n).catch(() => {}); return n; });
+  const [assOpen, setAssOpen] = useState(false);
+  const assValues: AssumptionValues = {
+    heatPrice, heatCarbon: hvacCarbon("district_heating"),
+    studyPeriodYr: ASSUMPTIONS.studyPeriodYr.value, discountPct: ASSUMPTIONS.discountRate.value * 100, cityCutPct: ASSUMPTIONS.cityCutPct.value,
+    carbonPriceSekT: stage.carbonPriceSekT, costGrowthPct: stage.costGrowthPct, tempRent: temp.rentPerMonth, tempMoving: temp.movingPerHousehold,
+  };
+  async function saveAssumptions(v: AssumptionValues) {
+    setAssOpen(false);
+    if (v.heatPrice !== heatPrice) setCarrier("prices", "district_heating", v.heatPrice);
+    if (v.heatCarbon !== assValues.heatCarbon) setCarrier("carbon", "district_heating", v.heatCarbon);
+    const nTemp = { ...temp, rentPerMonth: v.tempRent, movingPerHousehold: v.tempMoving };
+    const nStage = { ...stage, carbonPriceSekT: Math.max(0, v.carbonPriceSekT), costGrowthPct: v.costGrowthPct };
+    setTemp(nTemp); setStage(nStage);
+    const core: EditableAssumptions = { studyPeriodYr: v.studyPeriodYr, discountRate: v.discountPct / 100, cityCutPct: v.cityCutPct };
+    const coreChanged = core.studyPeriodYr !== ASSUMPTIONS.studyPeriodYr.value || core.discountRate !== ASSUMPTIONS.discountRate.value || core.cityCutPct !== ASSUMPTIONS.cityCutPct.value;
+    // saved before a re-mount reads them back
+    await Promise.all([putSetting("temp-housing", nTemp), putSetting("staged-settings", nStage), coreChanged ? putSetting("assumptions", core) : null].map((x) => x?.catch(() => {})));
+    if (coreChanged) setAssumptions(core);
+  }
   const setMilestone = (id: string, p: Partial<Milestone>) => updateStage({ milestones: stage.milestones.map((m) => (m.id === id ? { ...m, ...p } : m)) });
 
   /** The plan's steps, priced at one set of energy prices. */
@@ -998,7 +1099,9 @@ export default function Wizard({ win }: { win?: Win }) {
       id: it.id, building: b.id, cost0: it.cost,
       costs: Array.from({ length: stage.years }, (_, y) => it.cost * Math.pow(g, y)),
       // Deferring a part that is past its service life is charged 3 % of its cost a year (risk of failure, emergency repair).
-      values: Array.from({ length: stage.years }, (_, y) => stageValue(it, y, stage) - (stage.urgentFirst && it.urgent ? 0.03 * it.cost * y : 0)),
+      // Priority buildings (2026-12-29, user): deferring them is charged 5 % of the cost a year, so they come first.
+      values: Array.from({ length: stage.years }, (_, y) => stageValue(it, y, stage) - (stage.urgentFirst && it.urgent ? 0.03 * it.cost * y : 0)
+        - (stage.priorityFirst !== false && flagged.has(b.id) ? 0.05 * it.cost * y : 0)),
     })));
     // A finished step no longer constrains the order: drop rules that involve it.
     const open = after.filter(([a, b]) => !isDone(a) && !isDone(b));
@@ -1019,7 +1122,7 @@ export default function Wizard({ win }: { win?: Win }) {
   const [plans, setPlans] = useState<Record<string, PlanResult>>({});
   const [planBusy, setPlanBusy] = useState(false);
   const [planErr, setPlanErr] = useState<string | null>(null);
-  const planKey = JSON.stringify([{ ...stage, scenario: undefined }, Object.entries(scenarioStages).map(([k, bs]) => [k, bs.map((b) => b.items.map((i) => [i.id, Math.round(i.cost), Math.round(i.saveSekYr)]))])]);
+  const planKey = JSON.stringify([[...flagged].sort(), { ...stage, scenario: undefined }, Object.entries(scenarioStages).map(([k, bs]) => [k, bs.map((b) => b.items.map((i) => [i.id, Math.round(i.cost), Math.round(i.saveSekYr)]))])]);
   useEffect(() => {
     if (step !== STEP_AT("staged") || !stageBuildings.length || !(stage.years >= 1) || !(stage.budget >= 0)) return;
     let live = true;
@@ -1239,11 +1342,9 @@ export default function Wizard({ win }: { win?: Win }) {
           final: y === stage.years, done: r.done.map((i) => `${i.address}: ${t(i.part === "Heating" ? "Heating system" : i.part)}`).join(" · ") })),
       } : undefined,
       assumptions: [
-        `${t("Study period")} ${ASSUMPTIONS.studyPeriodYr.value} ${t("years")}, ${t("discount rate")} ${ASSUMPTIONS.discountRate.value * 100} % — ${ASSUMPTIONS.discountRate.source}`,
-        `${t("District heating")} ${heatPrice} SEK/kWh; CO₂e ${CARBON.district_heating} kg/kWh — planner hvacSystems.ts (Göteborg Energi Miljövärden 2025)`,
+        // the Assumptions window's list, values as used (2026-12-29); "changed" = not the default
+        ...assumptionRows(assValues, t).map((a) => `${a.label}: ${a.value}${a.edited ? ` (${t("changed from the default")})` : ""} — ${a.source}`),
         t("Heating: every building stays on district heating; no heat pumps or other systems are considered."),
-        `${t("Heating degree-days")} ${ASSUMPTIONS.degreeDays.value} — ${ASSUMPTIONS.degreeDays.source}`,
-        `PET ${t("weighting factors")}: ${t("district heating")} 0.7, ${t("electricity")} 1.8, ${t("biomass")} 0.6 — ${ASSUMPTIONS.petWeights.source}`,
         t("Embodied carbon: Wikells Sektionsdata kg CO₂e per item (producing the materials, weight × typical factor), plus replacements within the study period, using typical service lives (IVL Swedish Environmental Research Institute)."),
       ],
       notes: [
@@ -1258,7 +1359,7 @@ export default function Wizard({ win }: { win?: Win }) {
       ],
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ranked, flagged, scoped, sc, weights, ws, ahp, recs, measureTable, measureTotals, heatPrice, elPrice, stats, stockClimate, decision, alpha, plan, plans, timeline, stage, stageBuildings, milestoneStatus, stageRegret, doneItems, scenarioReport, stageScen, scenPlanNow, scenStageBuildings, scenMilestoneStatus, temp, t]);
+  }, [ranked, flagged, scoped, sc, weights, ws, ahp, recs, measureTable, measureTotals, heatPrice, elPrice, stats, stockClimate, decision, alpha, plan, plans, timeline, stage, stageBuildings, milestoneStatus, stageRegret, doneItems, scenarioReport, stageScen, scenPlanNow, scenStageBuildings, scenMilestoneStatus, temp, hvacVer, t]);
   const reportPreview = useMemo(() => (cur === "report" ? reportHtml(reportTitle, reportContent) : ""), [step, reportTitle, reportContent]);
 
   /** review: save, then open the saved report with the "send to Framtiden" note showing. */
@@ -1293,12 +1394,15 @@ export default function Wizard({ win }: { win?: Win }) {
             </button>
           ))}
           <div className="small" style={{ marginTop: 12, opacity: 0.9 }}>
-            {t(scoped.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: scoped.length })}<br />{stats.fac} {t("façades inspected")}<br />{measureRows.length} {t("flagged")}
+            {t(scoped.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: scoped.length })}<br />{stats.fac} {t("façades inspected")}<br />{measureRows.filter((r) => flagged.has(r.id)).length} {t("priority")}
           </div>
+          <button className="btn" style={{ marginTop: 10, alignSelf: "flex-start" }} onClick={() => setAssOpen(true)}
+            title={t("Energy prices, study period, discount rate, climate goal, carbon price, temporary housing - every number the results rest on")}>{t("Assumptions…")}</button>
           <div style={{ marginTop: "auto", alignSelf: "center" }}><PixelIcon name="wizard" size={64} /></div>
         </div>
 
         <div className="wizard-main col" style={{ gap: 8 }}>
+          {assOpen && <AssumptionsDialog values={assValues} onSave={(v) => void saveAssumptions(v)} onClose={() => setAssOpen(false)} />}
           <div>
             <h2 className="pixel-heading">{t("Step")} {step + 1}: {t(STEPS[step].title)}</h2>
             <p style={{ margin: 0 }}>{t(STEPS[step].blurb)}</p>
@@ -1315,7 +1419,6 @@ export default function Wizard({ win }: { win?: Win }) {
                   <option value="">{t("Main plan")}</option>
                   {scn.list.map((x) => <option key={x.id} value={x.id}>{t("Scenario: {name}", { name: x.name })}{x.list ? "" : ` – ${t("the plan's buildings")}`}</option>)}
                 </select>
-                <button className="btn" onClick={() => setNewList({ name: t("Scenario {n}", { n: scn.list.length + 1 }), copy: false })}>{t("New scenario…")}</button>
                 {scen && <>
                   {!scen.list && <button className="btn default" onClick={giveOwnList}
                     title={t("Copy the plan's list (and the buildings the scenario added) into a list of its own, keeping the scenario's measures; then add or remove buildings on the map without changing the plan")}>{t("Give it its own buildings")}</button>}
@@ -1329,25 +1432,18 @@ export default function Wizard({ win }: { win?: Win }) {
                 <span className="muted" style={{ flex: "1 1 320px", whiteSpace: "normal" }}>
                   {scen?.list
                     ? t("You are editing the list of scenario \"{name}\": clicks on the map and drawn areas go into this list, not the plan's. Buildings you add start with no measures; design them, or ask for suggestions, in Measures, and compare with the plan there.", { name: scen.name })
-                    : scen ? t("This scenario has no buildings of its own: it changes measures on the plan's flagged buildings. Press \"Give it its own buildings\" to add or remove buildings for it.")
-                    : t("You are editing the plan's list. A scenario has its own list - other buildings or another area - so you can compare what it costs and saves with the plan, then merge what you like.")}
+                    : scen ? t("This scenario has no buildings of its own: it changes measures on the plan's buildings. Press \"Give it its own buildings\" to add or remove buildings for it.")
+                    : t("You are editing the plan's list. Scenarios are added in Measures; choose one here to change its buildings.")}
                 </span>
               </div>
-              {newList && (
-                <fieldset className="group" style={{ marginTop: 0 }}>
-                  <legend>{t("New scenario")}</legend>
-                  <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                    <label>{t("Name:")} <input className="field" autoFocus value={newList.name} onChange={(e) => setNewList({ ...newList, name: e.target.value })} style={{ width: 200 }} /></label>
-                    <span>{t("Start with:")}</span>
-                    <label><input type="radio" checked={!newList.copy} onChange={() => setNewList({ ...newList, copy: false })} /> {t("an empty list")}</label>
-                    <label><input type="radio" checked={newList.copy} onChange={() => setNewList({ ...newList, copy: true })} /> {t("a copy of the plan's list ({n})", { n: listRows.length })}</label>
-                    <button className="btn default" disabled={!newList.name.trim()} onClick={() => {
-                      const s2 = createScenario(newList.name, null, null, newList.copy ? [...planPicked] : []);
-                      setActiveScenario(s2.id); setNewList(null);
-                    }}>{t("Create")}</button>
-                    <button className="btn" onClick={() => setNewList(null)}>{t("Cancel")}</button>
-                  </div>
-                </fieldset>
+              {backToMeasures && scen?.list && (
+                <div className="row notice-bar">
+                  <PixelIcon name="info" size={16} />
+                  <b>{t("Choose the buildings of scenario \"{name}\": click them on the map, draw an area, or use the table.", { name: scen.name })}</b>
+                  <span className="small">{t("{n} chosen", { n: stepRows.length })}</span>
+                  <span className="grow" />
+                  <button className="btn default" onClick={() => { setBackToMeasures(false); setStep(STEP_AT("measures")); }}>{t("Done - back to Measures")} →</button>
+                </div>
               )}
               <div className="row small" style={{ gap: 6, flexWrap: "wrap" }}>
                 <span><b>{t(stepRows.length === 1 ? "{n} building on the list" : "{n} buildings on the list", { n: stepRows.length })}</b></span>
@@ -1375,10 +1471,10 @@ export default function Wizard({ win }: { win?: Win }) {
                       <button className="btn" onClick={exportRanking}>
                         <span className="row" style={{ gap: 6 }}><PixelIcon name="report" size={16} />{t("Download Excel…")}</span>
                       </button>
-                      <button className="btn" onClick={() => saveFlags(new Set(ranked.slice(0, topN).map(({ r }) => r.id)))}>{t("Flag top")} {topN}</button>
-                      <button className="btn" disabled={!flagged.size} onClick={() => saveFlags(new Set())}>{t("Clear flags")}</button>
+                      <button className="btn" onClick={() => saveFlags(new Set(ranked.slice(0, topN).map(({ r }) => r.id)))}>{t("Mark the top {n} as priority", { n: topN })}</button>
+                      <button className="btn" disabled={!flagged.size} onClick={() => saveFlags(new Set())}>{t("Clear priorities")}</button>
                     </>}
-                    {!editingPlan && <span className="small muted">{t("Every building on a scenario's list is in the scenario; flags belong to the plan.")}</span>}
+                    {!editingPlan && <span className="small muted">{t("Every building on a scenario's list is in the scenario; priorities belong to the plan.")}</span>}
                   </div>
                   {editingPlan && offListNote}
                   <PartsLegend />
@@ -1389,7 +1485,7 @@ export default function Wizard({ win }: { win?: Win }) {
                   <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
                     <table className="list sheet">
                       <thead><tr>
-                        <th className="num">#</th><th title={t("Flagged for renovation")}>⚑</th><th>{t("Address")}</th>
+                        <th className="num">#</th><th title={t("Priority")}>⚑</th><th>{t("Address")}</th>
                         <th>{t("Priority")}</th><th title={t(C_LABEL.E)}>{t("Energy")}</th><th title={t(C_LABEL.F)}>{t("Façade")}</th><th title={t(C_LABEL.C)}>{t("Building")}</th>
                         <th title={t("How much of the score rests on real data rather than defaults")}>{t("Data quality")}</th>
                         <th title={t("Walls, windows, roof, floor, heating: red = renovation needed, yellow = worth considering, green = OK")}>{t("Parts")}</th><th>{t("Why")}</th>
@@ -1472,49 +1568,60 @@ export default function Wizard({ win }: { win?: Win }) {
           {!loading && cur === "measures" && (
             <>
               <div className="row" style={{ flexWrap: "wrap" }}>
-                <span>{measureRows.length} {t("flagged buildings")}</span>
-                {!flagged.size && <button className="btn" onClick={() => saveFlags(new Set(ranked.slice(0, topN).map(({ r }) => r.id)))}>{t("Flag top")} {topN}</button>}
-                <button className="btn" onClick={() => openApp(wm, "catalogue")}>{t("Open catalogue…")}</button>
+                <span>{t("{n} buildings on the list", { n: measureRows.length })}{flagged.size ? <span className="small muted"> · {t("{n} priority, shown first", { n: flagged.size })}</span> : null}</span>
+                {!scen && <button className={`btn${addForm ? " pressed" : ""}`} onClick={() => setAddForm(addForm ? null : { name: t("Scenario {n}", { n: scn.list.length + 1 }), same: true })}>{t("+ Add scenario…")}</button>}
+                {!scen && scn.list.length > 0 && (
+                  <select className="field" value="" onChange={(e) => e.target.value && setActiveScenario(e.target.value)} title={t("Open a scenario next to the plan")}>
+                    <option value="">{t("Open a scenario…")}</option>
+                    {scn.list.map((x) => <option key={x.id} value={x.id}>{x.name}{x.merged ? ` (${t("merged {d}", { d: new Date(x.merged.at).toLocaleDateString(locale()) })})` : ""}</option>)}
+                  </select>)}
                 <span className="grow" />
-                <label title={t("District heating price (Göteborg Energi 2024–25 by default) — enter Poseidon's own tariff.")}>{t("District heating (SEK/kWh):")}</label>
-                <input className="field" style={{ width: 58 }} type="number" step={0.05} value={heatPrice}
-                  onChange={(e) => setHeatPrice(Number(e.target.value))} />
+                <span className="small">{t("District heating {p} SEK/kWh · study period {n} years", { p: fmtN(heatPrice, 2), n: ASSUMPTIONS.studyPeriodYr.value })}</span>
+                <button className="btn mini" onClick={() => setAssOpen(true)}>{t("Assumptions…")}</button>
               </div>
               {offListNote}
-              {/* ── scenario bar (2026-12-15): a scenario is a branch of the plan; with one open the step
-                   splits in two (plan | scenario) and "Review and merge" brings it back, like a pull request ── */}
-              <div className="row scenario-bar" style={{ flexWrap: "wrap", gap: 6, padding: "4px 6px", border: "1px solid var(--shadow, #808080)", boxShadow: scen ? "var(--raised)" : undefined }}>
-                <b>{t("Scenario:")}</b>
-                <select className="field" value={scen?.id ?? ""} onChange={(e) => { setActiveScenario(e.target.value || null); setAddScen(null); }} style={{ minWidth: 180 }}>
-                  <option value="">{t("Plan (no scenario open)")}</option>
-                  {scn.list.map((x) => <option key={x.id} value={x.id}>{x.name}{x.merged ? ` (${t("merged {d}", { d: new Date(x.merged.at).toLocaleDateString(locale()) })})` : ""}</option>)}
-                </select>
-                <button className="btn" title={t("A new scenario starts in Step 1 with its own list of buildings")}
-                  onClick={() => { setStep(STEP_AT("data")); setNewList({ name: t("Scenario {n}", { n: scn.list.length + 1 }), copy: false }); }}>{t("New scenario…")}</button>
-                {scen && <>
+              {!scen && addForm && (
+                <fieldset className="group" style={{ marginTop: 0 }}>
+                  <legend>{t("New scenario")}</legend>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+                    <label>{t("Name:")} <input className="field" autoFocus value={addForm.name} onChange={(e) => setAddForm({ ...addForm, name: e.target.value })} style={{ width: 200 }} /></label>
+                    <span>{t("Buildings:")}</span>
+                    <label><input type="radio" checked={addForm.same} onChange={() => setAddForm({ ...addForm, same: true })} /> {t("the same as the plan ({n})", { n: measureRows.length })}</label>
+                    <label><input type="radio" checked={!addForm.same} onChange={() => setAddForm({ ...addForm, same: false })} /> {t("other buildings - choose them on the map")}</label>
+                    <span className="grow" />
+                    <button className="btn default" disabled={!addForm.name.trim()} onClick={() => {
+                      const s2 = createScenario(addForm.name, null, null, addForm.same ? [...planPicked] : []);
+                      setActiveScenario(s2.id); setAddForm(null);
+                      if (!addForm.same) { setBackToMeasures(true); setStep(STEP_AT("data")); }
+                    }}>{addForm.same ? t("Create") : t("Create and choose buildings →")}</button>
+                    <button className="btn" onClick={() => setAddForm(null)}>{t("Cancel")}</button>
+                  </div>
+                  <div className="small muted">{t("A scenario is an alternative next to the plan, with its own buildings and measures. It starts with no measures: design them, or press Optimise. Then compare it with the plan and combine what you like.")}</div>
+                </fieldset>
+              )}
+              {scen && (
+                <div className="row scenario-bar" style={{ flexWrap: "wrap", gap: 6, padding: "4px 6px", border: "1px solid var(--shadow, #808080)", boxShadow: "var(--raised)" }}>
+                  <button className="btn" onClick={() => { setActiveScenario(null); setAddScen(null); }}>← {t("Back to the plan")}</button>
+                  <b>{t("Scenario:")}</b>
+                  <select className="field" value={scen.id} onChange={(e) => { setActiveScenario(e.target.value || null); setAddScen(null); }} style={{ minWidth: 160 }}>
+                    {scn.list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  </select>
                   {scen.list
-                    ? <button className="btn" onClick={() => setStep(STEP_AT("data"))} title={t("Add or remove buildings on the map in Step 1")}>{t("Edit its list (Step 1)…")}</button>
+                    ? <button className="btn" onClick={() => { setBackToMeasures(true); setStep(STEP_AT("data")); }} title={t("Add or remove buildings on the map in Step 1")}>{t("Change its buildings (map)…")}</button>
                     : <button className="btn" onClick={() => setAddScen(addScen ? null : { q: "", pick: new Set() })}>{t("Add buildings…")}</button>}
-                  <button className="btn" disabled={!!cheapBusy || !scenRows.length} onClick={() => void suggestForScenario()}
-                    title={t("Fill the scenario's buildings that have no measures with the cheapest package that meets the climate goal (saved in the scenario; the plan is not changed)")}>{t("Suggest for the scenario")}</button>
-                  <button className="btn default" disabled={!mergeItems.length}
-                    onClick={() => setMergeTicks(new Set(mergeItems.filter((i) => !i.conflict && !i.overwrite).map((i) => i.key)))}>{t("Review and merge… ({n})", { n: mergeItems.length })}</button>
                   <button className="btn" onClick={async () => { const n = window.prompt(t("New name for the scenario"), scen.name); if (n) renameScenario(scen.id, n); }}>{t("Rename…")}</button>
                   <button className="btn" onClick={async () => {
                     const r = await wm.msg({ title: "Delete scenario", icon: "warning", buttons: ["Yes", "No"], text: t("Delete the scenario \"{name}\"? The plan is not changed.", { name: scen.name }) });
                     if (r === "Yes") deleteScenario(scen.id);
-                  }}>{t("Delete")}</button>
-                  <button className="btn" onClick={() => { setActiveScenario(null); setAddScen(null); }}>{t("Close (back to the plan)")}</button>
-                </>}
-                <span className="small muted grow" style={{ whiteSpace: "normal" }}>
-                  {scen
-                    ? t("Click a building: its plan design (left) and scenario design (right) open below, both editable. Compare, then keep the plan's or take the scenario's. Steps 3–5 only see the plan.", { name: scen.name })
-                    : t("You are editing the plan. A scenario lets you try something else next to it - other measures, more buildings - and merge what you like back into the plan.")}
-                </span>
-              </div>
+                  }}>{t("Delete…")}</button>
+                  <span className="small muted grow" style={{ whiteSpace: "normal" }}>{t("Plan on the left, scenario on the right - both editable. Steps 3–5 use the plan, and compare it with the scenario.")}</span>
+                  <button className="btn default" disabled={!mergeItems.length}
+                    onClick={() => setMergeTicks(new Set(mergeItems.filter((i) => !i.conflict && !i.overwrite).map((i) => i.key)))}>{t("Combine with the plan → ({n})", { n: mergeItems.length })}</button>
+                </div>
+              )}
               {scen && addScen && (() => {
                 const q = addScen.q.trim().toLowerCase();
-                const cand = ranked.map(({ r }) => r).filter((r) => !flagged.has(r.id) && !scenAdded.includes(r.id)
+                const cand = rows.filter((r) => !planIds.has(r.id) && !scenAdded.includes(r.id)
                   && (!q || `${r.b.addrs ?? r.b.addr ?? ""} ${r.b.area ?? ""}`.toLowerCase().includes(q)));
                 return (
                   <fieldset className="group" style={{ marginTop: 0 }}>
@@ -1537,157 +1644,16 @@ export default function Wizard({ win }: { win?: Win }) {
                   </fieldset>
                 );
               })()}
-              {scen && mergeTicks && (() => {
-                const mName = (code?: string) => { const m = code ? MEASURE_BY_CODE.get(code) : undefined; return m ? m.label : t("not renovated"); };
-                const toggle = (k: string, on: boolean) => { const n = new Set(mergeTicks); if (on) n.add(k); else n.delete(k); setMergeTicks(n); };
-                const PART_LABEL: Record<MeasureComponent, string> = { Walls: "Walls", Windows: "Windows", Roof: "Roof", Floor: "Ground floor" };
-                const conflicts = mergeItems.filter((i) => i.conflict).length;
-                return (
-                  <div className="modal-shade">
-                    <div className="window active" role="dialog" aria-label={t("Review and merge")}
-                      style={{ left: "50%", top: "48%", transform: "translate(-50%,-50%)", width: "min(900px, 94vw)", maxHeight: "86vh", minHeight: 0, display: "flex", flexDirection: "column" }}>
-                      <div className="title-bar"><span className="title">{t("Review and merge \"{name}\" into the plan", { name: scen.name })}</span>
-                        <div className="title-btns"><button className="title-btn close" aria-label={t("Close")} onClick={() => setMergeTicks(null)}>×</button></div>
-                      </div>
-                      <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 6, minHeight: 0 }}>
-                        <div>{t("Tick what should go into the plan. Unticked changes stay in the scenario. After the merge the robustness step, the staged plan and the report use the new plan.")}</div>
-                        {conflicts > 0 && <div style={{ color: "#a00000" }}>{t("{n} parts were changed in the plan after the scenario changed them (marked \"plan changed\"). They are not ticked: tick them to replace the plan's newer choice.", { n: conflicts })}</div>}
-                        <div className="sunken-panel" style={{ padding: 0, overflow: "auto", minHeight: 0, flex: 1 }}>
-                          <table className="list sheet">
-                            <thead><tr><th /><th>{t("Building")}</th><th>{t("Part")}</th><th>{t("Plan now")}</th><th>{t("Scenario")}</th><th /></tr></thead>
-                            <tbody>
-                              {mergeItems.map((i) => {
-                                const blocked = !i.added && scenAdded.includes(i.rowId) && !mergeTicks.has(`+${i.rowId}`);
-                                return (
-                                  <tr key={i.key} style={blocked ? { color: "#808080" } : undefined}>
-                                    <td><input type="checkbox" disabled={blocked} checked={mergeTicks.has(i.key) && !blocked} onChange={(e) => toggle(i.key, e.target.checked)} /></td>
-                                    <td>{i.addr}</td>
-                                    {i.added
-                                      ? <td colSpan={3}><b>{t("Add the building to the plan (flagged)")}</b></td>
-                                      : <>
-                                          <td>{t(PART_LABEL[i.part!])}</td>
-                                          <td>{scenAdded.includes(i.rowId) ? <span className="muted">–</span> : mName(i.from)}</td>
-                                          <td><b>{mName(i.to)}</b></td>
-                                        </>}
-                                    <td className="small" style={{ whiteSpace: "normal" }}>
-                                      {i.conflict && <span style={{ color: "#a00000" }} title={t("When the scenario changed this part the plan had: {m}", { m: mName(i.baseWas) })}>{t("plan changed")}</span>}
-                                      {i.overwrite && <span style={{ color: "#a00000" }} title={t("Merging replaces the plan's measure for this part")}>{t("replaces the plan's")}</span>}
-                                      {blocked && t("add the building first")}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                        <div className="row" style={{ gap: 6 }}>
-                          <button className="btn" onClick={() => setMergeTicks(new Set(mergeItems.map((i) => i.key)))}>{t("Tick all")}</button>
-                          <button className="btn" onClick={() => setMergeTicks(new Set())}>{t("Untick all")}</button>
-                          <span className="grow" />
-                          <button className="btn default" disabled={!mergeTicks.size} onClick={() => doMerge(mergeTicks)}>{t("Merge {n} into the plan", { n: mergeTicks.size })}</button>
-                          <button className="btn" onClick={() => setMergeTicks(null)}>{t("Cancel")}</button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-              {newScen && (
-                <fieldset className="group" style={{ marginTop: 0 }}>
-                  <legend>{t("New scenario")}</legend>
-                  <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                    <label>{t("Name:")} <input className="field" value={newScen.name} onChange={(e) => setNewScen({ ...newScen, name: e.target.value })} style={{ width: 200 }} /></label>
-                    {scen && <label title={t("Start from the open scenario's changes instead of the plan")}><input type="checkbox" checked={newScen.copy} onChange={(e) => setNewScen({ ...newScen, copy: e.target.checked })} /> {t("Copy \"{name}\"", { name: scen.name })}</label>}
-                    <span className="grow" />
-                    <button className="btn default" disabled={!newScen.name.trim()} onClick={() => {
-                      const s2 = createScenario(newScen.name, null, newScen.copy ? scen : null);
-                      setActiveScenario(s2.id); setNewScen(null);
-                    }}>{t("Create")}</button>
-                    <button className="btn" onClick={() => setNewScen(null)}>{t("Cancel")}</button>
-                  </div>
-                  <div className="small muted">{t("A scenario starts as a copy of the plan and stores only what you change; everything else follows the plan. Use it for a hand-made alternative - other measures, more buildings - and compare it with the plan, which the optimiser fills.")}</div>
-                </fieldset>
-              )}
-              {/* ── suggestions: by default the cheapest package meeting the climate goal; the
-                   multi-goal optimiser as the extra. Never saved by itself. ── */}
-              <fieldset className="group" style={{ marginTop: 0 }}>
-                <legend>{t("Suggest packages")}</legend>
-                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                  <span>{t("The package with the lowest")}</span>
-                  <select className="field" value={cheapBy} onChange={(e) => setCheapBy(e.target.value as Objective)}>
-                    <option value="lcc">{t("life-cycle cost")}</option>
-                    <option value="invest">{t("investment today")}</option>
-                  </select>
-                  <span title={t("Only packages whose primary energy is at least {m} kWh/m² below the goal: the quick estimate can come out a little lower than the full energy model.", { m: GOAL_MARGIN })}>
-                    {t("that meets the climate goal (−{c} % primary energy from today), for", { c: ASSUMPTIONS.cityCutPct.value })}</span>
-                  <select className="field" value={cheapWhich} onChange={(e) => setCheapWhich(e.target.value as "scope" | "one")}>
-                    <option value="scope">{t("all {n} flagged buildings", { n: measureRows.length })}</option>
-                    <option value="one" disabled={!designId}>{t("only the building open in the designer")}</option>
-                  </select>
-                  <button className="btn default" disabled={!!cheapBusy || !measureRows.length}
-                    onClick={() => void suggestCheapest(cheapWhich === "one" && designId && measureRows.some((r) => r.id === designId) ? [designId] : scopeIds(null))}>{t("Suggest")}</button>
-                  {cheapBusy && <span className="small">{t("Searching {d} / {n}…", { d: cheapBusy.done + 1, n: cheapBusy.total })}</span>}
+              {Object.keys(proposals).length > 0 && (
+                <div className="row notice-bar" style={{ flexWrap: "wrap" }}>
+                  <PixelIcon name="warning" size={16} />
+                  <b>{t(Object.keys(proposals).length === 1 ? "1 suggested package is not saved yet" : "{n} suggested packages are not saved yet", { n: Object.keys(proposals).length })}</b>
+                  <span className="small">{t("They are marked ◇ in the table and open in the designer.")}{scen && <> {t("They go into the plan (left), so you can compare them with the scenario.")}</>}</span>
                   <span className="grow" />
-                  <button className={`btn${optOpen ? " pressed" : ""}`} disabled={!measureRows.length} onClick={() => setOptOpen(!optOpen)}
-                    title={t("Weigh more goals at once - embodied carbon, carbon from energy use, primary energy, disruption - and compare the best trade-offs")}>
-                    {optOpen ? t("Back to the design") : t("More goals (optimiser)…")}</button>
+                  <button className="btn default" onClick={() => { applyPackages(proposals); setProposals({}); }}>{t("Save all in the plan")}</button>
+                  <button className="btn" onClick={() => setProposals({})}>{t("Drop them")}</button>
                 </div>
-                <div className="row small" style={{ flexWrap: "wrap", gap: 6, marginTop: 2 }}>
-                  <span className="muted" style={{ whiteSpace: "normal", flex: "1 1 360px" }}>{t("Suggestions open in the designer marked ◇; nothing is saved until you press the save button or save them all.")}{scen && <b> {t("They always go into the plan (left), so you can compare them with the scenario.")}</b>}</span>
-                  {Object.keys(proposals).length > 0 && <>
-                    <b style={{ color: "#8a5a00" }}>{t("Suggestions not saved: {n}", { n: Object.keys(proposals).length })}</b>
-                    <button className="btn" onClick={() => { applyPackages(proposals); setProposals({}); }}>{t("Save all suggestions in the plan")}</button>
-                    <button className="btn" onClick={() => setProposals({})}>{t("Drop all suggestions")}</button>
-                  </>}
-                </div>
-              </fieldset>
-              {(() => {
-                /* Temporary housing panel (2026-12-17): the plan's buildings, and a scenario's own ones */
-                const tRows = [...measureRows, ...(scen?.list ? scenRows.filter((r) => !planIds.has(r.id)) : [])];
-                const num = (v: string) => (v.trim() === "" ? null : Math.max(0, Number(v) || 0));
-                const setRow = (id: string, patch: { households?: number | null; months?: number | null }) =>
-                  saveTemp({ ...temp, byRow: { ...temp.byRow, [id]: { ...temp.byRow[id], ...patch } } });
-                const total = measureTable.reduce((a, m) => a + m.temp, 0);
-                return (
-                  <fieldset className="group" style={{ marginTop: 0 }}>
-                    <legend>
-                      <button className={`btn mini${tempOpen ? " pressed" : ""}`} onClick={() => setTempOpen(!tempOpen)}>{tempOpen ? "▼" : "►"}</button>{" "}
-                      {t("Temporary housing")} <span className="small">({t("plan")}: {sekShort(total)})</span>
-                    </legend>
-                    {tempOpen && <>
-                      <div className="row small" style={{ flexWrap: "wrap", gap: 8 }}>
-                        <label>{t("Rent for temporary housing, SEK per household and month:")} <input className="field" type="number" style={{ width: 90 }}
-                          value={temp.rentPerMonth ?? ""} onChange={(e) => saveTemp({ ...temp, rentPerMonth: num(e.target.value) })} /></label>
-                        <label>{t("Moving out and back, SEK per household:")} <input className="field" type="number" style={{ width: 90 }}
-                          value={temp.movingPerHousehold ?? ""} onChange={(e) => saveTemp({ ...temp, movingPerHousehold: num(e.target.value) })} /></label>
-                        <span className="muted" style={{ flex: "1 1 260px", whiteSpace: "normal" }}>{t("Cost = households × (months × rent + moving). Added to the building's investment, its life-cycle cost and the staged plan, and shown in the report. Counted only for buildings with measures.")}</span>
-                      </div>
-                      <div className="sunken-panel" style={{ padding: 0, maxHeight: 180, overflow: "auto", marginTop: 4 }}>
-                        <table className="list sheet">
-                          <thead><tr><th>{t("Building")}</th><th className="num">{t("Households moved")}</th><th className="num">{t("Months")}</th><th className="num">{t("Cost")}</th></tr></thead>
-                          <tbody>
-                            {tRows.length ? tRows.map((r) => {
-                              const x = temp.byRow[r.id], c = tempOf(r.id).cost;
-                              const est = r.b.atemp ? Math.round(r.b.atemp / 70) : null;
-                              return (
-                                <tr key={r.id}>
-                                  <td>{r.b.addr}{scen?.list && !planIds.has(r.id) && <span className="small muted"> ({t("scenario")})</span>}</td>
-                                  <td className="num"><input className="field" type="number" style={{ width: 70 }} value={x?.households ?? ""}
-                                    placeholder={est ? `≈ ${est}` : ""} title={est ? t("About {n} apartments (heated area ÷ 70 m²) - type the real number", { n: est }) : undefined}
-                                    onChange={(e) => setRow(r.id, { households: num(e.target.value) })} /></td>
-                                  <td className="num"><input className="field" type="number" style={{ width: 60 }} value={x?.months ?? ""}
-                                    onChange={(e) => setRow(r.id, { months: num(e.target.value) })} /></td>
-                                  <td className="num">{c > 0 ? sekShort(c) : <span className="muted">–</span>}</td>
-                                </tr>
-                              );
-                            }) : <tr><td colSpan={4} className="muted">{t("Press Rank in Step 1 and flag the buildings to plan measures for them.")}</td></tr>}
-                          </tbody>
-                        </table>
-                      </div>
-                    </>}
-                  </fieldset>
-                );
-              })()}
+              )}
               {measureBusy && <div className="small">{t("Energy model: calculating the effect of the measures…")}</div>}
               {scen && scenTable ? (() => {
                 const planBy = new Map(measureTable.map((m) => [m.r.id, m]));
@@ -1753,7 +1719,7 @@ export default function Wizard({ win }: { win?: Win }) {
                           <table className="list sheet">
                             <thead>
                               <tr><th colSpan={7} style={{ textAlign: "center" }}>{which === "plan"
-                                ? t("PLAN - {n} flagged buildings", { n: measureTable.length })
+                                ? t("PLAN - {n} buildings", { n: measureTable.length })
                                 : <b>{t("SCENARIO \"{name}\" - {n} buildings", { name: scen.name, n: scenTable.length })}</b>}</th></tr>
                               <tr><th>{t("Building")}</th>{MEASURE_COMPONENTS.map((c) => <th key={c}>{t(PART_LABEL[c])}</th>)}
                                 <th className="num">{t("Investment")}</th><th className="num">{t("Cut")}</th></tr>
@@ -1769,7 +1735,7 @@ export default function Wizard({ win }: { win?: Win }) {
                                   {cells(x, choose, false, false, x.r.id === sel)}
                                 </tr>
                               )) : <tr><td colSpan={7} className="muted" style={{ whiteSpace: "normal", padding: 8 }}>{which === "plan"
-                                ? t("The plan has no flagged buildings. Choose Main plan in Step 1, press Rank and flag the buildings to plan measures for.")
+                                ? t("The plan's list is empty. Choose Main plan in Step 1 and add buildings on the map.")
                                 : t("The scenario's list is empty. Add buildings on the map in Step 1.")}</td></tr>}
                             </tbody>
                           </table>
@@ -1778,9 +1744,9 @@ export default function Wizard({ win }: { win?: Win }) {
                           {!sel ? <div className="hint grow">{which === "plan" ? t("No plan building to design.") : t("No scenario building to design.")}</div>
                             : !models.has(sel) ? <div className="hint grow">{t("Waiting for the energy model of this building (EPSM RC) - it gives today's U-values and areas.")}</div>
                             : which === "plan"
-                              ? <DesignerBody key={`plan|${sel}|${JSON.stringify(init)}|${JSON.stringify(proposals[sel] ?? null)}`} rowId={sel} initial={init} embedded no3d
+                              ? <DesignerBody key={`plan|${sel}|${JSON.stringify(init)}|${JSON.stringify(proposals[sel] ?? null)}`} rowId={sel} initial={init} embedded no3d extra={tempLine(sel)} top={optLine("plan", sel)}
                                   proposal={proposals[sel] ? partsOf(proposals[sel]!) : undefined} onProposalEnd={() => dropProposal(sel)} />
-                              : <DesignerBody key={`${scen.id}|${sel}|${JSON.stringify(init)}`} rowId={sel} initial={init} embedded no3d scenarioName={scen.name}
+                              : <DesignerBody key={`${scen.id}|${sel}|${JSON.stringify(init)}`} rowId={sel} initial={init} embedded no3d scenarioName={scen.name} extra={planIds.has(sel) ? undefined : tempLine(sel)} top={optLine("scen", sel)}
                                   others={scenRows.map((y) => ({ id: y.id, addr: y.b.addr ?? y.id,
                                     chosen: Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, scenChosen(y.id, c)])) }))} />}
                         </div>
@@ -1896,11 +1862,11 @@ export default function Wizard({ win }: { win?: Win }) {
                               <div style={{ flex: "1 1 0", minWidth: 0, display: "flex" }}>
                                 {isAdded
                                   ? <div className="hint grow">{t("This building is not in the plan yet - it comes in with the scenario. Design it on the right; \"Take the scenario's design\" adds it to the plan.")}</div>
-                                  : <DesignerBody key={`plan|${selId}|${JSON.stringify(planInit)}|${JSON.stringify(proposals[selId] ?? null)}`} rowId={selId} initial={planInit} embedded no3d
+                                  : <DesignerBody key={`plan|${selId}|${JSON.stringify(planInit)}|${JSON.stringify(proposals[selId] ?? null)}`} rowId={selId} initial={planInit} embedded no3d extra={tempLine(selId)} top={optLine("plan", selId)}
                                       proposal={proposals[selId] ? partsOf(proposals[selId]!) : undefined} onProposalEnd={() => dropProposal(selId)} />}
                               </div>
                               <div style={{ flex: "1 1 0", minWidth: 0, display: "flex" }}>
-                                <DesignerBody key={`${scen.id}|${selId}|${JSON.stringify(initial)}`} rowId={selId} initial={initial} embedded no3d scenarioName={scen.name}
+                                <DesignerBody key={`${scen.id}|${selId}|${JSON.stringify(initial)}`} rowId={selId} initial={initial} embedded no3d scenarioName={scen.name} extra={planIds.has(selId) ? undefined : tempLine(selId)} top={optLine("scen", selId)}
                                   others={scenRows.map((x) => ({ id: x.id, addr: x.b.addr ?? x.id,
                                     chosen: Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, scenChosen(x.id, c)])) }))} />
                               </div>
@@ -1960,7 +1926,7 @@ export default function Wizard({ win }: { win?: Win }) {
                               })()}
                             </tr>
                           ))}
-                          {!measureTable.length && <tr><td colSpan={3} className="muted" style={{ padding: 8, whiteSpace: "normal" }}>{t("Press Rank in Step 1 and flag the buildings to plan measures for them.")}</td></tr>}
+                          {!measureTable.length && <tr><td colSpan={3} className="muted" style={{ padding: 8, whiteSpace: "normal" }}>{t("The plan's list is empty. Add buildings on the map in Step 1.")}</td></tr>}
                         </tbody>
                       </table>
                     </div>
@@ -1973,7 +1939,7 @@ export default function Wizard({ win }: { win?: Win }) {
                         }}
                         onClose={() => setOptOpen(false)} />
                     ) : sel && (models.has(sel.r.id)
-                      ? <DesignerBody key={`${sel.r.id}|${JSON.stringify(initial)}|${JSON.stringify(proposals[sel.r.id] ?? null)}`} rowId={sel.r.id} initial={initial} embedded
+                      ? <DesignerBody key={`${sel.r.id}|${JSON.stringify(initial)}|${JSON.stringify(proposals[sel.r.id] ?? null)}`} rowId={sel.r.id} initial={initial} embedded extra={tempLine(sel.r.id)} top={optLine("plan", sel.r.id)}
                           proposal={proposals[sel.r.id] ? partsOf(proposals[sel.r.id]!) : undefined} onProposalEnd={() => dropProposal(sel.r.id)}
                           others={measureRows.map((x) => ({ id: x.id, addr: x.b.addr ?? x.id,
                             chosen: Object.fromEntries([...MEASURE_COMPONENTS, "Heating" as const].map((c) => [c, chosen(x.id, c)])) }))} />
@@ -2001,7 +1967,7 @@ export default function Wizard({ win }: { win?: Win }) {
             <>
               <fieldset className="group grow" style={{ marginTop: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
                 <legend>{t("Which plan holds up if energy prices change and the climate gets warmer? (minimax regret)")}</legend>
-                <div className="small">{t("Each plan is applied to all flagged buildings. Net benefit = energy bills saved over {n} years minus investment, replacements and upkeep (present value), in each future: three district-heating price futures in three climates. A warmer climate means less heating, so every measure saves less. Regret = how much worse a plan is than the best plan for that future; minimax regret picks the plan whose worst regret is smallest. Only plans where every building meets the climate goal can be picked; the others are greyed out. Doing nothing is shown for reference only.", { n: ASSUMPTIONS.studyPeriodYr.value })}</div>
+                <div className="small">{t("Your plan and each scenario are tested against the same futures; the standard packages below them are for reference. Net benefit = energy bills saved over {n} years minus investment, replacements and upkeep (present value), in each future: three district-heating price futures in three climates. A warmer climate means less heating, so every measure saves less. Regret = how much worse a plan is than the best plan for that future; minimax regret picks the plan whose worst regret is smallest. Only plans where every building meets the climate goal can be picked; the others are greyed out. Doing nothing is shown for reference only.", { n: ASSUMPTIONS.studyPeriodYr.value })}</div>
                 <div className="row" style={{ margin: "4px 0", flexWrap: "wrap" }}>
                   <button className="btn mini" style={{ padding: "0 6px" }} aria-expanded={showAdvanced} onClick={() => setShowAdvanced((v) => !v)}>
                     {showAdvanced ? "▾" : "▸"} {t("Advanced settings")}</button>
@@ -2013,8 +1979,8 @@ export default function Wizard({ win }: { win?: Win }) {
                   </>}
                   {optBusy && <span className="small">{t("Optimising {d} / {n}…", { d: optBusy.done + 1, n: optBusy.total })}</span>}
                 </div>
-                {!measureRows.length ? <div className="muted">{t("Press Rank in Step 1 and flag the buildings to plan measures for them.")}</div>
-                  : !decision ? <div className="muted">{t("Waiting for the energy model results of the flagged buildings…")}</div> : (
+                {!measureRows.length ? <div className="muted">{t("The plan's list is empty. Add buildings on the map in Step 1.")}</div>
+                  : !decision ? <div className="muted">{t("Waiting for the energy model results of the buildings on the list…")}</div> : (
                   <div className="sunken-panel grow" style={{ padding: 0, minHeight: 0 }}>
                     <table className="list sheet wrap-head">
                       <thead>
@@ -2028,12 +1994,14 @@ export default function Wizard({ win }: { win?: Win }) {
                         <tr>{FUTURES.map((f, k) => <th key={f.key} className="num" style={k % PRICE_SCENARIOS.length === 0 ? { borderLeft: "2px solid #808080" } : undefined}>{t(f.price.label)}</th>)}</tr>
                       </thead>
                       <tbody>
-                        {decision.rows.map((r) => {
+                        {[...decision.rows].sort((a, b) => rankOf(a) - rankOf(b)).map((r, i, all) => {
                           const strat = strategies.find((s) => s.id === r.id);
+                          const firstRef = rankOf(r) === 2 && (i === 0 || rankOf(all[i - 1]!) < 2);
                           const tags = [decision.picks.minimaxRegret === r.id && t("★ minimax regret"), showAdvanced && decision.picks.hurwicz === r.id && t("best Hurwicz"),
                             decision.picks.mostRobust === r.id && t("smallest range")].filter(Boolean).join(" · ");
-                          return (
-                            <tr key={r.id} style={decision.picks.minimaxRegret === r.id ? { background: "#fff6c8" } : r.isBaseline || !r.eligible ? { color: "#808080" } : undefined}>
+                          return (<Fragment key={r.id}>
+                            {firstRef && <tr><td colSpan={99} className="small" style={{ background: "#e8e8e8", fontWeight: "bold" }}>{t("For reference: standard packages on the plan's buildings")}</td></tr>}
+                            <tr style={decision.picks.minimaxRegret === r.id ? { background: "#fff6c8" } : r.isBaseline || !r.eligible ? { color: "#808080" } : undefined}>
                               <td style={{ whiteSpace: "normal", minWidth: 160, maxWidth: 230 }}>{t(r.label)}{tags && <div className="small" style={{ color: "#00505a" }}>{tags}</div>}
                                 {!r.isBaseline && !r.eligible && <div className="small">{t("Not every building meets the climate goal - not picked")}</div>}</td>
                               <td className="num">{sekShort(r.invest)}</td>
@@ -2042,16 +2010,18 @@ export default function Wizard({ win }: { win?: Win }) {
                               {r.benefits.map((b, k) => <td key={k} className="num" title={sekShort(b)} style={{ color: b <= -5e4 ? "#a00000" : undefined, ...(k % PRICE_SCENARIOS.length === 0 ? { borderLeft: "2px solid #808080" } : {}) }}>{b <= -5e4 ? "−" : ""}{fmtN(Math.abs(b) / 1e6, 1)}</td>)}
                               <td className="num"><b>{r.isBaseline || !r.eligible ? "–" : sekShort(r.maxRegret)}</b></td>
                               {showAdvanced && <td className="num">{r.isBaseline ? "–" : sekShort(r.hurwicz)}</td>}
-                              <td>{!r.isBaseline && r.id !== "yours" && strat?.byRow &&
+                              <td>{strat?.isScenario
+                                ? <button className="btn mini" onClick={() => { setActiveScenario(r.id.slice(5)); setStep(STEP_AT("measures")); }} title={t("Open the scenario next to the plan in Measures and pick what to combine")}>{t("Combine…")}</button>
+                                : !r.isBaseline && r.id !== "yours" && strat?.byRow &&
                                 <button className="btn mini" onClick={() => applyPackages(strat.byRow!)} title={t("Make this plan your plan in the Measures step")}>{t("Use plan")}</button>}</td>
                             </tr>
-                          );
+                          </Fragment>);
                         })}
                       </tbody>
                     </table>
                   </div>
                 )}
-                {decision && !decision.picks.minimaxRegret && <div style={{ color: "#a00000" }}>{t("No plan meets the climate goal on every flagged building, so none is picked. Use the Measures step to reach the goal first.")}</div>}
+                {decision && !decision.picks.minimaxRegret && <div style={{ color: "#a00000" }}>{t("No plan meets the climate goal on every building on the list, so none is picked. Use the Measures step to reach the goal first.")}</div>}
                 <div className="small muted">{t("All plans here use the degree-day estimate anchored on each building's energy-model result, so they compare like with like. Price futures: today's prices ×0.5, ×1, and ×2 on the district-heating price.")} {t("Climate futures: heating demand −3 % at +1.5 °C and −7 % at +2 °C global warming.")} {CLIMATE_SOURCE}.</div>
               </fieldset>
             </>
@@ -2069,13 +2039,12 @@ export default function Wizard({ win }: { win?: Win }) {
                   <label>{t("Budget (SEK, whole period)")} <input className="field" type="number" min={0} step={1000000} style={{ width: 120 }} value={stage.budget}
                     onChange={(e) => updateStage({ budget: Math.max(0, Number(e.target.value) || 0) })} /></label>
                   <span className="small muted">= {sekShort(stage.budget)} · {sekShort(stage.budget / Math.max(1, stage.years))}/{t("yr")}</span>
-                  <label title={t("Price put on each tonne of CO₂e saved or embodied; 0 = carbon not priced. Sweden's CO₂ tax is about 1,250 SEK/t.")}>{t("CO₂ price (SEK/t)")} <input className="field" type="number" min={0} step={100} style={{ width: 70 }} value={stage.carbonPriceSekT}
-                    onChange={(e) => updateStage({ carbonPriceSekT: Math.max(0, Number(e.target.value) || 0) })} /></label>
-                  <label title={t("Real growth of construction prices per year (above inflation)")}>{t("Cost growth (%/yr)")} <input className="field" type="number" step={0.5} style={{ width: 52 }} value={stage.costGrowthPct}
-                    onChange={(e) => updateStage({ costGrowthPct: Number(e.target.value) || 0 })} /></label>
+                  <span>{t("Price on carbon {c} SEK/t · cost growth {g} %/yr", { c: fmtN(stage.carbonPriceSekT), g: fmtN(stage.costGrowthPct, 1) })}</span>
+                  <button className="btn mini" onClick={() => setAssOpen(true)}>{t("Assumptions…")}</button>
                   <label title={t("Contractor capacity / tenant disruption: at most this many buildings under works in one year; empty = no limit")}>{t("Max buildings per year")} <input className="field" type="number" min={1} style={{ width: 48 }} value={stage.maxBuildingsPerYear ?? ""}
                     onChange={(e) => updateStage({ maxBuildingsPerYear: e.target.value ? Math.max(1, Number(e.target.value)) : null })} /></label>
                   <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={stage.urgentFirst} onChange={(e) => updateStage({ urgentFirst: e.target.checked })} />{t("Parts past their service life first")}</label>
+                  <label className="row" style={{ gap: 4 }} title={t("Buildings marked Priority in Step 1 are scheduled first; you can still move any measure to another year")}><input type="checkbox" checked={stage.priorityFirst !== false} onChange={(e) => updateStage({ priorityFirst: e.target.checked })} />{t("Priority buildings first")}</label>
                 </div>
                 <div className="small muted" style={{ marginTop: 4 }}>
                   {t("The measures are the ones in your plan (Measures step). Rules: the budget is released evenly over the years and unspent money carries over; windows with or after the walls. The optimiser first fits as much of the plan as the budget allows, then picks the timing that saves the most money over {n} years (plus CO₂ at your CO₂ price).", { n: ASSUMPTIONS.studyPeriodYr.value })}
@@ -2112,7 +2081,7 @@ export default function Wizard({ win }: { win?: Win }) {
                 </table>
                 <div className="small muted">{t("Milestones come first: the optimiser times the measures so that each ticked milestone is reached by its year as far as the budget allows, then fits the rest of the plan. Hover a milestone for its source. A milestone after the last plan year counts everything in the plan.")}</div>
               </fieldset>
-              {!stageBuildings.length ? <div className="muted">{t("Plan measures for the flagged buildings in the Measures step first.")}</div> : (
+              {!stageBuildings.length ? <div className="muted">{t("Plan measures for the buildings in the Measures step first.")}</div> : (
                 <>
                   <div className="row" style={{ flexWrap: "wrap", gap: 16 }}>
                     <span>{t("Your plan")}: <b>{stageBuildings.reduce((s, b) => s + b.items.length, 0)}</b> {t("measures")} · <b>{sekShort(planCost)}</b></span>
