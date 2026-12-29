@@ -52,12 +52,14 @@ export default function MeasuresDesigner({ win }: { win: Win }) {
 /** Another building the saved design can be copied to, with what it has now (part → code). */
 export interface CopyTarget { id: string; addr: string; chosen: Partial<Record<string, string>> }
 
-export function DesignerBody({ rowId, initial: initialProp, embedded = false, others, proposal, onProposalEnd, scenarioName, no3d = false, extra, top }: {
+export function DesignerBody({ rowId, initial: initialProp, embedded = false, others, proposal, onProposalEnd, scenarioName, no3d = false, extra, top, noHeader = false }: {
   rowId: string; initial?: Partial<Record<string, string>>; embedded?: boolean;
   /** Shown under the building's design summary - the Wizard's temporary-housing line (2026-12-29). */
   extra?: ReactNode;
   /** Above the part tabs - the Wizard's Optimise line (2026-12-29, user). */
   top?: ReactNode;
+  /** The Wizard shows its own "Editing: …" line above (2026-12-29). */
+  noHeader?: boolean;
   /** "Copy to other buildings…" (2026-12-14): the buildings the saved design can be copied to. */
   others?: CopyTarget[];
   /** The optimiser's package (part → code, "" = keep; Heating), shown as an UNSAVED design (2026-12-14). */
@@ -245,8 +247,8 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
       setTouched(new Set());
       onProposalEnd?.();
       setStatus({ ok: true, text: scenarioName
-        ? t("Saved in scenario \"{name}\" for {a}. The plan is unchanged.", { name: scenarioName, a: r.b.addr ?? r.id })
-        : t("Saved in the plan for {a}.", { a: r.b.addr ?? r.id }) });
+        ? t("Saved in \"{name}\" for {a}. Option A is unchanged.", { name: scenarioName, a: r.b.addr ?? r.id })
+        : t("Saved in Option A for {a}.", { a: r.b.addr ?? r.id }) });
     } catch (e) {
       setStatus({ ok: false, text: t("Could not save: {e}", { e: String((e as Error).message ?? e) }) });
     } finally { setBusy(false); }
@@ -299,11 +301,11 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
     <div className={embedded ? undefined : "window-body"} style={{ display: "flex", flexDirection: "row", gap: 6, overflow: "hidden", ...(embedded ? { flex: 1, minHeight: 0, minWidth: 0 } : {}) }}>
       {/* ── left: the building in 3D ── */}
       {!no3d && <div className="col" style={{ flex: "1.15 1 0", minWidth: 320, gap: 4 }}>
-        {embedded && (
+        {embedded && !noHeader && (
           <div style={{ padding: "3px 6px", border: "2px solid #000", background: scenarioName ? "#fff" : "var(--face)", fontWeight: "bold" }}>
             {scenarioName
-              ? t("You are designing in scenario \"{name}\". Saving changes the scenario only - the plan stays as it is.", { name: scenarioName })
-              : t("You are designing in the plan. Saving changes the plan.")}
+              ? t("You are designing in \"{name}\". Saving changes the option only - Option A stays as it is.", { name: scenarioName })
+              : t("You are designing in Option A. Saving changes Option A.")}
           </div>
         )}
         <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
@@ -326,9 +328,9 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
 
       {/* ── right: the renovation part by part ── */}
       <div className="col" style={{ flex: "1 1 0", minWidth: no3d ? 0 : 470, gap: 0, minHeight: 0 }}>
-        {no3d && (
+        {no3d && !noHeader && (
           <div style={{ padding: "3px 6px", marginBottom: 4, border: "2px solid #000", background: scenarioName ? "#fff" : "var(--face)", fontWeight: "bold" }}>
-            {scenarioName ? t("SCENARIO \"{name}\" - saving changes this scenario only", { name: scenarioName }) : t("PLAN - saving changes the plan")}
+            {scenarioName ? t("\"{name}\" - saving changes this option only", { name: scenarioName }) : t("OPTION A - saving changes Option A")}
           </div>
         )}
         {top}
@@ -451,7 +453,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
             </>}
             {extra}
             <div className="row" style={{ marginTop: 6, flexWrap: "wrap" }}>
-              <button className="btn default" disabled={busy || (!anything && !unsaved)} onClick={() => void use()}>{busy ? t("Saving…") : scenarioName ? t("Save in \"{name}\"", { name: scenarioName }) : embedded ? t("Save in the plan") : t("Use for this building")}</button>
+              <button className="btn default" disabled={busy || (!anything && !unsaved)} onClick={() => void use()}>{busy ? t("Saving…") : scenarioName ? t("Save in \"{name}\"", { name: scenarioName }) : embedded ? t("Save in Option A") : t("Use for this building")}</button>
               <button className="btn" disabled={!unsaved} onClick={reset}>{proposal ? t("Drop the suggestion") : t("Undo changes")}</button>
               {others && others.length > 1 && (
                 <button className={`btn${copyOpen ? " pressed" : ""}`} disabled={!canCopy && !copyOpen}

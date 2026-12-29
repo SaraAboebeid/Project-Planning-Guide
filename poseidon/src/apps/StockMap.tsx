@@ -304,8 +304,8 @@ export default function StockMap({ embedded = false }: { embedded?: boolean }) {
   const scenList = useScenarios().active;
   const editing = scenList?.list ? (
     <span className="small" style={{ fontWeight: "bold", padding: "1px 6px", border: "1px solid #000", background: "#ffffe1" }}
-      title={t("Clicks and drawn areas add buildings to this scenario's own list; the plan's list is not changed")}>
-      {t("Editing the list of scenario \"{name}\"", { name: scenList.name })}
+      title={t("Clicks and drawn areas add buildings to this option's own list; Option A's list is not changed")}>
+      {t("Editing the list of \"{name}\"", { name: scenList.name })}
     </span>
   ) : null;
   const drawBtns = <>

@@ -120,24 +120,24 @@ export function reportHtml(title: string, c: ReportContent): string {
       <td class="n">${num(m.petBefore)} → <b style="color:${m.meetsGoal ? "#1b7a3a" : "#a00000"}">${num(m.petAfter)} (−${num(Math.max(0, m.cutPct ?? 0))} %)</b></td>` : ""}</tr>`).join("");
   const pass = (ok: boolean | null, s: string) => ok == null ? s : `<span style="color:${ok ? "#1b7a3a" : "#a00000"}">${s}</span>`;
   const signed = (v: number, f: (x: number) => string) => (v > 0 ? "+" : v < 0 ? "−" : "±") + f(Math.abs(v));
-  const scenarios = c.scenarios?.length ? `<h2>${esc(t("Scenarios not merged into the plan"))} (${c.scenarios.length})</h2>
-<div class="muted">${esc(t("Alternatives made in the Measures step. Everything else in this report (climate goal, price scenarios, staged plan) uses the plan; the scenarios are shown so they can be compared with it."))}</div>
+  const scenarios = c.scenarios?.length ? `<h2>${esc(t("Options not merged into Option A"))} (${c.scenarios.length})</h2>
+<div class="muted">${esc(t("Alternatives made in the Measures step. Everything else in this report (climate goal, price scenarios, staged plan) uses Option A; the options are shown so they can be compared with it."))}</div>
 ${c.scenarios.map((s) => {
     const row = (label: string, x: ReportScenarioTotals, cls = "") => `<tr${cls}><td>${label}</td><td class="n">${x.n}</td><td class="n">${sek(x.cost)}</td><td class="n">${sek(x.annualSavingSEK)}</td>
       <td class="n">${sek(x.lccSavingSEK)}</td><td class="n">−${num(Math.max(0, x.cutPct), 1)} %</td><td class="n">${x.meetGoal} / ${x.n}</td></tr>`;
     const d = { cost: s.scen.cost - s.plan.cost, bill: s.scen.annualSavingSEK - s.plan.annualSavingSEK, lcc: s.scen.lccSavingSEK - s.plan.lccSavingSEK,
       cut: s.scen.cutPct - s.plan.cutPct, meet: s.scen.meetGoal - s.plan.meetGoal };
-    const bld = s.buildings.map((b) => `<tr><td>${esc(b.address)}${b.added ? ` <span class="muted">(${esc(t("added in the scenario"))})</span>` : ""}</td>
+    const bld = s.buildings.map((b) => `<tr><td>${esc(b.address)}${b.added ? ` <span class="muted">(${esc(t("added in the option"))})</span>` : ""}</td>
       <td>${b.changes.map((ch) => `${esc(t(ch.part))}: ${esc(ch.plan)}`).join("<br>") || "–"}</td>
       <td>${b.changes.map((ch) => `${esc(t(ch.part))}: <b>${esc(ch.scenario)}</b>`).join("<br>") || "–"}</td>
       <td class="n">${b.planCost == null ? "–" : sek(b.planCost)} → ${sek(b.scenCost)}</td>
       <td class="n">${b.planCutPct == null ? "–" : pass(b.planMeets, `−${num(Math.max(0, b.planCutPct))} %`)} → ${b.scenCutPct == null ? "–" : pass(b.scenMeets, `−${num(Math.max(0, b.scenCutPct))} %`)}</td></tr>`).join("");
-    return `<h3 style="font-size:13px;margin:12px 0 4px">${esc(t("Scenario"))} "${esc(s.name)}"${s.mergedAt ? ` <span class="muted">(${esc(t("partly merged {d}; what is left", { d: new Date(s.mergedAt).toLocaleDateString(locale()) }))})</span>` : ""}</h3>
+    return `<h3 style="font-size:13px;margin:12px 0 4px">${esc(t("Option"))} "${esc(s.name)}"${s.mergedAt ? ` <span class="muted">(${esc(t("partly merged {d}; what is left", { d: new Date(s.mergedAt).toLocaleDateString(locale()) }))})</span>` : ""}</h3>
 <table><thead><tr><th></th><th>${esc(t("Buildings"))}</th><th>${esc(t("Investment"))}</th><th>${esc(t("Saving per year"))}</th><th>${esc(t("Life-cycle saving ({n} yr)", { n: c.studyPeriodYr ?? 50 }))}</th><th>${esc(t("Primary energy cut"))}</th><th>${esc(t("Meet the climate goal"))}</th></tr></thead>
-<tbody>${row(esc(t("Plan")), s.plan)}${row(`${esc(t("Scenario"))} "${esc(s.name)}"`, s.scen)}
+<tbody>${row(esc(t("Option A")), s.plan)}${row(esc(s.name), s.scen)}
 <tr class="totals"><td>${esc(t("Difference"))}</td><td class="n"></td><td class="n">${signed(d.cost, sek)}</td><td class="n">${signed(d.bill, sek)}</td><td class="n">${signed(d.lcc, sek)}</td>
 <td class="n">${signed(d.cut, (x) => num(x, 1))} ${esc(t("points"))}</td><td class="n">${signed(d.meet, (x) => num(x))}</td></tr></tbody></table>
-<table style="margin-top:4px"><thead><tr><th>${esc(t("Building"))}</th><th>${esc(t("Plan"))}</th><th>${esc(t("Scenario"))}</th><th>${esc(t("Investment"))}</th><th>${esc(t("Primary energy cut"))}</th></tr></thead>
+<table style="margin-top:4px"><thead><tr><th>${esc(t("Building"))}</th><th>${esc(t("Option A"))}</th><th>${esc(t("Option"))}</th><th>${esc(t("Investment"))}</th><th>${esc(t("Primary energy cut"))}</th></tr></thead>
 <tbody>${bld}</tbody></table>
 ${s.estimate ? `<div class="muted">${esc(t("The energy model had not finished for the changed buildings; their figures are the quick estimate."))}</div>` : ""}`;
   }).join("")}` : "";
@@ -156,9 +156,9 @@ ${s.estimate ? `<div class="muted">${esc(t("The energy model had not finished fo
 <h3 style="font-size:13px;margin:10px 0 4px">${esc(t("Per building"))}</h3>
 <table>${matHead(false)}<tbody>${mat.byBuilding.map((b) => `<tr class="totals"><td colspan="8">${esc(b.address)}</td></tr>${b.items.map((m) => matRow(m, false)).join("")}`).join("")}</tbody></table>` : "";
   const dec = c.decision;
-  const decision = dec ? `<h2>${esc(t("Which plan holds up if energy prices change?"))}</h2>
-<div class="muted">${esc(t("Net benefit over {n} years (energy bills saved minus investment, replacements and upkeep, present value) in each price and climate future. Regret = how much worse than the best plan for that future. Minimax regret picks the plan whose worst regret is smallest.", { n: c.studyPeriodYr ?? 50 }))}</div>
-<table><thead><tr><th>${esc(t("Plan"))}</th><th>${esc(t("Investment"))}</th><th>${esc(t("Life-cycle carbon (t CO₂e)"))}</th><th>${esc(t("Meets climate goal"))}</th>
+  const decision = dec ? `<h2>${esc(t("Which option holds up if energy prices change?"))}</h2>
+<div class="muted">${esc(t("Net benefit over {n} years (energy bills saved minus investment, replacements and upkeep, present value) in each price and climate future. Regret = how much worse than the best option for that future. Minimax regret picks the option whose worst regret is smallest.", { n: c.studyPeriodYr ?? 50 }))}</div>
+<table><thead><tr><th>${esc(t("Option"))}</th><th>${esc(t("Investment"))}</th><th>${esc(t("Life-cycle carbon (t CO₂e)"))}</th><th>${esc(t("Meets climate goal"))}</th>
 ${dec.scenarios.map((s) => `<th>${esc(t(s))}</th>`).join("")}<th>${esc(t("Max regret"))}</th><th>Hurwicz (α ${num(dec.alpha, 1)})</th></tr></thead>
 <tbody>${dec.rows.map((r) => `<tr${dec.picks.minimaxRegret === r.label ? ' class="flag"' : ""}><td>${dec.picks.minimaxRegret === r.label ? "★ " : ""}${esc(t(r.label))}</td>
 <td class="n">${sek(r.invest)}</td><td class="n">${num(r.carbonT)}</td><td class="n">${r.meet} / ${r.n}</td>
@@ -223,10 +223,10 @@ ${c.staged.scenario ? (() => {
     const r = (label: string, x: ReportStageSum, cls = "") => `<tr${cls}><td>${label}</td><td class="n">${x.buildings}</td><td class="n">${x.measures}</td><td class="n">${sek(x.cost)}</td>
       <td class="n">${pass(x.fitted >= x.measures, `${x.fitted} / ${x.measures}`)} (${sek(x.fittedCost)})</td><td class="n">−${num(x.cutPct, 1)} %</td>
       <td class="n">${x.milestones ? pass(x.milestonesMet >= x.milestones, `${x.milestonesMet} / ${x.milestones}`) : "–"}</td></tr>`;
-    return `<div style="margin-top:6px"><b>${esc(t("Compared with scenario"))} "${esc(s.name)}"</b> <span class="muted">(${esc(t("same optimiser, budget, years and milestones; not merged into the plan"))})</span></div>
+    return `<div style="margin-top:6px"><b>${esc(t("Compared with option"))} "${esc(s.name)}"</b> <span class="muted">(${esc(t("same optimiser, budget, years and milestones; not merged into Option A"))})</span></div>
 <table><thead><tr><th></th><th>${esc(t("Buildings"))}</th><th>${esc(t("Measures"))}</th><th>${esc(t("Investment"))}</th><th>${esc(t("Fits in the budget"))}</th><th>${esc(t("Primary energy cut by {y}", { y: end }))}</th><th>${esc(t("Milestones met"))}</th></tr></thead>
-<tbody>${r(esc(t("Plan")), s.plan)}${r(`${esc(t("Scenario"))} "${esc(s.name)}"`, s.scen, ' class="totals"')}</tbody></table>
-${s.unscheduled.length ? `<div style="color:#a00000">${esc(t("Does not fit in the scenario:"))} ${esc(s.unscheduled.join(" · "))}</div>` : ""}`;
+<tbody>${r(esc(t("Option A")), s.plan)}${r(esc(s.name), s.scen, ' class="totals"')}</tbody></table>
+${s.unscheduled.length ? `<div style="color:#a00000">${esc(t("Does not fit in the option:"))} ${esc(s.unscheduled.join(" · "))}</div>` : ""}`;
   })() : ""}
 <table><thead><tr><th>${esc(t("Year"))}</th><th>${esc(t("Spend"))}</th><th>${esc(t("Spent so far / budget released"))}</th><th>${esc(t("Measures done this year"))}</th>
 <th>${esc(t("Energy bills per year"))}</th><th>${esc(t("CO₂ per year (t)"))}</th><th>${esc(t("Buildings meeting the climate goal"))}</th></tr></thead>

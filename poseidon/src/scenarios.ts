@@ -56,6 +56,11 @@ export function subscribeScenarios(f: () => void) { listeners.add(f); return () 
 export async function loadScenarios(): Promise<void> {
   const v = await getSetting<Scenario[]>(KEY).catch(() => null);
   list = Array.isArray(v) ? v : [];
+  // "Scenario 1, 2…" became "Option B, C…" (Option A = the plan, 2026-12-29, user).
+  if (list.some((s) => /^Scenario \d+$/.test(s.name))) {
+    for (const s of list) if (/^Scenario \d+$/.test(s.name)) s.name = nextOptionName(list.map((x) => x.name));
+    void putSetting(KEY, list).catch(() => {});
+  }
   loaded = true;
   if (active && !list.some((s) => s.id === active)) setActiveScenario(null);
   emit();
@@ -63,6 +68,14 @@ export async function loadScenarios(): Promise<void> {
 const save = () => { void putSetting(KEY, list).catch(() => {}); emit(); };
 
 export const scenarios = () => list;
+/** The next free "Option B", "Option C"… (Option A is the plan). Names are stored as shown, in the language in use. */
+export function nextOptionName(taken: string[], t: (s: string, v?: Record<string, string | number>) => string = (s, v) => s.replace("{l}", String(v?.l))): string {
+  for (let i = 1; i < 26; i++) {
+    const l = String.fromCharCode(65 + i), n = t("Option {l}", { l });
+    if (!taken.includes(n) && !taken.includes(`Option ${l}`) && !taken.includes(`Alternativ ${l}`)) return n;
+  }
+  return t("Option {l}", { l: taken.length + 1 });
+}
 export const activeScenario = (): Scenario | null => (active ? list.find((s) => s.id === active) ?? null : null);
 export function setActiveScenario(id: string | null) {
   active = id;
