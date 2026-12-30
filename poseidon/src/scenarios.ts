@@ -56,11 +56,19 @@ export function subscribeScenarios(f: () => void) { listeners.add(f); return () 
 export async function loadScenarios(): Promise<void> {
   const v = await getSetting<Scenario[]>(KEY).catch(() => null);
   list = Array.isArray(v) ? v : [];
-  // "Scenario 1, 2…" became "Option B, C…" (Option A = the plan, 2026-12-29, user).
+  // "Scenario 1, 2…" → "Option B, C…" (2026-12-29) → "Branch A, B…" (Main = the plan, 2026-12-30, user).
+  const renamed = (n: string): string | null => {
+    const m = /^(Option|Alternativ) ([B-Z])$/.exec(n);
+    if (m) return `${m[1] === "Option" ? "Branch" : "Gren"} ${String.fromCharCode(m[2].charCodeAt(0) - 1)}`;
+    return null;
+  };
+  let changed = false;
+  for (const s of list) { const n = renamed(s.name); if (n && !list.some((x) => x.name === n)) { s.name = n; changed = true; } }
   if (list.some((s) => /^Scenario \d+$/.test(s.name))) {
     for (const s of list) if (/^Scenario \d+$/.test(s.name)) s.name = nextOptionName(list.map((x) => x.name));
-    void putSetting(KEY, list).catch(() => {});
+    changed = true;
   }
+  if (changed) void putSetting(KEY, list).catch(() => {});
   loaded = true;
   if (active && !list.some((s) => s.id === active)) setActiveScenario(null);
   emit();
@@ -68,13 +76,13 @@ export async function loadScenarios(): Promise<void> {
 const save = () => { void putSetting(KEY, list).catch(() => {}); emit(); };
 
 export const scenarios = () => list;
-/** The next free "Option B", "Option C"… (Option A is the plan). Names are stored as shown, in the language in use. */
+/** The next free "Branch A", "Branch B"… (Main is the plan). Names are stored as shown, in the language in use. */
 export function nextOptionName(taken: string[], t: (s: string, v?: Record<string, string | number>) => string = (s, v) => s.replace("{l}", String(v?.l))): string {
-  for (let i = 1; i < 26; i++) {
-    const l = String.fromCharCode(65 + i), n = t("Option {l}", { l });
-    if (!taken.includes(n) && !taken.includes(`Option ${l}`) && !taken.includes(`Alternativ ${l}`)) return n;
+  for (let i = 0; i < 26; i++) {
+    const l = String.fromCharCode(65 + i), n = t("Branch {l}", { l });
+    if (!taken.includes(n) && !taken.includes(`Branch ${l}`) && !taken.includes(`Gren ${l}`)) return n;
   }
-  return t("Option {l}", { l: taken.length + 1 });
+  return t("Branch {l}", { l: taken.length + 1 });
 }
 export const activeScenario = (): Scenario | null => (active ? list.find((s) => s.id === active) ?? null : null);
 export function setActiveScenario(id: string | null) {

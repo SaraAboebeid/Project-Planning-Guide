@@ -11,6 +11,8 @@
    "Use for this building" saves the parts as measures (designer/designStore.ts) and writes them
    into the Wizard's choices for this building, so the Measures table, the energy model run, the
    optimiser's comparison, the staged plan and the report all use them. */
+import { PvTab } from "./PvTab";
+import { PV_KEY, centreOf, pvCode, pvOf, pvResult, seriesFor, usePvVersion, type PvSpec } from "../pv";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { PixelIcon } from "../icons/PixelIcon";
 import type { Win } from "../desktop/wm";
@@ -20,7 +22,7 @@ import { getSetting } from "../stockStore";
 import { MEASURE_BY_CODE, type Measure, type MeasureComponent } from "../catalogue";
 import { useCatalogueVersion } from "../catalogueStore";
 import { price as hvacPrice, useHvacVersion } from "../hvacStore";
-import { ASSUMPTIONS, BASE_SYSTEM, HEATING_SYSTEMS, baselineEval, buildingModel, climateCheck, ddHeat, evaluate, type Prices } from "../analysis";
+import { ASSUMPTIONS, BASE_SYSTEM, CARBON, DEFAULT_PRICES, HEATING_SYSTEMS, baselineEval, buildingModel, climateCheck, ddHeat, evaluate, type Prices } from "../analysis";
 import { BBR_RENOVATION_U } from "../planner/serviceLifeSE";
 import {
   referenceOption, registerInfo, registerLabourRate, registerProducts, registerWindows, windowMeasure,
@@ -32,9 +34,10 @@ import { applyDesign, applyDesigns, type Choices } from "../designer/designStore
 import AssemblyEditor from "../designer/AssemblyEditor";
 import BuildingBim3D, { type BimBuilding, type BimPart } from "../designer/BuildingBim3D";
 
-type StepId = LayerPart | "Windows" | "Heating";
-const STEPS: StepId[] = ["Walls", "Roof", "Floor", "Windows"];   // no Heating tab: district heating only (2026-12-15)
-const STEP_LABEL: Record<StepId, string> = { Walls: "Walls", Roof: "Roof", Floor: "Ground floor", Windows: "Windows", Heating: "Heating" };
+type StepId = LayerPart | "Windows" | "Heating" | "PV";
+// no Heating tab: district heating only (2026-12-15); solar panels on the roof (2026-12-30, user)
+const STEPS: StepId[] = ["Walls", "Roof", "Floor", "Windows", "PV"];
+const STEP_LABEL: Record<StepId, string> = { Walls: "Walls", Roof: "Roof", Floor: "Ground floor", Windows: "Windows", Heating: "Heating", PV: "Solar panels" };
 const EXISTING_LABEL: Record<LayerPart, string> = { Walls: "Existing wall", Roof: "Existing roof / attic floor", Floor: "Existing ground floor" };
 /* 3D colours: a part with a measure / without. */
 const MEASURE_COL: Record<BimPart, [string, string]> = {
@@ -42,7 +45,7 @@ const MEASURE_COL: Record<BimPart, [string, string]> = {
 };
 
 interface WinPick { family: string; module: string }
-interface Draft { layers: Record<LayerPart, LayerSpec[]>; window: WinPick | null; heating: string }
+interface Draft { layers: Record<LayerPart, LayerSpec[]>; window: WinPick | null; heating: string; pv: PvSpec | null }
 
 export default function MeasuresDesigner({ win }: { win: Win }) {
   return <DesignerBody rowId={String(win.props?.rowId ?? "")} initial={win.props?.initial as Partial<Record<string, string>> | undefined} />;
@@ -102,6 +105,9 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
   /** The Wizard's choice for each part as a draft (layers, a window family + module). */
   /* What the design starts from: the optimiser's proposal when there is one, else the saved choices. */
   const basis = proposal ?? saved;
+  // the optimiser's proposals do not cover solar panels: keep the saved ones
+  const savedPv = proposal && proposal[PV_KEY] !== undefined ? proposal[PV_KEY] : saved?.[PV_KEY];
+  usePvVersion();   // re-render when a PVGIS result arrives
   const fromChoices = useMemo((): (Draft & { notes: string[] }) | null => {
     if (!basis || !reg.loaded) return null;
     const saved = basis;
@@ -118,13 +124,13 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
     const wc = saved.Windows ? MEASURE_BY_CODE.get(saved.Windows) : undefined;
     if (wc?.window) window = { family: wc.window.family, module: wc.window.module };
     else if (wc) notes.push(t("Windows: the Wizard's choice \"{m}\" is not from the Wikells register.", { m: wc.label }));
-    return { layers, window, heating: saved.Heating || BASE_SYSTEM, notes };
+    return { layers, window, heating: saved.Heating || BASE_SYSTEM, pv: pvOf(savedPv), notes };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [basis, reg.loaded, products]);
+  }, [basis, savedPv, reg.loaded, products]);
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [touched, setTouched] = useState<Set<StepId>>(new Set());
-  useEffect(() => { if (fromChoices && !draft) setDraft({ layers: fromChoices.layers, window: fromChoices.window, heating: fromChoices.heating }); }, [fromChoices, draft]);
+  useEffect(() => { if (fromChoices && !draft) setDraft({ layers: fromChoices.layers, window: fromChoices.window, heating: fromChoices.heating, pv: fromChoices.pv }); }, [fromChoices, draft]);
   const [step, setStep] = useState<StepId>("Walls");
   const [status, setStatus] = useState<{ text: string; ok: boolean } | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
@@ -221,21 +227,27 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
   const base = baselineEval(bm, prices);
   const evalSys = (id: string) => evaluate(bm, { envelope: {}, heating: id }, prices, heatAfter);
   const ev = evalSys(draft.heating);
-  const invest = invEnv + ev.investHeating;
+  const invest = invEnv + ev.investHeating;   // + solar panels below, once their size is known
   /** A part the proposal changes compared with what is saved (shown as unsaved). */
-  const proposed = (s: StepId) => !!proposal && (s === "Heating"
+  const proposed = (s: StepId) => !!proposal && s !== "PV" && (s === "Heating"
     ? (proposal.Heating || BASE_SYSTEM) !== (saved?.Heating || BASE_SYSTEM)
     : (proposal[s] || "") !== (saved?.[s] || ""));
   const changed = (s: StepId) => touched.has(s) || proposed(s);
   const unsaved = touched.size > 0 || !!proposal;
   /** Has the design anything in it (a part with a measure, or a new heating system)? */
-  const anything = (["Walls", "Roof", "Floor", "Windows"] as MeasureComponent[]).some((c) => partMeasures[c]) || draft.heating !== BASE_SYSTEM;
+  const anything = (["Walls", "Roof", "Floor", "Windows"] as MeasureComponent[]).some((c) => partMeasures[c]) || draft.heating !== BASE_SYSTEM || !!draft.pv;
+  /* ── solar panels: the system's figures once PVGIS has answered ── */
+  const centre = centreOf(outlines[0]?.poly);
+  const pvEntry = draft.pv && centre ? seriesFor(centre.lat, centre.lon, draft.pv) : undefined;
+  const pvRes = draft.pv && pvEntry?.state === "ok"
+    ? pvResult(draft.pv, bm.partArea.Roof, bm.areaM2, pvEntry.series, ASSUMPTIONS.studyPeriodYr.value, ASSUMPTIONS.discountRate.value, CARBON.electricity, prices.electricity / DEFAULT_PRICES.electricity)
+    : null;
 
   async function use() {
     if (!draft || !r) return;
     setBusy(true);
     try {
-      const parts: Record<string, string> = { Heating: draft.heating };
+      const parts: Record<string, string> = { Heating: draft.heating, [PV_KEY]: pvCode(draft.pv) };
       const made: Measure[] = [];
       for (const c of ["Walls", "Roof", "Floor", "Windows"] as MeasureComponent[]) {
         const m = partMeasures[c] ?? null;
@@ -247,19 +259,20 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
       setTouched(new Set());
       onProposalEnd?.();
       setStatus({ ok: true, text: scenarioName
-        ? t("Saved in \"{name}\" for {a}. Option A is unchanged.", { name: scenarioName, a: r.b.addr ?? r.id })
-        : t("Saved in Option A for {a}.", { a: r.b.addr ?? r.id }) });
+        ? t("Saved in \"{name}\" for {a}. Main is unchanged.", { name: scenarioName, a: r.b.addr ?? r.id })
+        : t("Saved in Main for {a}.", { a: r.b.addr ?? r.id }) });
     } catch (e) {
       setStatus({ ok: false, text: t("Could not save: {e}", { e: String((e as Error).message ?? e) }) });
     } finally { setBusy(false); }
   }
-  const reset = () => { if (proposal) { onProposalEnd?.(); return; } if (fromChoices) { setDraft({ layers: fromChoices.layers, window: fromChoices.window, heating: fromChoices.heating }); setTouched(new Set()); setStatus(null); } };
+  const reset = () => { if (proposal) { onProposalEnd?.(); return; } if (fromChoices) { setDraft({ layers: fromChoices.layers, window: fromChoices.window, heating: fromChoices.heating, pv: fromChoices.pv }); setTouched(new Set()); setStatus(null); } };
 
   /* ── copy the SAVED design to other buildings: only the parts it renovates ── */
-  const PART_NAME: Record<string, string> = { Walls: "walls", Roof: "roof", Floor: "ground floor", Windows: "windows", Heating: "heating system" };
+  const PART_NAME: Record<string, string> = { Walls: "walls", Roof: "roof", Floor: "ground floor", Windows: "windows", Heating: "heating system", PV: "solar panels" };
   const copyParts: Record<string, string> = {};
   for (const c of ["Walls", "Roof", "Floor", "Windows"]) if (saved?.[c] && MEASURE_BY_CODE.get(saved[c]!)) copyParts[c] = saved[c]!;
   if (saved?.Heating && saved.Heating !== BASE_SYSTEM) copyParts.Heating = saved.Heating;
+  if (saved?.[PV_KEY]) copyParts[PV_KEY] = saved[PV_KEY]!;   // the same roof share and settings, sized to each roof
   const canCopy = !!Object.keys(copyParts).length && !unsaved;
   const copyRows = !copyOpen ? [] : (others ?? []).filter((o) => o.id !== rowId).map((o) => {
     const orow = rows.find((x) => x.id === o.id);
@@ -267,7 +280,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
     const parts: Record<string, string> = {};
     const notes: { text: string; warn: boolean }[] = [];
     for (const [c, code] of Object.entries(copyParts)) {
-      if (c !== "Heating" && obm && (obm.u0[c as MeasureComponent] == null || obm.partArea[c as MeasureComponent] <= 0)) {
+      if (c !== "Heating" && c !== PV_KEY && obm && (obm.u0[c as MeasureComponent] == null || obm.partArea[c as MeasureComponent] <= 0)) {
         notes.push({ text: t("no {p} in the energy model - not copied", { p: t(PART_NAME[c]!) }), warn: false });
         continue;
       }
@@ -304,8 +317,8 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
         {embedded && !noHeader && (
           <div style={{ padding: "3px 6px", border: "2px solid #000", background: scenarioName ? "#fff" : "var(--face)", fontWeight: "bold" }}>
             {scenarioName
-              ? t("You are designing in \"{name}\". Saving changes the option only - Option A stays as it is.", { name: scenarioName })
-              : t("You are designing in Option A. Saving changes Option A.")}
+              ? t("You are designing in \"{name}\". Saving changes the branch only - Main stays as it is.", { name: scenarioName })
+              : t("You are designing in Main. Saving changes Main.")}
           </div>
         )}
         <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
@@ -315,7 +328,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
         <div className="sunken-panel grow" style={{ padding: 0, minHeight: 260, overflow: "hidden", position: "relative" }}>
           {bim.length ? (
             <BuildingBim3D buildings={bim}
-              picked={step === "Heating" ? null : (step as BimPart)} onPick={(p) => setStep(p)}
+              picked={step === "Heating" ? null : step === "PV" ? "Roof" : (step as BimPart)} onPick={(p) => setStep(p)}
               partLabel={{ Walls: partName("Walls"), Windows: partName("Windows"), Roof: partName("Roof"), Floor: partName("Floor") }} />
           ) : <div className="hint" style={{ margin: 8 }}>{t("No outline for this building on the map.")}</div>}
         </div>
@@ -330,7 +343,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
       <div className="col" style={{ flex: "1 1 0", minWidth: no3d ? 0 : 470, gap: 0, minHeight: 0 }}>
         {no3d && !noHeader && (
           <div style={{ padding: "3px 6px", marginBottom: 4, border: "2px solid #000", background: scenarioName ? "#fff" : "var(--face)", fontWeight: "bold" }}>
-            {scenarioName ? t("\"{name}\" - saving changes this option only", { name: scenarioName }) : t("OPTION A - saving changes Option A")}
+            {scenarioName ? t("\"{name}\" - saving changes this branch only", { name: scenarioName }) : t("MAIN - saving changes Main")}
           </div>
         )}
         {top}
@@ -407,8 +420,12 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
                   </tbody>
                 </table>
               </div>
-              <div className="small muted">{t("Prices and heating-system costs as in the Wizard (Catalogue window). * = provisional cost.")}</div>
+              <div className="small muted">{t("Prices and heating-system costs as in the Wizard (Material Bank window). * = provisional cost.")}</div>
             </div>
+          )}
+
+          {step === "PV" && (
+            <PvTab spec={draft.pv} onChange={(pv) => edit("PV", { pv })} roofM2={bm.partArea.Roof} heatedM2={bm.areaM2} centre={centre} elPrice={prices.electricity} />
           )}
 
           {/* ── the whole building with this design ── */}
@@ -441,11 +458,15 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
                     </tr>
                   );
                 })}
+                {draft.pv && <tr onClick={() => setStep("PV")} style={{ cursor: "pointer" }}><td>{t("Solar panels")}{changed("PV") ? " ●" : ""}</td>
+                  <td colSpan={2}>{pvRes ? t("{k} kWp · {m} MWh a year", { k: nf(pvRes.kwp, 1), m: nf(pvRes.productionKwh / 1000, 1) }) : t("{p} % of the roof", { p: draft.pv.roofPct })}</td>
+                  <td className="num">{nf((bm.partArea.Roof * draft.pv.roofPct) / 100)}</td><td className="num">{pvRes ? sek(pvRes.investSek) : "…"}</td></tr>}
                 {draft.heating !== BASE_SYSTEM && <tr><td>{t("Heating")}{changed("Heating") ? " ●" : ""}</td><td colSpan={3}>{t(HEATING_SYSTEMS.find((s) => s.id === draft.heating)?.name ?? draft.heating)}</td><td className="num">{ev.investHeating ? sek(ev.investHeating) : "–"}</td></tr>}
               </tbody>
             </table>
             <div className="row small" style={{ flexWrap: "wrap", gap: "2px 12px", marginTop: 4 }}>
-              <span>{t("Investment")}: <b>{sek(invest)}</b></span>
+              <span>{t("Investment")}: <b>{sek(invest + (pvRes?.investSek ?? 0))}</b>{draft.pv && !pvRes ? <span className="muted"> {t("+ solar panels (waiting for PVGIS)")}</span> : null}</span>
+              {pvRes && <span>{t("Solar electricity")}: <b>{nf(pvRes.productionKwh / 1000, 1)}</b> MWh/{t("yr")}, {t("worth")} <b>{sek(pvRes.saveSekYr)}</b>/{t("yr")}</span>}
               <span>{t("Space heating")}: {nf(bm.heat0 / 1000, 1)} → <b>≈ {nf(heatAfter / 1000, 1)}</b> MWh/{t("yr")}</span>
               <span>{t("Energy cost")}: {nf(base.opCostYr)} → <b>{nf(ev.opCostYr)}</b> SEK/{t("yr")}</span>
               <span title={t("Materials as installed, plus the heating plant including its replacements")}>{t("Embodied carbon")}: <b>{nf((co2Env + ev.embodiedHeatingKg) / 1000, 1)}</b> t CO₂e</span>
@@ -453,7 +474,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
             </>}
             {extra}
             <div className="row" style={{ marginTop: 6, flexWrap: "wrap" }}>
-              <button className="btn default" disabled={busy || (!anything && !unsaved)} onClick={() => void use()}>{busy ? t("Saving…") : scenarioName ? t("Save in \"{name}\"", { name: scenarioName }) : embedded ? t("Save in Option A") : t("Use for this building")}</button>
+              <button className="btn default" disabled={busy || (!anything && !unsaved)} onClick={() => void use()}>{busy ? t("Saving…") : scenarioName ? t("Save in \"{name}\"", { name: scenarioName }) : embedded ? t("Save in Main") : t("Use for this building")}</button>
               <button className="btn" disabled={!unsaved} onClick={reset}>{proposal ? t("Drop the suggestion") : t("Undo changes")}</button>
               {others && others.length > 1 && (
                 <button className={`btn${copyOpen ? " pressed" : ""}`} disabled={!canCopy && !copyOpen}

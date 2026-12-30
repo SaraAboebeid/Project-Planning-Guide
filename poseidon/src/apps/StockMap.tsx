@@ -76,7 +76,8 @@ let cartoKey: Promise<string | null> | null = null;
 const getCartoKey = () => (cartoKey ??= fetch("/api/poseidon/map-config")
   .then((r) => (r.ok ? r.json() : {})).then((j: { carto_key?: string | null }) => j.carto_key ?? null).catch(() => null));
 
-export default function StockMap({ embedded = false }: { embedded?: boolean }) {
+/** withTable: the desktop window shows the Building Table next to the map (2026-12-30, user: one icon). */
+export default function StockMap({ embedded = false, withTable = false }: { embedded?: boolean; withTable?: boolean }) {
   const wm = useWM();
   const [, t] = useLang();
   const edits = useEdits();
@@ -304,7 +305,7 @@ export default function StockMap({ embedded = false }: { embedded?: boolean }) {
   const scenList = useScenarios().active;
   const editing = scenList?.list ? (
     <span className="small" style={{ fontWeight: "bold", padding: "1px 6px", border: "1px solid #000", background: "#ffffe1" }}
-      title={t("Clicks and drawn areas add buildings to this option's own list; Option A's list is not changed")}>
+      title={t("Clicks and drawn areas add buildings to this branch's own list; Main's list is not changed")}>
       {t("Editing the list of \"{name}\"", { name: scenList.name })}
     </span>
   ) : null;
@@ -352,7 +353,7 @@ export default function StockMap({ embedded = false }: { embedded?: boolean }) {
         <button className="btn" disabled={sync !== "unsaved"} onClick={revert}>{t("Undo changes")}</button>
         <button className="btn" disabled={!data || !(edits.added.length || edits.removed.length)} onClick={() => data && exportEdits(data)}>{t("Export…")}</button>
         <button className="btn" onClick={() => openApp(wm, "viewer")} title={t("Open the Poseidon buildings in the 3D map of Gothenburg")}>{t("3D view…")}</button>
-        <button className="btn" onClick={() => openApp(wm, "stocktable")}>{t("Table…")}</button>
+        {!withTable && <button className="btn" onClick={() => openApp(wm, "stocktable")}>{t("Table…")}</button>}
         <button className="btn" onClick={() => openApp(wm, "csvimport")}>{t("Import CSV…")}</button>
         </>}
       </div>

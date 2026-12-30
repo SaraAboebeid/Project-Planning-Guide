@@ -166,7 +166,7 @@ export default function CsvImport() {
                 <span className="small"><b>{added}</b> {t("added.")}</span>
                 <button className="btn default" disabled={!data || sync !== "unsaved"}
                   onClick={() => data && saveEdits(data)}>{sync === "saved" ? t("Saved") : t("Save")}</button>
-                <button className="btn" onClick={() => openApp(wm, "stocktable")}>{t("Open table")}</button>
+                <button className="btn" onClick={() => openApp(wm, "stockmap")}>{t("Open table")}</button>
               </>
             )}
             {notFound.length > 0 && <button className="btn" onClick={downloadNotFound}>{t("Download not found…")}</button>}

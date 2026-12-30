@@ -253,7 +253,7 @@ export function climateCheck(bm: BuildingModel, e: PackageEval) {
    is linear in which steps are done — the staging problem is a linear MILP. */
 export interface StageItem {
   id: string; building: string; address: string;
-  part: MeasureComponent | "Heating";
+  part: MeasureComponent | "Heating" | "PV";
   label: string;
   cost: number;                    // SEK, today's price
   embodiedKg: number;              // per installation

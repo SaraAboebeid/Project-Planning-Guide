@@ -164,7 +164,7 @@ export function OptimiserPanel({ rows, models, prices, selId, onOpen, onProposeA
       {!busy && !goals.length && <div className="hint">{t("Tick at least one goal.")}</div>}
       {!busy && goals.length > 0 && !bm && <div className="hint">{t("Waiting for the energy model of this building (EPSM RC) - it gives today's U-values and areas.")}</div>}
       {!busy && bm && goals.length > 0 && res?.key === searchKey && !points.length && (
-        <div className="hint">{t("No package in the catalogue meets the requirements for {a}. Loosen a requirement (for example the investment limit).", { a: addr })}</div>
+        <div className="hint">{t("No package in the Material Bank meets the requirements for {a}. Loosen a requirement (for example the investment limit).", { a: addr })}</div>
       )}
       {!busy && points.length > 0 && <>
         <div className="small">
@@ -198,7 +198,7 @@ export function OptimiserPanel({ rows, models, prices, selId, onOpen, onProposeA
           </table>
         </div>
         <div className="small muted" style={{ whiteSpace: "normal" }}>
-          {t("Searches every combination of catalogue measures (keep, or one of the non-dominated options per part) over {n} years, with the quick degree-day estimate, every building on district heating; the energy model checks the design once it is saved. When embodied carbon is a goal, measures without a carbon figure are left out.", { n: ASSUMPTIONS.studyPeriodYr.value })}
+          {t("Searches every combination of Material Bank measures (keep, or one of the non-dominated options per part) over {n} years, with the quick degree-day estimate, every building on district heating; the energy model checks the design once it is saved. When embodied carbon is a goal, measures without a carbon figure are left out.", { n: ASSUMPTIONS.studyPeriodYr.value })}
         </div>
       </>}
     </div>

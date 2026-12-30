@@ -92,6 +92,29 @@ CREATE TABLE IF NOT EXISTS settings (
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+-- Projects (2026-12-30): a named piece of work, shared by everyone. Its settings live in
+-- the settings table under "p:<project id>:<key>"; one version is kept per project per day
+-- (the state before that day's first change) so a bad day can be undone.
+CREATE TABLE IF NOT EXISTS projects (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    archived   INTEGER NOT NULL DEFAULT 0
+);
+-- PVGIS hourly solar output per kWp (2026-12-30): one row per location + panel settings.
+CREATE TABLE IF NOT EXISTS pv_cache (
+    key        TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    value      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_versions (
+    project_id TEXT NOT NULL,
+    label      TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    state      TEXT NOT NULL,
+    PRIMARY KEY (project_id, label)
+);
 """
 
 
@@ -567,8 +590,168 @@ def _settings_put(key: str, value: Any) -> Any:
     if len(key) > 60 or len(json.dumps(value)) > 100_000:
         raise HTTPException(400, "bad setting")
     with _connect() as con:
+        if key.startswith("p:"):
+            pid = key.split(":", 2)[1]
+            if not con.execute("SELECT 1 FROM projects WHERE id = ?", (pid,)).fetchone():
+                raise HTTPException(404, "No such project")
+            _daily_version(con, pid)
+            con.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (_now(), pid))
         con.execute("INSERT OR REPLACE INTO settings VALUES (?,?,?)", (key, json.dumps(value), _now()))
     return value
+
+
+# ── Projects ────────────────────────────────────────────────────────────────
+# The keys a project holds. Everything else (building table, renovation history,
+# façade inspections, the Material Bank) is shared by all projects.
+PROJECT_KEYS = ("selection", "scenarios", "measures", "flagged", "wizard-scope", "designer-builds",
+                "temp-housing", "staged-settings", "assumptions", "priority-weights", "hvac-assumptions",
+                "heat-price", "el-price")
+_KEEP_VERSIONS = 40
+
+
+def _pk(pid: str, key: str) -> str:
+    return f"p:{pid}:{key}"
+
+
+def _project_state(con: sqlite3.Connection, pid: str) -> dict:
+    pre = f"p:{pid}:"
+    rows = con.execute("SELECT key, value FROM settings WHERE key LIKE ?", (pre + "%",)).fetchall()   # ids are hex
+    return {r["key"][len(pre):]: json.loads(r["value"]) for r in rows if r["key"].startswith(pre)}
+
+
+def _write_state(con: sqlite3.Connection, pid: str, state: dict) -> None:
+    con.execute("DELETE FROM settings WHERE key LIKE ?", (f"p:{pid}:%",))
+    for k, v in state.items():
+        if k in PROJECT_KEYS:
+            con.execute("INSERT OR REPLACE INTO settings VALUES (?,?,?)", (_pk(pid, k), json.dumps(v), _now()))
+
+
+def _save_version(con: sqlite3.Connection, pid: str, label: str) -> None:
+    state = _project_state(con, pid)
+    if not state:
+        return
+    con.execute("INSERT OR REPLACE INTO project_versions VALUES (?,?,?,?)", (pid, label, _now(), json.dumps(state)))
+    old = con.execute("SELECT label FROM project_versions WHERE project_id = ? ORDER BY created_at DESC LIMIT -1 OFFSET ?",
+                      (pid, _KEEP_VERSIONS)).fetchall()
+    for r in old:
+        con.execute("DELETE FROM project_versions WHERE project_id = ? AND label = ?", (pid, r["label"]))
+
+
+def _daily_version(con: sqlite3.Connection, pid: str) -> None:
+    """Before the first change of a day, keep the project as it was (label = that day)."""
+    day = _dt.datetime.now().strftime("%Y-%m-%d")
+    if not con.execute("SELECT 1 FROM project_versions WHERE project_id = ? AND label = ?", (pid, day)).fetchone():
+        _save_version(con, pid, day)
+
+
+def _summary(con: sqlite3.Connection, r: sqlite3.Row) -> dict:
+    st = _project_state(con, r["id"])
+    return {"id": r["id"], "name": r["name"], "created_at": r["created_at"], "updated_at": r["updated_at"],
+            "archived": bool(r["archived"]), "buildings": len(st.get("selection") or []),
+            "options": len(st.get("scenarios") or []), "designed": len(st.get("measures") or {})}
+
+
+def _migrate_shared(con: sqlite3.Connection) -> None:
+    """First run with projects: the work saved before projects existed becomes the first project."""
+    if con.execute("SELECT 1 FROM projects").fetchone():
+        return
+    q = ",".join("?" * len(PROJECT_KEYS))
+    rows = con.execute(f"SELECT key, value, updated_at FROM settings WHERE key IN ({q})", PROJECT_KEYS).fetchall()
+    if not rows:
+        return
+    last = _dt.date.fromisoformat(max(r["updated_at"] for r in rows)[:10])
+    name = f"Work up to {last.day} {last.strftime('%b %Y')}"
+    import uuid
+    pid = uuid.uuid4().hex[:10]
+    con.execute("INSERT INTO projects VALUES (?,?,?,?,0)", (pid, name, _now(), _now()))
+    for r in rows:
+        con.execute("INSERT OR REPLACE INTO settings VALUES (?,?,?)", (_pk(pid, r["key"]), r["value"], r["updated_at"]))
+
+
+def _projects_list() -> list:
+    with _connect() as con:
+        _migrate_shared(con)
+        rows = con.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall()
+        return [_summary(con, r) for r in rows]
+
+
+class NewProject(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    copy_from: str | None = Field(default=None, max_length=20)
+
+
+class ProjectPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    archived: bool | None = None
+
+
+class RestoreBody(BaseModel):
+    label: str = Field(min_length=1, max_length=60)
+
+
+def _project_row(con: sqlite3.Connection, pid: str) -> sqlite3.Row:
+    r = con.execute("SELECT * FROM projects WHERE id = ?", (pid,)).fetchone()
+    if not r:
+        raise HTTPException(404, "No such project")
+    return r
+
+
+def _project_create(body: NewProject) -> dict:
+    import uuid
+    pid = uuid.uuid4().hex[:10]
+    with _connect() as con:
+        state = _project_state(con, body.copy_from) if body.copy_from else {}
+        if body.copy_from:
+            _project_row(con, body.copy_from)
+        con.execute("INSERT INTO projects VALUES (?,?,?,?,0)", (pid, body.name.strip(), _now(), _now()))
+        _write_state(con, pid, state)
+        return _summary(con, _project_row(con, pid))
+
+
+def _project_patch(pid: str, body: ProjectPatch) -> dict:
+    with _connect() as con:
+        _project_row(con, pid)
+        if body.name is not None:
+            con.execute("UPDATE projects SET name = ? WHERE id = ?", (body.name.strip(), pid))
+        if body.archived is not None:
+            con.execute("UPDATE projects SET archived = ? WHERE id = ?", (int(body.archived), pid))
+        return _summary(con, _project_row(con, pid))
+
+
+def _project_delete(pid: str) -> dict:
+    with _connect() as con:
+        r = _project_row(con, pid)
+        if not r["archived"]:
+            raise HTTPException(400, "Archive the project before deleting it")
+        con.execute("DELETE FROM settings WHERE key LIKE ?", (f"p:{pid}:%",))
+        con.execute("DELETE FROM project_versions WHERE project_id = ?", (pid,))
+        con.execute("DELETE FROM projects WHERE id = ?", (pid,))
+    return {"deleted": pid}
+
+
+def _project_versions(pid: str) -> list:
+    with _connect() as con:
+        _project_row(con, pid)
+        rows = con.execute("SELECT label, created_at, state FROM project_versions WHERE project_id = ? ORDER BY created_at DESC", (pid,)).fetchall()
+    out = []
+    for r in rows:
+        st = json.loads(r["state"])
+        out.append({"label": r["label"], "created_at": r["created_at"], "buildings": len(st.get("selection") or []),
+                    "options": len(st.get("scenarios") or []), "designed": len(st.get("measures") or {})})
+    return out
+
+
+def _project_restore(pid: str, body: RestoreBody) -> dict:
+    with _connect() as con:
+        _project_row(con, pid)
+        v = con.execute("SELECT state FROM project_versions WHERE project_id = ? AND label = ?", (pid, body.label)).fetchone()
+        if not v:
+            raise HTTPException(404, "No such version")
+        # the state being replaced is kept too, so a restore can be undone
+        _save_version(con, pid, "before restore " + _dt.datetime.now().strftime("%Y-%m-%d %H:%M"))
+        _write_state(con, pid, json.loads(v["state"]))
+        con.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (_now(), pid))
+        return _summary(con, _project_row(con, pid))
 
 
 class AnyValue(BaseModel):
@@ -587,7 +770,8 @@ def _reports_list() -> list:
     for r in rows:
         c = json.loads(r["content"])
         out.append({"id": r["id"], "title": r["title"], "created_at": r["created_at"],
-                    "buildings": len(c.get("ranking") or []), "measures": len(c.get("measures") or [])})
+                    "buildings": len(c.get("ranking") or []), "measures": len(c.get("measures") or []),
+                    "project": c.get("project")})
     return out
 
 
@@ -614,6 +798,89 @@ def _report_delete(rid: str) -> dict:
     with _connect() as con:
         con.execute("DELETE FROM reports WHERE id = ?", (rid,))
     return {"deleted": rid}
+
+
+# ── Solar panels: PVGIS hourly output (2026-12-30) ─────────────────────────────
+# PVGIS v5.3 seriescalc (EU Joint Research Centre), 1 kWp, every hour of 2019–2023, averaged to one
+# typical year of 8,760 hours (29 Feb dropped). The Wizard scales it to the system size and matches it
+# with the building's own electricity use hour by hour. Cached for good: the same roof setting is
+# fetched once.
+PV_YEARS = (2019, 2023)
+
+
+class PvRequest(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    angle: float = Field(default=30, ge=0, le=90)        # tilt from horizontal
+    aspect: float = Field(default=0, ge=-180, le=180)    # 0 = south, -90 = east, 90 = west (PVGIS)
+    optimal: bool = False                                 # let PVGIS pick tilt and orientation
+    loss: float = Field(default=14, ge=0, le=60)          # system losses, %
+    tech: str = Field(default="crystSi", pattern="^(crystSi|CIS|CdTe|Unknown)$")
+    mounting: str = Field(default="building", pattern="^(free|building)$")
+    raddb: str = Field(default="PVGIS-SARAH3", pattern="^(PVGIS-SARAH3|PVGIS-ERA5)$")
+    horizon: bool = True
+
+
+def _pv_key(q: PvRequest) -> str:
+    return json.dumps([round(q.lat, 3), round(q.lon, 3), round(q.angle), round(q.aspect), q.optimal, round(q.loss, 1),
+                       q.tech, q.mounting, q.raddb, q.horizon, PV_YEARS])
+
+
+def _pv_cached(key: str) -> dict | None:
+    with _connect() as con:
+        r = con.execute("SELECT value FROM pv_cache WHERE key = ?", (key,)).fetchone()
+    return json.loads(r["value"]) if r else None
+
+
+def _pv_store(key: str, value: dict) -> None:
+    with _connect() as con:
+        con.execute("INSERT OR REPLACE INTO pv_cache VALUES (?,?,?)", (key, _now(), json.dumps(value)))
+
+
+async def _pv_series(q: PvRequest) -> dict:
+    key = _pv_key(q)
+    hit = await run_in_threadpool(_pv_cached, key)
+    if hit:
+        return hit
+    import httpx
+    params = {"lat": round(q.lat, 3), "lon": round(q.lon, 3), "pvcalculation": 1, "peakpower": 1, "loss": q.loss,
+              "pvtechchoice": q.tech, "mountingplace": q.mounting, "raddatabase": q.raddb, "usehorizon": int(q.horizon),
+              "startyear": PV_YEARS[0], "endyear": PV_YEARS[1], "outputformat": "json"}
+    if q.optimal:
+        params["optimalangles"] = 1
+    else:
+        params.update(angle=q.angle, aspect=q.aspect)
+    try:
+        async with httpx.AsyncClient(timeout=90) as client:
+            r = await client.get("https://re.jrc.ec.europa.eu/api/v5_3/seriescalc", params=params)
+    except httpx.HTTPError:
+        raise HTTPException(503, "pvgis_unavailable")
+    if r.status_code in (301, 302, 303, 307) or r.status_code >= 500:
+        raise HTTPException(503, "pvgis_unavailable")      # the JRC's maintenance page answers with a redirect
+    if not r.is_success:
+        try:
+            msg = r.json().get("message")
+        except ValueError:
+            msg = None
+        raise HTTPException(400, f"PVGIS: {msg or r.status_code}")
+    j = r.json()
+    hours: dict[str, list[float]] = {}
+    for h in j["outputs"]["hourly"]:
+        mmdd_hh = h["time"][4:8] + h["time"][9:11]          # "20190101:0010" -> "010100"
+        if mmdd_hh.startswith("0229"):
+            continue
+        hours.setdefault(mmdd_hh, []).append(float(h.get("P") or 0.0) / 1000.0)   # W per kWp -> kWh in that hour
+    order = sorted(hours)
+    hourly = [round(sum(v) / len(v), 4) for v in (hours[k] for k in order)]
+    monthly = [0.0] * 12
+    for k, v in zip(order, hourly):
+        monthly[int(k[:2]) - 1] += v
+    fixed = (j.get("inputs", {}).get("mounting_system", {}) or {}).get("fixed", {}) or {}
+    out = {"hourly": hourly, "yearly": round(sum(hourly), 1), "monthly": [round(m, 1) for m in monthly],
+           "angle": (fixed.get("slope") or {}).get("value", q.angle), "aspect": (fixed.get("azimuth") or {}).get("value", q.aspect),
+           "raddb": q.raddb, "years": f"{PV_YEARS[0]}–{PV_YEARS[1]}", "fetched_at": _now()}
+    await run_in_threadpool(_pv_store, key, out)
+    return out
 
 
 router = APIRouter(prefix="/api/poseidon")
@@ -682,6 +949,41 @@ async def create_report(body: NewReport):
 @router.delete("/reports/{rid}")
 async def delete_report(rid: str):
     return await run_in_threadpool(_report_delete, rid)
+
+
+@router.post("/pv-series")
+async def pv_series(q: PvRequest):
+    return await _pv_series(q)
+
+
+@router.get("/projects")
+async def list_projects():
+    return await run_in_threadpool(_projects_list)
+
+
+@router.post("/projects")
+async def create_project(body: NewProject):
+    return await run_in_threadpool(_project_create, body)
+
+
+@router.patch("/projects/{pid}")
+async def patch_project(pid: str, body: ProjectPatch):
+    return await run_in_threadpool(_project_patch, pid, body)
+
+
+@router.delete("/projects/{pid}")
+async def delete_project(pid: str):
+    return await run_in_threadpool(_project_delete, pid)
+
+
+@router.get("/projects/{pid}/versions")
+async def project_versions(pid: str):
+    return await run_in_threadpool(_project_versions, pid)
+
+
+@router.post("/projects/{pid}/restore")
+async def restore_project(pid: str, body: RestoreBody):
+    return await run_in_threadpool(_project_restore, pid, body)
 
 
 @router.get("/settings/{key}")

@@ -157,8 +157,8 @@ const SV: Record<string, string> = {
   "Only real U-values count — from the energy certificate or a renovation you recorded with its U-value — never national default values. A poor U-value alone never makes a part 'needed': it is a chance to save energy, not damage.":
     "Bara verkliga U-värden räknas – från energideklarationen eller en renovering du registrerat med U-värde – aldrig nationella standardvärden. Ett dåligt U-värde ensamt gör aldrig en del 'behövs': det är en möjlighet att spara energi, inte en skada.",
   "What the verdict is used for": "Vad bedömningen används till",
-  "Measures step: each building starts with the cheapest package (life-cycle cost over the study period) that meets the climate goal (every building stays on district heating). If no package reaches the goal, parts marked 'needed' or 'worth considering' get the cheapest option that meets the building regulations. You, the designer or the optimiser can change any of them.":
-    "Åtgärdssteget: varje byggnad börjar med det billigaste paketet (livscykelkostnad över kalkylperioden) som klarar klimatmålet (alla byggnader behåller fjärrvärme). Om inget paket når målet får delar markerade 'behövs' eller 'värt att överväga' det billigaste alternativet som klarar byggreglerna. Du, ritverktyget eller optimeraren kan ändra vilken som helst av dem.",
+  "Measures step: each building starts with the cheapest package (life-cycle cost over the study period) that meets the climate goal (every building stays on district heating). If no package reaches the goal, parts marked 'needed' or 'worth considering' get the cheapest branch that meets the building regulations. You, the designer or the optimiser can change any of them.":
+    "Åtgärdssteget: varje byggnad börjar med det billigaste paketet (livscykelkostnad över kalkylperioden) som klarar klimatmålet (alla byggnader behåller fjärrvärme). Om inget paket når målet får delar markerade 'behövs' eller 'värt att överväga' det billigaste grenen som klarar byggreglerna. Du, ritverktyget eller optimeraren kan ändra vilken som helst av dem.",
   "Staged plan: 'needed' parts are done first when 'Parts past their service life first' is ticked.": "Etappvis plan: delar som 'behövs' görs först när 'Delar som passerat sin livslängd först' är ikryssat.",
   "The building ranking (which buildings first) is separate: it uses energy need, façade condition and building characteristics with your weights.":
     "Rangordningen av byggnader (vilka byggnader först) är separat: den använder energibehov, fasadskick och byggnadens egenskaper med dina vikter.",
@@ -258,10 +258,10 @@ const SV: Record<string, string> = {
   "Heat saved": "Sparad värme",
   // Staged plan
   "Staged plan": "Etappvis plan",
-  "Option A as a whole": "Alternativ A som helhet",
+  "Main as a whole": "Huvudspåret som helhet",
   "{ok} of {n} buildings meet it by {y}": "{ok} av {n} byggnader når det till {y}",
   "−{p} % by {y} (goal −{g} %)": "−{p} % till {y} (mål −{g} %)",
-  "Option A cannot reach it for: {b}": "Alternativ A kan inte nå det för: {b}",
+  "Main cannot reach it for: {b}": "Huvudspåret kan inte nå det för: {b}",
   "Timing shown: optimised for {s}. Most robust to energy prices (minimax regret): optimised for {r}.": "Visad tidsordning: optimerad för {s}. Mest robust mot energipriser (minimax regret): optimerad för {r}.",
   "Climate milestones": "Klimatdelmål",
   "off": "av",
@@ -271,20 +271,20 @@ const SV: Record<string, string> = {
     "Delmålen går först: optimeraren lägger åtgärderna så att varje ikryssat delmål nås till sitt år så långt budgeten räcker, och får sedan in resten av planen. Håll över ett delmål för källan. Ett delmål efter planens sista år räknar med allt i planen.",
   "Already done (kept fixed)": "Redan gjort (låst)",
   "Which timing holds up if energy prices change? (minimax regret)": "Vilken tidsordning håller om energipriserna ändras? (minimax regret)",
-  "Option": "Alternativ",
+  "Branch": "Gren",
   "Value if prices turn out": "Värde om priserna blir",
   "minimax regret": "minimax regret",
   "shown": "visas",
-  "Show this option": "Visa detta alternativ",
+  "Show this branch": "Visa den här grenen",
   "The same measures and milestones, timed for each price future. Value = present value over {n} years of what remains to be done (bills saved minus investment and upkeep). Regret = how much less a timing gives than the best timing for the future that actually happens.":
     "Samma åtgärder och delmål, tidsordnade för varje prisframtid. Värde = nuvärde över {n} år av det som återstår (sparade energikostnader minus investering och underhåll). Ånger = hur mycket mindre en tidsordning ger än den bästa för den framtid som faktiskt inträffar.",
   "Gothenburg 2030: every building's primary energy ≤ {v} kWh/m²": "Göteborg 2030: varje byggnads primärenergital ≤ {v} kWh/m²",
-  "EU 2030: average primary energy of Option A's buildings −{v} % vs today": "EU 2030: genomsnittligt primärenergital för Alternativ A:s byggnader −{v} % jämfört med i dag",
+  "EU 2030: average primary energy of Main's buildings −{v} % vs today": "EU 2030: genomsnittligt primärenergital för huvudspårets byggnader −{v} % jämfört med i dag",
   "EU 2035: average primary energy −{v} % vs today": "EU 2035: primärenergital i snitt −{v} % mot i dag",
   "2050: every building's primary energy ≤ {v} kWh/m²": "2050: varje byggnads primärenergital ≤ {v} kWh/m²",
   "Nothing more done (reference)": "Inget mer görs (referens)",
-  "Spread Option A over the years within a budget. Enter the number of years and the budget; the optimiser decides which measure is done in which year and recalculates the timeline.":
-    "Fördela Alternativ A över åren inom en budget. Ange antal år och budget; optimeraren bestämmer vilken åtgärd som görs vilket år och räknar om tidslinjen.",
+  "Spread Main over the years within a budget. Enter the number of years and the budget; the optimiser decides which measure is done in which year and recalculates the timeline.":
+    "Fördela huvudspåret över åren inom en budget. Ange antal år och budget; optimeraren bestämmer vilken åtgärd som görs vilket år och räknar om tidslinjen.",
   "Plan settings": "Planens inställningar",
   "Start year": "Startår",
   "Number of years": "Antal år",
@@ -298,8 +298,8 @@ const SV: Record<string, string> = {
     "Entreprenörskapacitet / störning för hyresgäster: högst så många byggnader under arbete samma år; tomt = ingen gräns",
   "Max buildings per year": "Max byggnader per år",
   "Parts past their service life first": "Delar som passerat sin livslängd först",
-  "The measures are the ones in your plan (Measures step). Rules: the budget is released evenly over the years and unspent money carries over; windows with or after the walls. The optimiser first fits as much of the plan as the budget allows, then picks the timing that saves the most money over {n} years (plus CO₂ at your CO₂ price).":
-    "Åtgärderna är de i din plan (åtgärdssteget). Regler: budgeten släpps jämnt över åren och oanvända pengar förs vidare; fönster samtidigt med eller efter väggarna. Optimeraren får först in så mycket av planen som budgeten räcker till och väljer sedan den tidsordning som sparar mest pengar över {n} år (plus CO₂ till ditt CO₂-pris).",
+  "The measures are the ones designed in Main (Measures step). Rules: the budget is released evenly over the years and unspent money carries over; windows with or after the walls; solar panels with or after the roof. The optimiser first fits as much of Main as the budget allows, then picks the timing that saves the most money over {n} years (plus CO₂ at your CO₂ price).":
+    "Åtgärderna är de som utformats i huvudspåret (åtgärdssteget). Regler: budgeten släpps jämnt över åren och oanvända pengar förs vidare; fönster samtidigt med eller efter väggarna; solpaneler samtidigt med eller efter taket. Optimeraren får först in så mycket av huvudspåret som budgeten räcker till och väljer sedan den tidsordning som sparar mest pengar över {n} år (plus CO₂ till ditt CO₂-pris).",
   "Plan measures for the buildings in the Measures step first.": "Planera åtgärder för byggnaderna i åtgärdssteget först.",
   "measures": "åtgärder",
   "Fits in the budget": "Ryms i budgeten",
@@ -320,8 +320,8 @@ const SV: Record<string, string> = {
   "Does not fit": "Ryms inte",
   "Capture all four façades of ALL {n} uninspected buildings in the list from Street View and run defect detection? That is roughly {a}–{b} Street View images, billed per image, and takes a while. You can stop at any time; finished buildings are kept.":
     "Fotografera alla fyra fasader på ALLA {n} oinspekterade byggnader i listan med Street View och köra skadeanalys? Det blir ungefär {a}–{b} Street View-bilder, som debiteras per bild, och tar en stund. Du kan avbryta när som helst; färdiga byggnader sparas.",
-  "Option A": "Alternativ A",
-  "Catalogue suggestion": "Katalogens förslag",
+  "Main": "Huvudspåret",
+  "Material Bank suggestion": "Förslag från materialbanken",
   "Equal weights": "Lika vikter",
   "Inspect all in the list ({n})": "Inspektera alla i listan ({n})",
   "stopping after this building…": "avbryter efter denna byggnad…",
@@ -396,10 +396,10 @@ const SV: Record<string, string> = {
   "★ minimax regret": "★ minimax regret",
   "best Hurwicz": "bäst Hurwicz",
   "smallest range": "minst spridning",
-  "Copy these packages into Option A in the Measures step": "Kopiera paketen till Alternativ A i åtgärdssteget",
+  "Copy these packages into Main in the Measures step": "Kopiera paketen till huvudspåret i åtgärdssteget",
   "Use this": "Använd detta",
   "All plans here use the degree-day estimate anchored on each building's energy-model result, so they compare like with like. Price futures: today's prices ×0.5, ×1, and ×2 on the district-heating price.": "Alla planer här använder graddagsuppskattningen förankrad i varje byggnads energimodellsresultat, så de jämförs på lika villkor. Prisframtider: dagens priser ×0,5, ×1, och ×2 på fjärrvärmepriset.",
-  "Which option holds up if energy prices change?": "Vilket alternativ håller om energipriserna ändras?",
+  "Which alternative holds up if energy prices change?": "Vilket alternativ håller om energipriserna ändras?",
   "Life-cycle carbon (t CO₂e)": "Klimatpåverkan över livscykeln (t CO₂e)",
   "Meets climate goal": "Klarar klimatmålet",
   "Minimax regret": "Minimax regret",
@@ -448,22 +448,22 @@ const SV: Record<string, string> = {
   // Catalogue: edit, add rows/columns, upload, supplier API
   "Edit": "Redigera",
   "Editing": "Redigerar",
-  "Edit values in the tables; your values replace the catalogue's and reach the Wizard": "Ändra värden i tabellerna; dina värden ersätter katalogens och används i guiden",
+  "Edit values in the tables; your values replace the Material Bank's and reach the Wizard": "Ändra värden i tabellerna; dina värden ersätter materialbankens och används i guiden",
   "Add row…": "Lägg till rad…",
   "Add column…": "Lägg till kolumn…",
-  "Upload catalogue…": "Ladda upp katalog…",
+  "Upload price list…": "Ladda upp prislista…",
   "Connect supplier API…": "Koppla leverantörs-API…",
-  "Supplier catalogues": "Leverantörskataloger",
-  "Catalogue value": "Katalogvärde",
+  "Supplier price lists": "Leverantörers prislistor",
+  "Material Bank value": "Värde i materialbanken",
   "Remove column": "Ta bort kolumn",
   "Remove the column \"{c}\" and its values?": "Ta bort kolumnen \"{c}\" och dess värden?",
   "Delete row": "Ta bort rad",
   "Delete the row \"{c}\"?": "Ta bort raden \"{c}\"?",
   "Undo my changes on this row": "Ångra mina ändringar på raden",
-  "Uploaded catalogues": "Uppladdade kataloger",
+  "Uploaded price lists": "Uppladdade prislistor",
   "Supplier connections (API)": "Leverantörskopplingar (API)",
-  "No other catalogues yet. Upload a supplier's price list (CSV or Excel), or connect a supplier's API with your key so its catalogue is fetched automatically.":
-    "Inga andra kataloger ännu. Ladda upp en leverantörs prislista (CSV eller Excel), eller koppla en leverantörs API med din nyckel så hämtas katalogen automatiskt.",
+  "No supplier price lists yet. Upload a supplier's price list (CSV or Excel), or connect a supplier's API with your key so its price list is fetched automatically.":
+    "Inga andra prislistor ännu. Ladda upp en leverantörs prislista (CSV eller Excel), eller koppla en leverantörs API med din nyckel så hämtas dess prislista automatiskt.",
   "Synced: {n} items": "Synkad: {n} poster",
   "Sync failed": "Synkningen misslyckades",
   "Last sync failed": "Senaste synkningen misslyckades",
@@ -474,7 +474,7 @@ const SV: Record<string, string> = {
   "Syncing…": "Synkar…",
   "Sync now": "Synka nu",
   "Edit connection…": "Ändra koppling…",
-  "Delete the catalogue \"{c}\"?": "Ta bort katalogen \"{c}\"?",
+  "Delete the price list \"{c}\"?": "Ta bort prislistan \"{c}\"?",
   "Items with a U-value, a price per m² (or per window with its size, e.g. 12x12) and a Wizard part (Walls / Windows / Roof / Floor) become measures in the Renovation Wizard.":
     "Poster med U-värde, pris per m² (eller per fönster med storlek, t.ex. 12x12) och en guidedel (Väggar / Fönster / Tak / Golv) blir åtgärder i Renoveringsguiden.",
   "Add row": "Lägg till rad",
@@ -482,18 +482,18 @@ const SV: Record<string, string> = {
   "Sub-chapter": "Underkapitel",
   "This sub-chapter supplies the Wizard's {p} measures: with a U-value and a price per m² (or per window with its size, e.g. 12x12) the row becomes a measure.":
     "Underkapitlet ger guidens åtgärder för {p}: med U-värde och pris per m² (eller per fönster med storlek, t.ex. 12x12) blir raden en åtgärd.",
-  "This sub-chapter is not used by the Wizard; the row is listed in the catalogue only.": "Underkapitlet används inte av guiden; raden visas bara i katalogen.",
+  "This sub-chapter is not used by the Wizard; the row is listed in the Material Bank only.": "Underkapitlet används inte av guiden; raden visas bara i materialbanken.",
   "Add column": "Lägg till kolumn",
   "Column name": "Kolumnnamn",
   "e.g. Supplier, Lead time, Note": "t.ex. Leverantör, Leveranstid, Anteckning",
-  "The column appears in every catalogue table. Turn on ✎ Edit to fill in values.": "Kolumnen visas i alla katalogtabeller. Slå på ✎ Redigera för att fylla i värden.",
+  "The column appears in every Material Bank table. Turn on ✎ Edit to fill in values.": "Kolumnen visas i alla materialbanktabeller. Slå på ✎ Redigera för att fylla i värden.",
   "Group / type": "Grupp / typ",
   "Wizard part": "Guidedel",
-  "Upload catalogue": "Ladda upp katalog",
+  "Upload price list": "Ladda upp prislista",
   "Upload": "Ladda upp",
   "File (CSV or Excel .xlsx)": "Fil (CSV eller Excel .xlsx)",
   "The file has no rows": "Filen har inga rader",
-  "Catalogue name": "Katalognamn",
+  "Price list name": "Prislistans namn",
   "{n} rows. Which column is which?": "{n} rader. Vilken kolumn är vilken?",
   "sheet": "blad",
   "— not in the file —": "— finns inte i filen —",
@@ -506,8 +506,8 @@ const SV: Record<string, string> = {
   "Connect supplier API": "Koppla leverantörs-API",
   "Connecting…": "Kopplar…",
   "Save and sync": "Spara och synka",
-  "For suppliers that offer a product/price API returning JSON. Your key is stored on the Poseidon server and is never shown again or sent to the browser; the server fetches the catalogue itself (HTTPS only) and refreshes it once a day when the catalogue is opened.":
-    "För leverantörer med ett produkt-/pris-API som svarar med JSON. Nyckeln sparas på Poseidon-servern och visas aldrig igen eller skickas till webbläsaren; servern hämtar katalogen själv (endast HTTPS) och uppdaterar den en gång per dag när katalogen öppnas.",
+  "For suppliers that offer a product/price API returning JSON. Your key is stored on the Poseidon server and is never shown again or sent to the browser; the server fetches the price list itself (HTTPS only) and refreshes it once a day when the Material Bank is opened.":
+    "För leverantörer med ett produkt-/pris-API som svarar med JSON. Nyckeln sparas på Poseidon-servern och visas aldrig igen eller skickas till webbläsaren; servern hämtar prislistan själv (endast HTTPS) och uppdaterar den en gång per dag när materialbanken öppnas.",
   "Supplier name": "Leverantörens namn",
   "API address (URL)": "API-adress (URL)",
   "How the key is sent": "Hur nyckeln skickas",
@@ -522,7 +522,7 @@ const SV: Record<string, string> = {
   "leave empty to keep": "lämna tomt för att behålla",
   "Item list path": "Sökväg till postlistan",
   "e.g. data.products (empty = the response itself)": "t.ex. data.products (tomt = själva svaret)",
-  "Which field in the supplier's items is which catalogue field (dotted paths allowed, e.g. price.sek):": "Vilket fält i leverantörens poster motsvarar vilket katalogfält (punktade sökvägar går bra, t.ex. price.sek):",
+  "Which field in the supplier's items is which Material Bank field (dotted paths allowed, e.g. price.sek):": "Vilket fält i leverantörens poster motsvarar vilket materialbankfält (punktade sökvägar går bra, t.ex. price.sek):",
   "Technical values": "Tekniska värden",
   "Climate impact of producing the materials, from weight × typical factor (Wikells)": "Klimatpåverkan från tillverkning av materialen, vikt × typisk faktor (Wikells)",
   "Could not load the Sektionsdata catalogue": "Kunde inte läsa Sektionsdata-katalogen",
@@ -669,13 +669,13 @@ const SV: Record<string, string> = {
   // scenarios + Fill this scenario + Compare (2026-12-10)
 
   // scenarios + Fill this scenario + Compare (2026-12-10)
-  "Option:": "Alternativ:",
+  "Branch:": "Gren:",
   "Option {n}": "Alternativ {n}",
   "New scenario…": "Nytt scenario …",
-  "New name for the option": "Nytt namn på alternativet",
+  "New name for the branch": "Nytt namn på grenen",
   "Rename…": "Byt namn …",
-  "Delete \"{name}\"? Option A is not changed.": "Ta bort \"{name}\"? Alternativ A ändras inte.",
-  "New option": "Nytt alternativ",
+  "Delete \"{name}\"? Main is not changed.": "Ta bort \"{name}\"? Huvudspåret ändras inte.",
+  "New branch": "Ny gren",
   "Name:": "Namn:",
   "Start from the open scenario's changes instead of the plan": "Utgå från det öppna scenariots ändringar i stället för planen",
   "Copy \"{name}\"": "Kopiera \"{name}\"",
@@ -699,17 +699,17 @@ const SV: Record<string, string> = {
   "the plan": "planen",
   "The plan and the scenarios side by side, and what each scenario changes": "Planen och scenarierna sida vid sida, och vad varje scenario ändrar",
   "Compare": "Jämför",
-  "Changed in this option": "Ändrat i detta alternativ",
+  "Changed in this branch": "Ändrat i den här grenen",
   "Back to the plan's choices for this building": "Tillbaka till planens val för denna byggnad",
   "Delete scenario": "Ta bort scenario",
   "All {n} flagged buildings": "Alla {n} flaggade byggnader",
-  "Bold = the best in the row. Every column is worked out the same way (the optimiser's estimate, anchored on each building's energy model), so the columns compare fairly; the Measures table shows the full energy model for the option that is open.": "Fet = bäst i raden. Alla kolumner räknas på samma sätt (optimerarens uppskattning, förankrad i varje byggnads energimodell), så de går att jämföra; åtgärdstabellen visar den fullständiga energimodellen för det öppna alternativet.",
-  "What changes compared with Option A": "Vad som ändras jämfört med Alternativ A",
+  "Bold = the best in the row. Every column is worked out the same way (the optimiser's estimate, anchored on each building's energy model), so the columns compare fairly; the Measures table shows the full energy model for the branch that is open.": "Fet = bäst i raden. Alla kolumner räknas på samma sätt (optimerarens uppskattning, förankrad i varje byggnads energimodell), så de går att jämföra; åtgärdstabellen visar den fullständiga energimodellen för det öppna grenen.",
+  "What changes compared with Main": "Vad som ändras jämfört med huvudspåret",
   "{n} buildings changed": "{n} byggnader ändrade",
-  "Nothing changed yet - every building follows Option A.": "Inget ändrat än - alla byggnader följer Alternativ A.",
+  "Nothing changed yet - every building follows Main.": "Inget ändrat än - alla byggnader följer huvudspåret.",
   "Life-cycle cost": "Livscykelkostnad",
   "Embodied CO₂ (t)": "Inbyggd CO₂ (t)",
-  "Differences are the option minus Option A; − is Option A's choice, + the option's. Climate goal: primary energy, goal {g} kWh/m².": "Skillnaderna är alternativet minus Alternativ A; − är Alternativ A:s val, + alternativets. Klimatmål: primärenergital, mål {g} kWh/m².",
+  "Differences are the branch minus Main; − is Main's choice, + the branch's. Climate goal: primary energy, goal {g} kWh/m².": "Skillnaderna är grenen minus huvudspåret; − är huvudspårets val, + grenens. Klimatmål: primärenergital, mål {g} kWh/m².",
   "Price of the measures and heating plant today": "Pris för åtgärderna och värmeanläggningen i dag",
   "Life-cycle cost of doing nothing minus that of the scenario (present value): energy bills, investment, replacements and upkeep": "Livscykelkostnad för att inte göra något minus scenariots (nuvärde): energiräkningar, investering, utbyten och underhåll",
   "After the renovation; today in brackets": "Efter renoveringen; i dag inom parentes",
@@ -1239,7 +1239,7 @@ const SV: Record<string, string> = {
   "Cut in primary energy from today after copying (quick estimate); the goal is −{c} %": "Minskning av primärenergin från i dag efter kopiering (snabb uppskattning); målet är −{c} %",
   "Meets the climate goal (−{c} % primary energy from today)": "Klarar klimatmålet (−{c} % primärenergi från i dag)",
   "Cut in primary energy from today; the goal is −{c} %": "Minskning av primärenergin från i dag; målet är −{c} %",
-  "No package in the catalogue cuts these buildings' primary energy by {c} % from today, or their energy model is not ready; nothing was suggested for them:": "Inget paket i katalogen minskar dessa byggnaders primärenergi med {c} % från i dag, eller så är deras energimodell inte klar; inget föreslogs för dem:",
+  "No package in the Material Bank cuts these buildings' primary energy by {c} % from today, or their energy model is not ready; nothing was suggested for them:": "Inget paket i materialbanken minskar dessa byggnaders primärenergi med {c} % från i dag, eller så är deras energimodell inte klar; inget föreslogs för dem:",
   "that meets the climate goal (−{c} % primary energy from today), for": "som klarar klimatmålet (−{c} % primärenergi från i dag), för",
   "Gothenburg 2030: every building's primary energy −{v} % vs today": "Göteborg 2030: varje byggnads primärenergi −{v} % jämfört med i dag",
   "Each building's primary energy number of heating and hot water (weighted by energy source) cut by at least 30 % from today - the city's −30 % primary energy goal for 2030.": "Varje byggnads primärenergital för uppvärmning och varmvatten (viktat efter energikälla) minskat med minst 30 % från i dag – stadens mål om −30 % primärenergi till 2030.",
@@ -1274,59 +1274,59 @@ const SV: Record<string, string> = {
   "Pick the top-ranked package for every building with these preferences. They open as suggestions in the designer; nothing is saved until you save them.": "Välj det högst rankade paketet för varje byggnad med dessa prioriteringar. De öppnas som förslag i designern; inget sparas förrän du sparar dem.",
   "Suggest for all {n} buildings": "Föreslå för alla {n} byggnader",
   "Robustness & future climate": "Robusthet och framtida klimat",
-  "Which option holds up best if energy prices change and the climate gets warmer? Each option is valued in every combination of price and climate future; minimax regret picks the option whose worst case is least bad. Whether each building meets the climate goal is shown in Measures.": "Vilket alternativ håller bäst om energipriserna ändras och klimatet blir varmare? Varje alternativ värderas i alla kombinationer av pris- och klimatframtid; minimax regret väljer det alternativ vars sämsta fall är minst dåligt. Om varje byggnad klarar klimatmålet visas under Åtgärder.",
-  "Which option holds up if energy prices change and the climate gets warmer? (minimax regret)": "Vilket alternativ håller om energipriserna ändras och klimatet blir varmare? (minimax regret)",
-  "Option A and the other options are tested against the same futures; the standard packages below them are for reference. Net benefit = energy bills saved over {n} years minus investment, replacements and upkeep (present value), in each future: three district-heating price futures in three climates. A warmer climate means less heating, so every measure saves less. Regret = how much worse an option is than the best option for that future; minimax regret picks the option whose worst regret is smallest. Only options where every building meets the climate goal can be picked; the others are greyed out. Doing nothing is shown for reference only.": "Alternativ A och de andra alternativen testas mot samma framtider; standardpaketen under dem visas som jämförelse. Nettonytta = sparade energikostnader under {n} år minus investering, utbyten och underhåll (nuvärde), i varje framtid: tre fjärrvärmeprisframtider i tre klimat. Ett varmare klimat ger mindre uppvärmning, så varje åtgärd sparar mindre. Ånger = hur mycket sämre ett alternativ är än det bästa alternativet för den framtiden; minimax regret väljer det alternativ vars största ånger är minst. Bara alternativ där alla byggnader klarar klimatmålet kan väljas; de andra är gråade. Att inte göra något visas bara som referens.",
+  "Which alternative holds up best if energy prices change and the climate gets warmer? Main and the branches are each valued in three district-heating price futures and three climates; the standard packages below them are for reference. Whether each building meets the climate goal is shown in Measures.": "Vilket alternativ håller bäst om energipriserna ändras och klimatet blir varmare? Huvudspåret och dina andra grenar värderas i tre prisframtider för fjärrvärme och tre klimat; standardpaketen under dem visas som jämförelse. Om varje byggnad klarar klimatmålet visas under Åtgärder.",
+  "How the branches are compared": "Så jämförs grenarna",
+  "Net benefit = energy bills saved over {n} years minus investment, replacements and upkeep (present value), worked out for each future. A warmer climate means less heating, so every measure saves less. Regret = how much worse an option is than the best option for that future; minimax regret picks the option whose worst regret is smallest. Only options where every building meets the climate goal can be picked; the others are greyed out. Doing nothing is shown for reference only.": "Nettonytta = sparade energikostnader under {n} år minus investering, utbyten och underhåll (nuvärde), beräknad för varje framtid. Ett varmare klimat ger mindre uppvärmning, så varje åtgärd sparar mindre. Ånger = hur mycket sämre ett alternativ är än det bästa alternativet för den framtiden; minimax regret väljer det alternativ vars största ånger är minst. Bara alternativ där alla byggnader klarar klimatmålet kan väljas; de andra är gråade. Att inte göra något visas bara som referens.",
   "Buildings whose primary energy is cut by at least {c} % from today (today's climate)": "Byggnader vars primärenergital minskar med minst {c} % från i dag (dagens klimat)",
   "Heating demand {p} % compared with today": "Uppvärmningsbehov {p} % jämfört med i dag",
   "Today's climate": "Dagens klimat",
   "Timeline per building": "Tidslinje per byggnad",
   "Primary energy cut from today once every scheduled measure is done; green = at least {c} %, Gothenburg's goal": "Minskning av primärenergitalet från i dag när alla planerade åtgärder är gjorda; grönt = minst {c} %, Göteborgs mål",
   "All buildings": "Alla byggnader",
-  "Compared with option": "Jämfört med alternativ",
-  "Does not fit in the option:": "Ryms inte i alternativet:",
+  "Compared with branch": "Jämfört med gren",
+  "Does not fit in the branch:": "Ryms inte i grenen:",
   "Milestones met": "Delmål som nås",
   "Primary energy cut by {y}": "Minskning av primärenergi till {y}",
-  "same optimiser, budget, years and milestones; not merged into Option A": "samma optimerare, budget, år och delmål; inte sammanslaget med Alternativ A",
-  "An option's measures timed by the same optimiser, budget, years and milestones as Option A. For comparison only: to use it, merge it into Option A in the Measures step.": "Ett alternativs åtgärder tidsatta med samma optimerare, budget, år och delmål som Alternativ A. Endast för jämförelse: för att använda det, slå ihop det med Alternativ A i åtgärdssteget.",
-  "Compare with an option": "Jämför med ett alternativ",
-  "This option has no measures to time.": "Alternativet har inga åtgärder att tidsätta.",
-  "Your moves in Option A's timeline are used where the option has the same part.": "Dina flyttar i Alternativ A:s tidslinje används där alternativet har samma del.",
-  "Your moves in Option A's timeline do not fit this option, so the optimiser timed it freely.": "Dina flyttar i Alternativ A:s tidslinje ryms inte i alternativet, så optimeraren tidsatte det fritt.",
+  "same optimiser, budget, years and milestones; not merged into Main": "samma optimerare, budget, år och delmål; inte sammanslaget med huvudspåret",
+  "A branch's measures timed by the same optimiser, budget, years and milestones as Main. For comparison only: to use it, merge it into Main in the Measures step.": "En grens åtgärder tidsatta med samma optimerare, budget, år och delmål som huvudspåret. Endast för jämförelse: för att använda den, slå ihop den med huvudspåret i åtgärdssteget.",
+  "Compare with a branch": "Jämför med en gren",
+  "This branch has no measures to time.": "Grenen har inga åtgärder att tidsätta.",
+  "Your moves in Main's timeline are used where the branch has the same part.": "Dina flyttar i huvudspårets tidslinje används där grenen har samma del.",
+  "Your moves in Main's timeline do not fit this branch, so the optimiser timed it freely.": "Dina flyttar i huvudspårets tidslinje ryms inte i grenen, så optimeraren tidsatte den fritt.",
   "timeline (read-only)": "tidslinje (endast visning)",
-  "Alternatives made in the Measures step. Everything else in this report (climate goal, price scenarios, staged plan) uses Option A; the options are shown so they can be compared with it.": "Alternativ som gjorts i åtgärdssteget. Allt annat i rapporten (klimatmål, prisscenarier, etappvis plan) bygger på Alternativ A; alternativen visas så att de kan jämföras med det.",
+  "Alternatives made in the Measures step. Everything else in this report (climate goal, price scenarios, staged plan) uses Main; the branches are shown so they can be compared with it.": "Grenar som gjorts i åtgärdssteget. Allt annat i rapporten (klimatmål, prisscenarier, etappvis plan) bygger på huvudspåret; grenarna visas så att de kan jämföras med det.",
   "Difference": "Skillnad",
   "Meet the climate goal": "Når klimatmålet",
   "Primary energy cut": "Minskning av primärenergi",
-  "Options not merged into Option A": "Alternativ som inte slagits ihop med Alternativ A",
+  "Branches not merged into Main": "Grenar som inte slagits ihop med huvudspåret",
   "The energy model had not finished for the changed buildings; their figures are the quick estimate.": "Energimodellen var inte klar för de ändrade byggnaderna; deras siffror är snabbuppskattningen.",
-  "added in the option": "tillagd i alternativet",
+  "added in the branch": "tillagd i grenen",
   "partly merged {d}; what is left": "delvis sammanslaget {d}; det som återstår",
   "No measure": "Ingen åtgärd",
-  "Not in Option A": "Inte med i Alternativ A",
+  "Not in Main": "Inte med i huvudspåret",
   "A scenario starts as a copy of the plan and stores only what you change; everything else follows the plan. Use it for a hand-made alternative - other measures, more buildings - and compare it with the plan, which the optimiser fills.": "Ett scenario börjar som en kopia av planen och sparar bara det du ändrar; allt annat följer planen. Använd det för ett eget alternativ – andra åtgärder, fler byggnader – och jämför det med planen, som optimeraren fyller.",
   "They always go into the plan (left), so you can compare them with the scenario.": "De hamnar alltid i planen (vänster), så att du kan jämföra dem med scenariot.",
   "Click a building: its plan design (left) and scenario design (right) open below, both editable. Compare, then keep the plan's or take the scenario's. Steps 3–5 only see the plan.": "Klicka på en byggnad: dess utformning i planen (vänster) och i scenariot (höger) öppnas nedan, båda går att ändra. Jämför och behåll planens eller ta scenariots. Steg 3–5 ser bara planen.",
   "Compare {a}": "Jämför {a}",
-  "Copy the option's design of this building into Option A": "Kopiera alternativets utformning av byggnaden till Alternativ A",
-  "Keep Option A's design": "Behåll Alternativ A:s utformning",
-  "OPTION A - edit it on the left below": "ALTERNATIV A – ändra det till vänster nedan",
+  "Copy the branch's design of this building into Main": "Kopiera grenens utformning av byggnaden till huvudspåret",
+  "Keep Main's design": "Behåll huvudspårets utformning",
+  "MAIN - edit it on the left below": "HUVUDSPÅRET – ändra det till vänster nedan",
   "\"{name}\" - edit it on the right below": "”{name}” – ändra det till höger nedan",
-  "Same design in Option A and the option.": "Samma utformning i Alternativ A och alternativet.",
-  "Take the option's design →": "Ta alternativets utformning →",
-  "The option goes back to Option A's design for this building": "Alternativet går tillbaka till Alternativ A:s utformning för byggnaden",
-  "This building is not in Option A yet - it comes in with the option. Design it on the right; \"Take the option's design\" adds it to Option A.": "Byggnaden är inte med i Alternativ A ännu – den kommer med alternativet. Utforma den till höger; ”Ta alternativets utformning” lägger till den i Alternativ A.",
+  "Same design in Main and the branch.": "Samma utformning i huvudspåret och grenen.",
+  "Take the branch's design →": "Ta grenens utformning →",
+  "The branch goes back to Main's design for this building": "Grenen går tillbaka till huvudspårets utformning för byggnaden",
+  "This building is not in Main yet - it comes in with the branch. Design it on the right; \"Take the branch's design\" adds it to Main.": "Byggnaden är inte med i huvudspåret ännu – den kommer med grenen. Utforma den till höger; ”Ta grenens utformning” lägger till den i huvudspåret.",
   "nothing chosen": "inget valt",
   "primary energy": "primärenergi",
-  "OPTION A - saving changes Option A": "ALTERNATIV A – att spara ändrar Alternativ A",
-  "\"{name}\" - saving changes this option only": "”{name}” – att spara ändrar bara alternativet",
+  "MAIN - saving changes Main": "HUVUDSPÅRET – att spara ändrar huvudspåret",
+  "\"{name}\" - saving changes this branch only": "”{name}” – att spara ändrar bara grenen",
   "Save all suggestions in the plan": "Spara alla förslag i planen",
   "Save in \"{name}\"": "Spara i ”{name}”",
-  "Save in Option A": "Spara i Alternativ A",
-  "Saved in \"{name}\" for {a}. Option A is unchanged.": "Sparat i ”{name}” för {a}. Alternativ A är oförändrat.",
-  "Saved in Option A for {a}.": "Sparat i Alternativ A för {a}.",
-  "You are designing in \"{name}\". Saving changes the option only - Option A stays as it is.": "Du utformar i ”{name}”. Att spara ändrar bara alternativet – Alternativ A förblir som det är.",
-  "You are designing in Option A. Saving changes Option A.": "Du utformar i Alternativ A. Att spara ändrar Alternativ A.",
+  "Save in Main": "Spara i huvudspåret",
+  "Saved in \"{name}\" for {a}. Main is unchanged.": "Sparat i ”{name}” för {a}. Huvudspåret är oförändrat.",
+  "Saved in Main for {a}.": "Sparat i huvudspåret för {a}.",
+  "You are designing in \"{name}\". Saving changes the branch only - Main stays as it is.": "Du utformar i ”{name}”. Att spara ändrar bara grenen – huvudspåret förblir som det är.",
+  "You are designing in Main. Saving changes Main.": "Du utformar i huvudspåret. Att spara ändrar huvudspåret.",
   "+ new": "+ ny",
   "Add buildings to \"{name}\"": "Lägg till byggnader i ”{name}”",
   "Add buildings…": "Lägg till byggnader…",
@@ -1337,17 +1337,17 @@ const SV: Record<string, string> = {
   "Cut": "Minskning",
   "Energy bills saved": "Sparade energikostnader",
   "Merge {n} into the plan": "Slå ihop {n} med planen",
-  "Merged \"{name}\" into Option A: {p} part changes and {b} added buildings. The option is kept, marked as merged; anything you did not tick stays in it.": "”{name}” är ihopslaget med Alternativ A: {p} ändrade delar och {b} tillagda byggnader. Alternativet finns kvar, markerat som ihopslaget; det du inte kryssade i ligger kvar i det.",
+  "Merged \"{name}\" into Main: {p} part changes and {b} added buildings. The branch is kept, marked as merged; anything you did not tick stays in it.": "”{name}” är ihopslaget med huvudspåret: {p} ändrade delar och {b} tillagda byggnader. Grenen finns kvar, markerad som ihopslagen; det du inte kryssade i ligger kvar i det.",
   "Plan (no scenario open)": "Planen (inget scenario öppet)",
   "Plan (read-only)": "Planen (kan inte ändras här)",
   "Plan now": "Planen nu",
-  "Option A → option": "Alternativ A → alternativ",
+  "Main → branch": "Huvudspåret → gren",
   "Review and merge": "Granska och slå ihop",
   "Review and merge \"{name}\" into the plan": "Granska och slå ihop ”{name}” med planen",
   "Review and merge… ({n})": "Granska och slå ihop… ({n})",
   "Scenario \"{name}\" - click a building to edit it below": "Scenario ”{name}” – klicka på en byggnad för att ändra den nedan",
   "Search address or area:": "Sök adress eller område:",
-  "Take this building out of the option": "Ta bort byggnaden från alternativet",
+  "Take this building out of the branch": "Ta bort byggnaden från grenen",
   "Tick all": "Kryssa alla",
   "Tick what should go into the plan. Unticked changes stay in the scenario. After the merge the robustness step, the staged plan and the report use the new plan.": "Kryssa i det som ska in i planen. Det som inte är ikryssat ligger kvar i scenariot. Efter sammanslagningen använder robusthetssteget, etappplanen och rapporten den nya planen.",
   "Untick all": "Avmarkera alla",
@@ -1355,12 +1355,12 @@ const SV: Record<string, string> = {
   "You are editing the plan. A scenario lets you try something else next to it - other measures, more buildings - and merge what you like back into the plan.": "Du ändrar i planen. Med ett scenario kan du pröva något annat bredvid – andra åtgärder, fler byggnader – och slå ihop det du gillar med planen.",
   "add the building first": "lägg till byggnaden först",
   "merged {d}": "ihopslaget {d}",
-  "not in Option A": "inte med i Alternativ A",
+  "not in Main": "inte med i huvudspåret",
   "not renovated": "renoveras inte",
   "plan changed": "planen ändrad",
   "points": "procentenheter",
   "same": "samma",
-  "{n} buildings on the list are not in Option A; ordered by rank.": "{n} byggnader på listan är inte med i Alternativ A; ordnade efter rangordning.",
+  "{n} buildings on the list are not in Main; ordered by rank.": "{n} byggnader på listan är inte med i huvudspåret; ordnade efter rangordning.",
   "{n} parts were changed in the plan after the scenario changed them (marked \"plan changed\"). They are not ticked: tick them to replace the plan's newer choice.": "{n} delar ändrades i planen efter att scenariot ändrat dem (markerade ”planen ändrad”). De är inte ikryssade: kryssa i dem för att ersätta planens nyare val.",
   "…and {n} more - narrow the search.": "…och {n} till – förfina sökningen.",
   "Key": "Förklaring",
@@ -1406,7 +1406,7 @@ const SV: Record<string, string> = {
   "Every renovated part meets the building regulations' renovation U-value": "Varje renoverad del klarar byggreglernas U-värde vid renovering",
   "Investment at most": "Investering högst",
   "Tick at least one goal.": "Bocka i minst ett mål.",
-  "No package in the catalogue meets the requirements for {a}. Loosen a requirement (for example the investment limit).": "Inget paket i katalogen uppfyller kraven för {a}. Lätta på ett krav (till exempel investeringsgränsen).",
+  "No package in the Material Bank meets the requirements for {a}. Loosen a requirement (for example the investment limit).": "Inget paket i materialbanken uppfyller kraven för {a}. Lätta på ett krav (till exempel investeringsgränsen).",
   "{n} best trade-off packages for {a}": "{n} paket som är bästa avvägningar för {a}",
   "{k} within your ranges": "{k} inom dina intervall",
   "Clear ranges": "Rensa intervall",
@@ -1414,7 +1414,7 @@ const SV: Record<string, string> = {
   "Package": "Paket",
   "Open in designer": "Öppna i designern",
   "No package within your ranges.": "Inget paket inom dina intervall.",
-  "Searches every combination of catalogue measures (keep, or one of the non-dominated options per part) over {n} years, with the quick degree-day estimate, every building on district heating; the energy model checks the design once it is saved. When embodied carbon is a goal, measures without a carbon figure are left out.": "Söker igenom alla kombinationer av katalogens åtgärder (behåll, eller ett av de icke-dominerade alternativen per del) över {n} år, med den snabba graddagsuppskattningen och fjärrvärme i alla byggnader; energimodellen kontrollerar utformningen när den sparats. När inbyggd klimatpåverkan är ett mål utelämnas åtgärder utan klimatdata.",
+  "Searches every combination of Material Bank measures (keep, or one of the non-dominated options per part) over {n} years, with the quick degree-day estimate, every building on district heating; the energy model checks the design once it is saved. When embodied carbon is a goal, measures without a carbon figure are left out.": "Söker igenom alla kombinationer av materialbankens åtgärder (behåll, eller ett av de icke-dominerade alternativen per del) över {n} år, med den snabba graddagsuppskattningen och fjärrvärme i alla byggnader; energimodellen kontrollerar utformningen när den sparats. När inbyggd klimatpåverkan är ett mål utelämnas åtgärder utan klimatdata.",
   "better": "bättre",
   "Nothing renovated": "Inget renoveras",
   "Ranked 1st": "Rankad 1:a",
@@ -1458,7 +1458,7 @@ const SV: Record<string, string> = {
   "The heating system, compared on the envelope you designed (heat need after the envelope work ≈ {h} MWh a year; estimate - the Wizard re-runs the energy model when you use the design).": "Uppvärmningssystemet, jämfört på klimatskalet du utformat (värmebehov efter åtgärderna på klimatskalet ≈ {h} MWh per år; uppskattning - guiden kör energimodellen igen när du använder utformningen).",
   "Energy cost, SEK/yr": "Energikostnad, kr/år",
   "t CO₂/yr": "t CO₂/år",
-  "Prices and heating-system costs as in the Wizard (Catalogue window). * = provisional cost.": "Priser och kostnader för uppvärmningssystem som i guiden (katalogfönstret). * = preliminär kostnad.",
+  "Prices and heating-system costs as in the Wizard (Material Bank window). * = provisional cost.": "Priser och kostnader för uppvärmningssystem som i guiden (Materialbankfönstret). * = preliminär kostnad.",
   "This building with the design": "Byggnaden med utformningen",
   "Space heating": "Uppvärmning",
   "Energy cost": "Energikostnad",
@@ -1561,7 +1561,7 @@ const SV: Record<string, string> = {
   "Interior plaster": "Invändig puts",
   "Masonry": "Murverk",
   "The Wikells material register is not installed on this server.": "Wikells materialregister är inte installerat på den här servern.",
-  "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. Press Rank to see which to renovate first, why, and which parts of each; priority buildings come first in Measures. This list is Option A; Option B, C… can each have their own list, so you can compare other buildings or another area.": "Vilka byggnader du arbetar med. Klicka på Poseidons byggnader på kartan, eller rita ett område, för att lägga till dem i listan; tabellen visar listan med alla data. Tryck på Rangordna för att se vilka som ska renoveras först, varför och vilka delar av var och en; prioriterade byggnader kommer först under Åtgärder. Listan är Alternativ A; Alternativ B, C… kan ha egna listor, så att du kan jämföra andra byggnader eller ett annat område.",
+  "Which buildings to work on. Click Poseidon buildings on the map, or draw an area, to add them to the list; the table shows the list with all its data. Press Rank to see which to renovate first, why, and which parts of each; priority buildings come first in Measures. This list is Main; Branch A, B… can each have their own list, so you can compare other buildings or another area.": "Vilka byggnader du arbetar med. Klicka på Poseidons byggnader på kartan, eller rita ett område, för att lägga till dem i listan; tabellen visar listan med alla data. Tryck på Rangordna för att se vilka som ska renoveras först, varför och vilka delar av var och en; prioriterade byggnader kommer först under Åtgärder. Listan är huvudspåret; Gren A, B… kan ha egna listor, så att du kan jämföra andra byggnader eller ett annat område.",
   "Suggest for the scenario": "Föreslå för scenariot",
   "Suggested packages for {n} of the scenario's buildings without measures.": "Föreslog paket för {n} av scenariots byggnader utan åtgärder.",
   "No package meets the climate goal, or the energy model is not ready, for:": "Inget paket når klimatmålet, eller energimodellen är inte klar, för:",
@@ -1576,7 +1576,7 @@ const SV: Record<string, string> = {
   "a copy of the plan's list ({n})": "en kopia av planens lista ({n})",
   "Rank the buildings on the list: which to renovate first, why, and which parts of each": "Rangordna byggnaderna i listan: vilka som bör renoveras först, varför och vilka delar",
   "Back to the building data": "Tillbaka till byggnadsdata",
-  "Every building on an option's list is in the option; priorities belong to Option A.": "Alla byggnader i ett alternativs lista ingår i alternativet; prioriteringar hör till Alternativ A.",
+  "Every building on a branch's list is in the branch; priorities belong to Main.": "Alla byggnader i en grens lista ingår i grenen; prioriteringar hör till huvudspåret.",
   "A new scenario starts in Step 1 with its own list of buildings": "Ett nytt scenario skapas i steg 1 med en egen lista med byggnader",
   "Add or remove buildings on the map in Step 1": "Lägg till eller ta bort byggnader på kartan i steg 1",
   "Edit its list (Step 1)…": "Ändra dess lista (steg 1)…",
@@ -1588,11 +1588,11 @@ const SV: Record<string, string> = {
   "Investment ÷ heat saved a year": "Investering ÷ värme som sparas per år",
   "Per MWh saved a year": "Per MWh sparad per år",
   "CO₂ from energy use after": "CO₂ från energianvändning efter",
-  "Buildings: only in Option A {a} · only in the option {b} · in both {c}": "Byggnader: bara i Alternativ A {a} · bara i alternativet {b} · i båda {c}",
-  "Option A only": "bara i Alternativ A",
-  "not in the option": "inte i alternativet",
+  "Buildings: only in Main {a} · only in the branch {b} · in both {c}": "Byggnader: bara i huvudspåret {a} · bara i grenen {b} · i båda {c}",
+  "Main only": "bara i huvudspåret",
+  "not in the branch": "inte i grenen",
   "Press Rank in Step 1 and flag the buildings to plan measures for them.": "Tryck på Rangordna i steg 1 och flagga byggnaderna du vill planera åtgärder för.",
-  "Clicks and drawn areas add buildings to this option's own list; Option A's list is not changed": "Klick och ritade områden lägger till byggnader i alternativets egen lista; Alternativ A:s lista ändras inte",
+  "Clicks and drawn areas add buildings to this branch's own list; Main's list is not changed": "Klick och ritade områden lägger till byggnader i grenens egen lista; huvudspårets lista ändras inte",
   "Editing the list of \"{name}\"": "Ändrar listan för \"{name}\"",
   "complete part, no layers": "hel byggdel, inga skikt",
   "Material": "Material",
@@ -1629,7 +1629,7 @@ const SV: Record<string, string> = {
   "Households moved out while their building is renovated. Cost = households × (months × {rent} SEK rent + {move} SEK moving). Included in the investment, the life-cycle saving and the staged plan above.": "Hushåll som flyttar ut medan deras byggnad renoveras. Kostnad = hushåll × (månader × {rent} kr hyra + {move} kr flytt). Ingår i investeringen, livscykelbesparingen och etappplanen ovan.",
   "{n} flagged, shown first": "{n} flaggade, visas först",
   "The plan's list is empty. Choose Main plan in Step 1 and add buildings on the map.": "Planens lista är tom. Välj Huvudplan i steg 1 och lägg till byggnader på kartan.",
-  "Option A's list is empty. Add buildings on the map in Step 1.": "Alternativ A:s lista är tom. Lägg till byggnader på kartan i steg 1.",
+  "Main's list is empty. Add buildings on the map in Step 1.": "Huvudspårets lista är tom. Lägg till byggnader på kartan i steg 1.",
   "Goals & suggestions": "Mål och förslag",
   "Design": "Utforma",
   "Try a scenario": "Pröva ett scenario",
@@ -1661,34 +1661,34 @@ const SV: Record<string, string> = {
   "lowest carbon from materials": "lägsta klimatpåverkan från material",
   "lowest total carbon (materials + energy use)": "lägsta totala klimatpåverkan (material + energianvändning)",
   "several goals at once…": "flera mål samtidigt…",
-  "the option's buildings without measures": "alternativets byggnader utan åtgärder",
+  "the branch's buildings without measures": "grenens byggnader utan åtgärder",
   "Optimise": "Optimera",
   "Close the optimiser": "Stäng optimeraren",
   "- or design your own package below.": "– eller utforma ditt eget paket nedan.",
-  "Open an option next to Option A": "Öppna ett alternativ bredvid Alternativ A",
-  "Open an option…": "Öppna ett alternativ…",
-  "+ Add option…": "+ Lägg till alternativ…",
+  "Open a branch next to Main": "Öppna en gren bredvid huvudspåret",
+  "Open a branch…": "Öppna en gren…",
+  "+ Add branch…": "+ Lägg till gren…",
   "Buildings:": "Byggnader:",
-  "the same as Option A ({n})": "samma som Alternativ A ({n})",
+  "the same as Main ({n})": "samma som huvudspåret ({n})",
   "other buildings - choose them on the map": "andra byggnader – välj dem på kartan",
   "Create and choose buildings →": "Skapa och välj byggnader →",
-  "Option B, C… are alternatives next to Option A, each with its own buildings and measures. A new option starts with no measures: design them, or press Optimise. Then compare it with Option A and combine what you like.": "Alternativ B, C… ligger bredvid Alternativ A, var och ett med egna byggnader och åtgärder. Ett nytt alternativ börjar utan åtgärder: utforma dem eller tryck på Optimera. Jämför sedan med Alternativ A och slå ihop det du vill behålla.",
+  "Branch A, B… are alternatives next to Main, each with its own buildings and measures. A new branch starts with no measures: design them, or press Optimise. Then compare it with Main and combine what you like.": "Gren A, B… ligger bredvid huvudspåret, var och en med egna byggnader och åtgärder. En ny gren börjar utan åtgärder: utforma dem eller tryck på Optimera. Jämför sedan med huvudspåret och slå ihop det du vill behålla.",
   "Back to the plan": "Tillbaka till planen",
   "Change its buildings (map)…": "Ändra dess byggnader (karta)…",
   "Plan on the left, scenario on the right - both editable. Steps 3–5 use the plan, and compare it with the scenario.": "Planen till vänster, scenariot till höger – båda går att ändra. Steg 3–5 använder planen och jämför den med scenariot.",
   "Combine with the plan → ({n})": "Slå ihop med planen → ({n})",
   "{n} suggested packages are not saved yet": "{n} föreslagna paket är inte sparade än",
   "They are marked ◇ in the table and open in the designer.": "De är märkta ◇ i tabellen och öppnas i formgivaren.",
-  "They go into Option A (left), so you can compare them with the option.": "De hamnar i Alternativ A (vänster), så att du kan jämföra dem med alternativet.",
-  "Save all in Option A": "Spara alla i Alternativ A",
+  "They go into Main (left), so you can compare them with the branch.": "De hamnar i huvudspåret (vänster), så att du kan jämföra dem med grenen.",
+  "Save all in Main": "Spara alla i huvudspåret",
   "Drop them": "Släng dem",
   "Choose the buildings of \"{name}\": click them on the map, draw an area, or use the table.": "Välj byggnaderna för \"{name}\": klicka på dem på kartan, rita ett område eller använd tabellen.",
   "{n} chosen": "{n} valda",
   "Done - back to Measures": "Klar – tillbaka till Åtgärder",
   "You are editing Option A's list. Options are added in Measures; choose one here to change its buildings.": "Du redigerar Alternativ A:s lista. Alternativ läggs till under Åtgärder; välj ett här för att ändra dess byggnader.",
-  "Design your own package for each building in 3D - choose only the parts you want to renovate and press the save button - or press Optimise to let the tool pick the package that best meets your goal and the climate goal. This is Option A. Add Option B to try an alternative next to it, compare the two, and combine what you like into Option A. Every building stays on district heating; the energy model (EPSM) recalculates the heating after renovation.": "Utforma ditt eget paket för varje byggnad i 3D – välj bara de delar du vill renovera och tryck på spara-knappen – eller tryck på Optimera så väljer verktyget det paket som bäst uppfyller ditt mål och klimatmålet. Detta är Alternativ A. Lägg till Alternativ B för att pröva något annat bredvid, jämför de två och slå ihop det du vill behålla med Alternativ A. Alla byggnader behåller fjärrvärme; energimodellen (EPSM) räknar om uppvärmningen efter renoveringen.",
-  "For reference: standard packages on Option A's buildings": "Som jämförelse: standardpaket på Alternativ A:s byggnader",
-  "Open the option next to Option A in Measures and pick what to combine": "Öppna alternativet bredvid Alternativ A under Åtgärder och välj vad som ska slås ihop",
+  "Design your own package for each building in 3D - choose only the parts you want to renovate and press the save button - or press Optimise to let the tool pick the package that best meets your goal and the climate goal. This is Main. Add Branch A to try an alternative next to it, compare the two, and combine what you like into Main. Every building stays on district heating; the energy model (EPSM) recalculates the heating after renovation.": "Utforma ditt eget paket för varje byggnad i 3D – välj bara de delar du vill renovera och tryck på spara-knappen – eller tryck på Optimera så väljer verktyget det paket som bäst uppfyller ditt mål och klimatmålet. Detta är huvudspåret. Lägg till Gren A för att pröva något annat bredvid, jämför de två och slå ihop det du vill behålla med huvudspåret. Alla byggnader behåller fjärrvärme; energimodellen (EPSM) räknar om uppvärmningen efter renoveringen.",
+  "For reference: standard packages on Main's buildings": "Som jämförelse: standardpaket på huvudspårets byggnader",
+  "Open the branch next to Main in Measures and pick what to combine": "Öppna grenen bredvid huvudspåret under Åtgärder och välj vad som ska slås ihop",
   "Combine…": "Slå ihop…",
   "Assumptions…": "Antaganden…",
   "Money over time": "Pengar över tid",
@@ -1740,41 +1740,234 @@ const SV: Record<string, string> = {
   "meets the climate goal (−{c} %) - or build your own below": "klarar klimatmålet (−{c} %) – eller bygg ditt eget nedan",
   "1 suggested package is not saved yet": "1 föreslaget paket är inte sparat än",
   "not saved": "inte sparat",
-  "Optimise the option": "Optimera alternativet",
-  "Saved in the option for {a}: the package with the lowest {o} that meets the climate goal.": "Sparat i alternativet för {a}: paketet med lägst {o} som klarar klimatmålet.",
-  "Every building in the option already has measures. Pick a building and choose \"this building\" to optimise it again.": "Alla byggnader i alternativet har redan åtgärder. Välj en byggnad och \"den här byggnaden\" för att optimera den igen.",
-  "Saved in the option for {n} of its buildings without measures.": "Sparat i alternativet för {n} av dess byggnader utan åtgärder.",
+  "Optimise the branch": "Optimera grenen",
+  "Saved in the branch for {a}: the package with the lowest {o} that meets the climate goal.": "Sparat i grenen för {a}: paketet med lägst {o} som klarar klimatmålet.",
+  "Every building in the branch already has measures. Pick a building and choose \"this building\" to optimise it again.": "Alla byggnader i grenen har redan åtgärder. Välj en byggnad och \"den här byggnaden\" för att optimera den igen.",
+  "Saved in the branch for {n} of its buildings without measures.": "Sparat i grenen för {n} av dess byggnader utan åtgärder.",
   "carbon from materials": "klimatpåverkan från material",
   "total carbon (materials + energy use)": "total klimatpåverkan (material + energianvändning)",
-  "Add to Option A with this design →": "Lägg till i Alternativ A med denna utformning →",
-  "Back to Option A": "Tillbaka till Alternativ A",
+  "Add to Main with this design →": "Lägg till i huvudspåret med denna utformning →",
+  "Back to Main": "Tillbaka till huvudspåret",
   "CO₂ from energy use after (t/yr)": "CO₂ från energianvändning efteråt (t/år)",
   "Climate goal met": "Klarar klimatmålet",
-  "Combine into Option A → ({n})": "Slå ihop med Alternativ A → ({n})",
+  "Combine into Main → ({n})": "Slå ihop med huvudspåret → ({n})",
   "Construction period": "Byggperiod",
-  "Copy this design into Option A": "Kopiera denna utformning till Alternativ A",
+  "Copy this design into Main": "Kopiera denna utformning till huvudspåret",
   "Cut in primary energy": "Minskning av primärenergi",
-  "Delete option": "Ta bort alternativ",
+  "Delete branch": "Ta bort gren",
   "Drop": "Släng",
   "Embodied carbon (t)": "Inbyggd klimatpåverkan (t)",
   "Energy bills saved a year": "Sparade energikostnader per år",
-  "In both {c} · only in Option A {a} · only in {name} {b}": "I båda {c} · bara i Alternativ A {a} · bara i {name} {b}",
+  "In both {c} · only in Main {a} · only in {name} {b}": "I båda {c} · bara i huvudspåret {a} · bara i {name} {b}",
   "Investment per m²": "Investering per m²",
-  "Option A's list is empty. Choose Option A in Step 1 and add buildings on the map.": "Alternativ A:s lista är tom. Välj Alternativ A i steg 1 och lägg till byggnader på kartan.",
-  "Option {l}": "Alternativ {l}",
+  "Main's list is empty. Choose Main in Step 1 and add buildings on the map.": "Huvudspårets lista är tom. Välj huvudspåret i steg 1 och lägg till byggnader på kartan.",
+  "Branch {l}": "Gren {l}",
   "Pick a building in one of the tables to design it.": "Välj en byggnad i någon av tabellerna för att utforma den.",
   "Save all": "Spara alla",
-  "Saving changes Option A.": "Att spara ändrar Alternativ A.",
+  "Saving changes Main.": "Att spara ändrar huvudspåret.",
   "Saving changes {name} only.": "Att spara ändrar bara {name}.",
   "Take this building out of {name}": "Ta bort byggnaden från {name}",
-  "The option open next to Option A": "Alternativet som är öppet bredvid Alternativ A",
-  "This building is in both options": "Byggnaden finns i båda alternativen",
-  "This building is in both options: switch between their designs": "Byggnaden finns i båda alternativen: växla mellan deras utformningar",
-  "This option's list is empty. Press \"Change its buildings (map)…\".": "Alternativets lista är tom. Tryck på \"Ändra dess byggnader (karta)…\".",
-  "Use this design in Option A →": "Använd denna utformning i Alternativ A →",
+  "The branch open next to Main": "Grenen som är öppen bredvid huvudspåret",
+  "This building is in both branches": "Byggnaden finns i båda grenarna",
+  "This building is in both branches: switch between their designs": "Byggnaden finns i båda grenarna: växla mellan deras utformningar",
+  "This branch's list is empty. Press \"Change its buildings (map)…\".": "Grenens lista är tom. Tryck på \"Ändra dess byggnader (karta)…\".",
+  "Use this design in Main →": "Använd denna utformning i huvudspåret →",
   "suggestion, not saved": "förslag, inte sparat",
   "{n} suggestions not saved": "{n} förslag inte sparade",
-  "Pick which of this option's designs and buildings go into Option A": "Välj vilka av alternativets utformningar och byggnader som ska in i Alternativ A",
+  "Pick which of this branch's designs and buildings go into Main": "Välj vilka av grenens utformningar och byggnader som ska in i huvudspåret",
+  "Material Bank": "Materialbank",
+  "Material\nBank": "Material-\nbank",
+  "\"{name}\" is already open in the Renovation Wizard.": "\"{name}\" är redan öppet i Renoveringsguiden.",
+  "Archive": "Arkiv",
+  "Archived projects are kept but not opened. Bring one back to work on it.": "Arkiverade projekt sparas men öppnas inte. Ta tillbaka ett för att arbeta vidare med det.",
+  "Back to Projects": "Tillbaka till Projekt",
+  "Before a restore on {d}": "Före en återställning {d}",
+  "Bring back": "Ta tillbaka",
+  "Copy…": "Kopiera…",
+  "Delete \"{name}\" for good, with its versions? This cannot be undone.": "Ta bort \"{name}\" för gott, med dess versioner? Det går inte att ångra.",
+  "Delete project": "Ta bort projekt",
+  "Designed buildings": "Utformade byggnader",
+  "Earlier versions": "Tidigare versioner",
+  "Earlier versions…": "Tidigare versioner…",
+  "Edit Main's list instead": "Ändra huvudspårets lista i stället",
+  "File": "Fil",
+  "Last changed": "Senast ändrat",
+  "Name of the copy": "Namn på kopian",
+  "Name of the new project": "Namn på det nya projektet",
+  "New name for the project": "Nytt namn på projektet",
+  "New project": "Nytt projekt",
+  "New project…": "Nytt projekt…",
+  "No earlier versions yet. The first one is kept the next time the project is changed.": "Inga tidigare versioner ännu. Den första sparas nästa gång projektet ändras.",
+  "No projects yet. Press New project….": "Inga projekt ännu. Tryck på Nytt projekt….",
+  "One version is kept for each day the project was changed: the project as it was before that day's first change.": "En version sparas för varje dag projektet ändrades: projektet som det var före dagens första ändring.",
+  "Open project…": "Öppna projekt…",
+  "Branches": "Grenar",
+  "Branches counts Main too.": "Grenar räknar med huvudspåret också.",
+  "Project": "Projekt",
+  "Projects": "Projekt",
+  "Projects are shared by everyone. Double-click a project to continue it; your work is saved as you go.": "Projekten delas av alla. Dubbelklicka på ett projekt för att fortsätta med det; ditt arbete sparas medan du arbetar.",
+  "Put \"{name}\" back as it was at: {v}? The project as it is now is kept as a version, so this can be undone.": "Återställ \"{name}\" som det var vid: {v}? Projektet som det är nu sparas som en version, så det går att ångra.",
+  "Rename project…": "Byt namn på projektet…",
+  "Restore version": "Återställ version",
+  "Save a copy as…": "Spara en kopia som…",
+  "Start of {d}": "Början av {d}",
+  "The archive is empty.": "Arkivet är tomt.",
+  "This project is open. Open another project first, then archive this one.": "Projektet är öppet. Öppna ett annat projekt först och arkivera sedan det här.",
+  "Version": "Version",
+  "open": "öppet",
+  "saved as you go": "sparas medan du arbetar",
+  "{name} (copy)": "{name} (kopia)",
+  "{n} archived projects": "{n} arkiverade projekt",
+  "Double-click a project, or select it and press Next. Branches counts Main too.": "Dubbelklicka på ett projekt, eller markera det och tryck på Nästa. Grenar räknar med huvudspåret också.",
+  "Continue \"{name}\"": "Fortsätt med \"{name}\"",
+  "Open or start a project…": "Öppna eller starta ett projekt…",
+  "It starts with an empty building list.": "Det börjar med en tom byggnadslista.",
+  "Continue where you left off, open a previous project, or start a new one.": "Fortsätt där du slutade, öppna ett tidigare projekt eller starta ett nytt.",
+  "Opening…": "Öppnar…",
+  "e.g. Guldheden blocks 2027": "t.ex. Guldhedens kvarter 2027",
+  "Start a new project": "Starta ett nytt projekt",
+  "Show archived projects ({n})": "Visa arkiverade projekt ({n})",
+  "Open a previous project": "Öppna ett tidigare projekt",
+  "No projects yet.": "Inga projekt ännu.",
+  "last changed {d} · {b} buildings · {o} options · {n} designed": "senast ändrat {d} · {b} byggnader · {o} alternativ · {n} utformade",
+  "Welcome": "Välkommen",
+  "Projects are shared by everyone using Poseidon. Your work is saved in the project as you go.": "Projekten delas av alla som använder Poseidon. Ditt arbete sparas i projektet medan du arbetar.",
+  "Open a previous project or start a new one.": "Öppna ett tidigare projekt eller starta ett nytt.",
+  "last opened": "senast öppnat",
+  "The energy model has no roof area for this building, so solar panels cannot be sized.": "Energimodellen har ingen takyta för den här byggnaden, så solpaneler kan inte dimensioneras.",
+  "Add solar panels on the roof": "Lägg till solpaneler på taket",
+  "Solar panels make electricity for the building's own use (fans, pumps, lifts, shared lighting); what it cannot use is sold. They do not change the heating, so they do not count toward the climate goal, which is primary energy for heating and hot water.": "Solpaneler gör el för byggnadens egen användning (fläktar, pumpar, hissar, belysning i gemensamma utrymmen); det som inte används säljs. De ändrar inte uppvärmningen, så de räknas inte mot klimatmålet, som gäller primärenergi för värme och varmvatten.",
+  "Roof covered:": "Täckt del av taket:",
+  "{a} m² of {r} m² roof · {k} kWp": "{a} m² av {r} m² tak · {k} kWp",
+  "Leave room for roof hatches, vents and walkways; on a flat roof the panel rows also need gaps so they do not shade each other.": "Lämna plats för takluckor, ventilation och gångytor; på ett platt tak behöver panelraderna också mellanrum så att de inte skuggar varandra.",
+  "Getting the solar production for this roof from PVGIS…": "Hämtar solelproduktionen för det här taket från PVGIS…",
+  "PVGIS (the EU's solar calculator) cannot be reached right now, so the production is not known yet. It is tried again every minute; the panels are saved with the design either way.": "PVGIS (EU:s solkalkylator) går inte att nå just nu, så produktionen är inte känd än. Det provas igen varje minut; panelerna sparas med utformningen ändå.",
+  "PVGIS could not calculate these settings: {e}": "PVGIS kunde inte räkna på de här inställningarna: {e}",
+  "System size": "Anläggningens storlek",
+  "Production": "Produktion",
+  "Hour by hour, the building uses solar power up to its own electricity use; the rest is sold": "Timme för timme använder byggnaden solel upp till sin egen elanvändning; resten säljs",
+  "Used in the building": "Används i byggnaden",
+  "Sold to the grid": "Säljs till nätet",
+  "Electricity saved and sold, first year": "El som sparas och säljs, första året",
+  "Present value over {n} years: savings minus investment, new panels after {l} years and upkeep": "Nuvärde över {n} år: besparingar minus investering, nya paneler efter {l} år och underhåll",
+  "Life-cycle result ({n} years)": "Livscykelresultat ({n} år)",
+  "Pays back after": "Återbetald efter",
+  "not within {n} years": "inte inom {n} år",
+  "CO₂ from electricity avoided": "CO₂ från el som undviks",
+  "Embodied carbon of the panels": "Inbyggd klimatpåverkan för panelerna",
+  "not available": "inte tillgänglig",
+  "Production per month": "Produktion per månad",
+  "PVGIS {db}, hourly, {y}; tilt {a}°, orientation {o}°.": "PVGIS {db}, timvärden, {y}; lutning {a}°, riktning {o}°.",
+  "Best tilt and orientation": "Bästa lutning och riktning",
+  "let PVGIS choose": "låt PVGIS välja",
+  "Tilt (0° = flat, 90° = upright)": "Lutning (0° = plant, 90° = lodrätt)",
+  "Orientation": "Riktning",
+  "Own angle": "Egen vinkel",
+  "(0 = south, −90 = east, 90 = west)": "(0 = söder, −90 = öster, 90 = väster)",
+  "Panel type": "Paneltyp",
+  "Mounting": "Montering",
+  "On racks, air behind the panels": "På stativ, luft bakom panelerna",
+  "Built into the roof (warmer, a little less output)": "Inbyggda i taket (varmare, lite lägre produktion)",
+  "Cables, inverter, dirt and snow; PVGIS suggests 14 %": "Kablar, växelriktare, smuts och snö; PVGIS föreslår 14 %",
+  "System losses": "Systemförluster",
+  "Solar radiation data": "Solinstrålningsdata",
+  "PVGIS-SARAH3 (satellite)": "PVGIS-SARAH3 (satellit)",
+  "PVGIS-ERA5 (weather model)": "PVGIS-ERA5 (vädermodell)",
+  "Shade from hills and terrain": "Skugga från berg och terräng",
+  "include": "ta med",
+  "(nearby buildings and trees are not included)": "(närliggande byggnader och träd ingår inte)",
+  "Panel power per m² covered": "Paneleffekt per täckt m²",
+  "Cost per kWp (excl. VAT)": "Kostnad per kWp (exkl. moms)",
+  "(empty = by size: {a} up to 100 kWp, {b} above)": "(tomt = efter storlek: {a} upp till 100 kWp, {b} över)",
+  "The building's own electricity use": "Byggnadens egen elanvändning",
+  "kWh per m² heated area a year": "kWh per m² uppvärmd area och år",
+  "Prices: a kWh used in the building saves {b} SEK, a kWh sold earns {s} SEK (excl. VAT, today's prices). Panels are replaced after {l} years; output falls {d} % a year; upkeep {o} % of the investment a year.": "Priser: en kWh som används i byggnaden sparar {b} kr, en kWh som säljs ger {s} kr (exkl. moms, dagens priser). Panelerna byts efter {l} år; produktionen minskar {d} % per år; underhåll {o} % av investeringen per år.",
+  "Solar panels": "Solpaneler",
+  "{k} kWp · {m} MWh a year": "{k} kWp · {m} MWh per år",
+  "{p} % of the roof": "{p} % av taket",
+  "+ solar panels (waiting for PVGIS)": "+ solpaneler (väntar på PVGIS)",
+  "Solar electricity": "Solel",
+  "worth": "värd",
+  "{k} kWp, {m} MWh a year": "{k} kWp, {m} MWh per år",
+  "{p} % of the roof - production not known yet": "{p} % av taket - produktionen är inte känd än",
+  "Solar panels {k} kWp": "Solpaneler {k} kWp",
+  "solar panels on {p} % of the roof": "solpaneler på {p} % av taket",
+  "no solar panels": "inga solpaneler",
+  "Combine into Main": "Slå ihop med huvudspåret",
+  "Combine \"{name}\" into Main": "Slå ihop ”{name}” med huvudspåret",
+  "Tick what should go into Main. Unticked changes stay in the branch. After combining, the robustness step, the staged plan and the report use the new Main.": "Kryssa i det som ska in i huvudspåret. Det som inte kryssas i stannar i grenen. Efter sammanslagningen använder robusthetssteget, etappplanen och rapporten det nya huvudspåret.",
+  "{n} parts were changed in Main after this branch changed them (marked \"Main changed\"). They are not ticked: tick them to replace Main's newer choice.": "{n} delar ändrades i huvudspåret efter att den här grenen ändrade dem (markerade ”Huvudspåret ändrat”). De är inte ikryssade: kryssa i dem för att ersätta huvudspårets nyare val.",
+  "Main now": "Huvudspåret nu",
+  "Add the building to Main (flagged)": "Lägg till byggnaden i huvudspåret (flaggad)",
+  "When this branch changed the part, Main had: {m}": "När den här grenen ändrade delen hade huvudspåret: {m}",
+  "Main changed": "Huvudspåret ändrat",
+  "Combining replaces Main's choice for this part": "Sammanslagningen ersätter huvudspårets val för den här delen",
+  "replaces Main's": "ersätter huvudspårets",
+  "Combine {n} into Main": "Slå ihop {n} med huvudspåret",
+  "Production from PVGIS (European Commission), averaged over 2019–2023. Used in the building = the hour-by-hour overlap with its own electricity use; the rest is sold. Included in the investment, the yearly saving, the life-cycle saving and the staged plan above. Not counted in the climate goal, which is about heating and hot water. Embodied carbon of the panels: not available.": "Produktion från PVGIS (Europeiska kommissionen), medelvärde 2019–2023. Används i byggnaden = överlappet timme för timme med dess egen elanvändning; resten säljs. Ingår i investeringen, den årliga besparingen, livscykelbesparingen och etappplanen ovan. Räknas inte i klimatmålet, som gäller värme och varmvatten. Inbyggd klimatpåverkan för panelerna: inte tillgänglig.",
+  "{n} buildings have solar panels but PVGIS has not answered yet: their production and cost are missing above.": "{n} byggnader har solpaneler men PVGIS har inte svarat än: deras produktion och kostnad saknas ovan.",
+  "Roof covered": "Täckt del av taket",
+  "Size": "Storlek",
+  "Production a year": "Produktion per år",
+  "Saving, first year": "Besparing, första året",
+  "Life-cycle result": "Livscykelresultat",
+  "CO₂ avoided a year": "CO₂ som undviks per år",
+  "Welcome to the Poseidon Renovation Planner": "Välkommen till Poseidons renoveringsplanerare",
+  "This short tour shows where things are. Press Next to go on, or close it at any time.": "Den här korta rundturen visar var saker finns. Tryck på Nästa för att fortsätta, eller stäng den när du vill.",
+  "The planning itself: choose buildings, design the measures, compare branches, spread the work over the years and make the report. Double-click an icon to open it.": "Själva planeringen: välj byggnader, utforma åtgärderna, jämför grenar, fördela arbetet över åren och gör rapporten. Dubbelklicka på en ikon för att öppna den.",
+  "Poseidon's buildings on a map. Click buildings or draw an area to put them on the list.": "Poseidons byggnader på en karta. Klicka på byggnader eller rita ett område för att lägga dem på listan.",
+  "The same buildings as a table with their data, ready to download to Excel.": "Samma byggnader som tabell med deras data, klar att ladda ner till Excel.",
+  "The measures, materials, prices and heating systems behind the calculations. Supplier price lists are uploaded here.": "Åtgärderna, materialen, priserna och värmesystemen bakom beräkningarna. Leverantörers prislistor laddas upp här.",
+  "Reports you have saved, to open, print or delete.": "Rapporter du har sparat, att öppna, skriva ut eller ta bort.",
+  "README": "README",
+  "A short guide to the whole tool.": "En kort guide till hela verktyget.",
+  "Start menu": "Startmenyn",
+  "Every window is here too, and so are the tours if you want to see them again.": "Alla fönster finns här också, och rundturerna om du vill se dem igen.",
+  "Switch between English and Swedish.": "Byt mellan engelska och svenska.",
+  "Pick a project from the list to carry on where you or a colleague left off. Projects are shared by everyone.": "Välj ett projekt i listan för att fortsätta där du eller en kollega slutade. Projekten är gemensamma för alla.",
+  "Or start a new, empty project and give it a name.": "Eller starta ett nytt, tomt projekt och ge det ett namn.",
+  "Look after your projects": "Sköt om dina projekt",
+  "Copy, rename, go back to an earlier version or archive the chosen project.": "Kopiera, byt namn, gå tillbaka till en tidigare version eller arkivera det valda projektet.",
+  "Open it": "Öppna det",
+  "Press Next to open the project.": "Tryck på Nästa för att öppna projektet.",
+  "Your project": "Ditt projekt",
+  "The File menu opens or starts another project, saves a copy, renames it or goes back to an earlier version. Your work is saved as you go.": "Fil-menyn öppnar eller startar ett annat projekt, sparar en kopia, byter namn eller går tillbaka till en tidigare version. Ditt arbete sparas medan du arbetar.",
+  "Five steps": "Fem steg",
+  "Buildings & data, Measures, Robustness & future climate, Staged plan and Report. Click a step to jump to it; you can go back and forth.": "Byggnader & data, Åtgärder, Robusthet och framtida klimat, Etappvis plan och Rapport. Klicka på ett steg för att gå dit; du kan gå fram och tillbaka.",
+  "What to do": "Vad du ska göra",
+  "Each step starts with a short explanation of what to do in it.": "Varje steg börjar med en kort förklaring av vad du gör i det.",
+  "In Measures you design Main, building by building, in 3D. Add Branch A, B… to try alternatives next to it, compare them, and combine the best into Main.": "I Åtgärder utformar du huvudspåret, byggnad för byggnad, i 3D. Lägg till Gren A, B… för att prova andra lösningar bredvid, jämföra dem och slå ihop det bästa med huvudspåret.",
+  "Energy prices, study period and the other assumptions behind the numbers.": "Energipriser, kalkylperiod och övriga antaganden bakom siffrorna.",
+  "Back and Next": "Tillbaka och Nästa",
+  "Move between the steps.": "Flytta mellan stegen.",
+  "Sections": "Avsnitt",
+  "The Wikells material register (walls, roof, ground floor), renovation and new-building measures, district heating, and supplier price lists.": "Wikells materialregister (väggar, tak, bottenbjälklag), åtgärder för renovering och nybyggnad, fjärrvärme och leverantörers prislistor.",
+  "Turn on editing to change values in the tables. Your values replace the Material Bank's and are used in the Wizard.": "Slå på redigering för att ändra värden i tabellerna. Dina värden ersätter Materialbankens och används i guiden.",
+  "Add your own": "Lägg till egna",
+  "Add rows or columns of your own.": "Lägg till egna rader eller kolumner.",
+  "Upload a supplier's price list (CSV or Excel), or connect a supplier's API with your key.": "Ladda upp en leverantörs prislista (CSV eller Excel), eller koppla en leverantörs API med din nyckel.",
+  "Shows all of Poseidon's buildings.": "Visar alla Poseidons byggnader.",
+  "Shows other apartment blocks too, so you can add ones Poseidon also owns.": "Visar även andra flerbostadshus, så att du kan lägga till sådana som Poseidon också äger.",
+  "Draw an area": "Rita ett område",
+  "Click corners on the map to select every Poseidon building inside.": "Klicka ut hörn på kartan för att välja alla Poseidons byggnader inom området.",
+  "Opens the Renovation Wizard with the buildings you selected.": "Öppnar renoveringsguiden med byggnaderna du valt.",
+  "3D view": "3D-vy",
+  "Opens the buildings in a 3D map of Gothenburg.": "Öppnar byggnaderna i en 3D-karta över Göteborg.",
+  "Download": "Ladda ner",
+  "Downloads the table as an Excel file.": "Laddar ner tabellen som en Excel-fil.",
+  "Your own columns": "Egna kolumner",
+  "Add columns of your own; click a cell to change a value.": "Lägg till egna kolumner; klicka i en cell för att ändra ett värde.",
+  "Changes are saved for everyone when you press this.": "Ändringarna sparas för alla när du trycker här.",
+  "Saved reports": "Sparade rapporter",
+  "Reports saved from the Wizard's last step. Double-click one to open it, print it or delete it.": "Rapporter som sparats i guidens sista steg. Dubbelklicka på en för att öppna, skriva ut eller ta bort den.",
+  "Tour": "Rundtur",
+  "Tour: {name}": "Rundtur: {name}",
+  "Don't show this tour again": "Visa inte den här rundturen igen",
+  "Finish": "Klar",
+  "Tour of the desktop": "Rundtur på skrivbordet",
+  "Tour of this window": "Rundtur i det här fönstret",
+  "Poseidon's buildings on a map, with the Building Table next to it: their data, ready to download to Excel.": "Poseidons byggnader på en karta, med byggnadstabellen bredvid: deras data, klar att ladda ner till Excel.",
+  "The table beside the map has every building with its data. Download it to Excel, add your own columns, and save changes for everyone.": "Tabellen bredvid kartan har varje byggnad med dess data. Ladda ner den till Excel, lägg till egna kolumner och spara ändringar för alla.",
 };
 
 export const README: Record<Lang, string> = {
@@ -1782,58 +1975,138 @@ export const README: Record<Lang, string> = {
 ===========================
 
 A tool for planning renovations in Poseidon's housing stock
-in Gothenburg.
+in Gothenburg: which buildings to renovate, how, what it
+costs, what it saves, and in which year.
 
-GETTING STARTED
-0. "Poseidon Map" shows the buildings found to be Poseidon's
-   from Boplats floor plans. Zoom in, then click other
-   apartment blocks to add the ones Poseidon also owns.
-1. Open "Buildings" and type an address in Gothenburg.
-   The building is added with its year built, heated area
-   (Atemp) and energy class from the energy certificate.
-2. Double-click a building to see its properties.
-3. Open the "Renovation Wizard" and choose which buildings
-   are part of the project.
-4. "3D view…" on the Poseidon Map opens the buildings in a 3D map of Gothenburg.
+THE DESKTOP
+- Renovation Wizard   the planning itself, step by step
+- Poseidon Map        Poseidon's buildings on a map, with
+                      the Building Table (their data) beside it
+- Material Bank       measures, materials, prices and
+                      heating systems; supplier price lists
+- Reports             saved reports, to open or print
 
-UNDER CONSTRUCTION
-- Current state (energy calculation), renovation packages
-  and the report.
-- Poseidon's property register (for now the list is only
-  saved in this browser).
+PROJECTS
+Everything you do is saved in a project, as you go.
+Projects are shared: everyone sees the same ones.
+- Opening the Wizard asks: open a previous project, or
+  start a new one.
+- File menu in the Wizard: open or start a project, save a
+  copy, rename, and go back to an earlier version (one is
+  kept for each day you worked).
+- Old projects can be archived and brought back.
+
+THE WIZARD, STEP BY STEP
+1. Buildings & data
+   Choose the buildings on the map or in the table. Rank
+   them to see which need renovation most; the top ones
+   are marked as priority.
+2. Measures
+   Design each building in 3D: walls, roof, ground floor,
+   windows and solar panels. Choose only the parts you want
+   to renovate and press the save button, or let Optimise
+   pick the package that best meets your goal.
+   This is Main. Add Branch A, B... to try alternatives
+   next to it, compare them, and combine what you like into
+   Main.
+   Solar panels: tick them, set how much of the roof they
+   cover; Advanced settings has tilt, orientation, panel
+   type and more. Production comes from PVGIS (the EU's
+   solar calculator).
+3. Robustness & future climate
+   How the options hold up if energy prices change and the
+   climate gets warmer.
+4. Staged plan
+   Spreads Main over the years within a budget, with
+   the city's climate goal as a milestone.
+5. Report
+   Everything above in one report, to save and print.
+
+GOOD TO KNOW
+- Heating stays district heating; the energy model
+  recalculates the heating after renovation.
+- The climate goal is Gothenburg's: each building's primary
+  energy for heating and hot water cut by 30 %. Solar
+  panels do not count toward it.
+- Prices, study period and other assumptions are under
+  "Assumptions..." in the Wizard.
 
 TIPS
 - Drag a window's title bar to move it.
 - Double-click the title bar to maximize.
 - Click EN / SV next to the clock to switch language.
+- A short tour starts when the page opens and when you open
+  a window. Tick "Don't show this tour again" to stop it;
+  the Start menu shows it again.
 `,
   sv: `POSEIDON RENOVERINGSPLANERARE
 ==============================
 
 Ett verktyg för att planera renoveringar i Poseidons bestånd
-i Göteborg.
+i Göteborg: vilka hus som ska renoveras, hur, vad det
+kostar, vad det sparar och vilket år.
 
-SÅ HÄR KOMMER DU IGÅNG
-0. "Beståndskarta" visar byggnader som Boplats planritningar
-   visar tillhör Poseidon. Zooma in och klicka på andra
-   flerbostadshus för att lägga till Poseidons övriga hus.
-1. Öppna "Fastigheter" och skriv en adress i Göteborg.
-   Byggnaden läggs till med byggår, Atemp och energiklass
-   från energideklarationen.
-2. Dubbelklicka på en byggnad för att se dess egenskaper.
-3. Öppna "Renoveringsguiden" och välj vilka byggnader
-   som ingår i projektet.
-4. "3D-vy…" på Poseidon-kartan öppnar byggnaderna i en 3D-karta över Göteborg.
+SKRIVBORDET
+- Renoveringsguiden   själva planeringen, steg för steg
+- Beståndskarta       Poseidons byggnader på en karta, med
+                      byggnadstabellen (deras data) bredvid
+- Materialbank        åtgärder, material, priser och
+                      värmesystem; leverantörers prislistor
+- Rapporter           sparade rapporter att öppna eller
+                      skriva ut
 
-UNDER UPPBYGGNAD
-- Nuläge (energiberäkning), åtgärdspaket och rapport.
-- Poseidons fastighetsregister (just nu sparas listan
-  bara i den här webbläsaren).
+PROJEKT
+Allt du gör sparas i ett projekt, medan du arbetar.
+Projekten är gemensamma: alla ser samma projekt.
+- När guiden öppnas väljer du: öppna ett tidigare projekt
+  eller starta ett nytt.
+- Fil-menyn i guiden: öppna eller starta ett projekt, spara
+  en kopia, byt namn och gå tillbaka till en tidigare
+  version (en sparas för varje dag du arbetat).
+- Gamla projekt kan arkiveras och tas fram igen.
+
+GUIDEN, STEG FÖR STEG
+1. Byggnader & data
+   Välj byggnaderna på kartan eller i tabellen. Rangordna
+   dem för att se vilka som behöver renoveras mest; de
+   översta markeras som prioriterade.
+2. Åtgärder
+   Utforma varje byggnad i 3D: väggar, tak, bottenbjälklag,
+   fönster och solpaneler. Välj bara de delar du vill
+   renovera och tryck på spara, eller låt Optimera välja
+   det paket som bäst uppfyller ditt mål.
+   Detta är huvudspåret. Lägg till Gren A, B... för att
+   prova andra lösningar bredvid, jämföra dem och slå ihop
+   det du vill ha med huvudspåret.
+   Solpaneler: kryssa i dem och ställ in hur stor del av
+   taket de täcker; under Avancerade inställningar finns
+   lutning, riktning, paneltyp med mera. Produktionen kommer
+   från PVGIS (EU:s solkalkylator).
+3. Robusthet och framtida klimat
+   Hur alternativen står sig om energipriserna ändras och
+   klimatet blir varmare.
+4. Etappvis plan
+   Fördelar huvudspåret över åren inom en budget, med
+   stadens klimatmål som delmål.
+5. Rapport
+   Allt ovan i en rapport att spara och skriva ut.
+
+BRA ATT VETA
+- Uppvärmningen är fortsatt fjärrvärme; energimodellen
+  räknar om värmen efter renoveringen.
+- Klimatmålet är Göteborgs: varje byggnads primärenergi för
+  värme och varmvatten ska minska med 30 %. Solpaneler
+  räknas inte in.
+- Priser, kalkylperiod och andra antaganden finns under
+  "Antaganden..." i guiden.
 
 TIPS
 - Dra i fönstrens titelrad för att flytta dem.
 - Dubbelklicka på titelraden för att maximera.
 - Klicka på EN / SV bredvid klockan för att byta språk.
+- En kort rundtur startar när sidan öppnas och när du
+  öppnar ett fönster. Kryssa i "Visa inte den här rundturen
+  igen" för att stänga av den; Startmenyn visar den igen.
 `,
 };
 

@@ -4,6 +4,7 @@
    certificate request queues. Module-level (not component state), so two open
    windows see the same numbers, nothing is requested twice, and closing a
    window never stops a run. */
+import { scopedKey } from "./projects";
 import { useSyncExternalStore } from "react";
 import type { BuildingHistory, FacadeDefectSummary } from "./planner/types";
 import { getBuildingEdits, putBuildingEdits, rcCached, rcRun, type RcBody, type RcRes, type RowEdits } from "./rc";
@@ -83,12 +84,13 @@ export async function saveFacade(rowId: string, summary: FacadeDefectSummary | n
   await putJson(`/api/poseidon/facade/${encodeURIComponent(rowId)}`, { value: summary });
 }
 
+/* Project keys (list, options, designs…) are read from and saved to the OPEN project (projects.ts). */
 export async function getSetting<T>(key: string): Promise<T | null> {
-  try { return (await getJson<{ value: T | null }>(`/api/poseidon/settings/${encodeURIComponent(key)}`)).value; }
+  try { return (await getJson<{ value: T | null }>(`/api/poseidon/settings/${encodeURIComponent(await scopedKey(key))}`)).value; }
   catch { return null; }
 }
 export async function putSetting(key: string, value: unknown) {
-  await putJson(`/api/poseidon/settings/${encodeURIComponent(key)}`, { value });
+  await putJson(`/api/poseidon/settings/${encodeURIComponent(await scopedKey(key))}`, { value });
 }
 
 /* ── EPSM RC queue ──────────────────────────────────────────────────────────

@@ -87,17 +87,17 @@ export function CatalogueWindow() {
     <>
       <div className="row" style={{ padding: "4px 4px 0", gap: 4, flexWrap: "wrap" }} role="toolbar">
         <button className={`btn${edit ? " pressed" : ""}`} aria-pressed={edit} onClick={() => setEdit((e) => !e)}
-          title={t("Edit values in the tables; your values replace the catalogue's and reach the Wizard")}>✎ {t(edit ? "Editing" : "Edit")}</button>
+          title={t("Edit values in the tables; your values replace the Material Bank's and reach the Wizard")}>✎ {t(edit ? "Editing" : "Edit")}</button>
         <button className="btn" onClick={() => setDialog({ kind: "row" })}>{t("Add row…")}</button>
         <button className="btn" onClick={() => setDialog({ kind: "column" })}>{t("Add column…")}</button>
         <span className="task-sep" style={{ height: 20 }} />
-        <button className="btn" onClick={() => setDialog({ kind: "upload" })}>{t("Upload catalogue…")}</button>
+        <button className="btn" onClick={() => setDialog({ kind: "upload" })}>{t("Upload price list…")}</button>
         <button className="btn" onClick={() => setDialog({ kind: "connect" })}>{t("Connect supplier API…")}</button>
         <span className="grow" />
         {st.error && <span className="small" style={{ color: "#a00000" }}>{st.error}</span>}
       </div>
       <div className="tabs" role="tablist" style={{ marginTop: 4 }}>
-        {([["register", "Wikells material register"], ["reno", "Renovation planning"], ["new", "New buildings"], ["heating", "District heating"], ["suppliers", "Supplier catalogues"]] as [Section, string][]).map(([k, label]) => (
+        {([["register", "Wikells material register"], ["reno", "Renovation planning"], ["new", "New buildings"], ["heating", "District heating"], ["suppliers", "Supplier price lists"]] as [Section, string][]).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={section === k} className={`tab${section === k ? " on" : ""}`} onClick={() => setSection(k)}>
             {t(label)}{k === "suppliers" && st.sources.length ? ` (${st.sources.length})` : ""}
           </button>
@@ -264,7 +264,7 @@ function ItemTable({ rows, edit, showGroupCol, showTech = true, extraCols = [] }
   const rec = useMemo(RECOMMENDED, [st.version]);
   const base = (uid: string, field: string) => {
     const i = SD_INDEX.get(uid)?.item as unknown as Record<string, unknown> | undefined;
-    return i ? `${t("Catalogue value")}: ${i[field] ?? "–"}` : undefined;
+    return i ? `${t("Material Bank value")}: ${i[field] ?? "–"}` : undefined;
   };
   const n = 7 + (showGroupCol ? 1 : 0) + cols.length + extraCols.length + (showTech ? 1 : 0) + (edit ? 1 : 0);
   return (
@@ -359,15 +359,15 @@ function SupplierSection({ pick, setPick, edit, onUpload, onConnect }: {
   const [msg, setMsg] = useState<string | null>(null);
   const src = st.sources.find((s) => s.id === pick) ?? st.sources[0] ?? null;
   const list = [
-    { key: "h:up", label: t("Uploaded catalogues"), head: true },
+    { key: "h:up", label: t("Uploaded price lists"), head: true },
     ...st.sources.filter((s) => s.kind === "upload").map((s) => ({ key: s.id, label: s.name, n: s.items.length })),
     { key: "h:api", label: t("Supplier connections (API)"), head: true },
     ...st.sources.filter((s) => s.kind === "api").map((s) => ({ key: s.id, label: s.name, n: s.items.length })),
   ];
   if (!st.sources.length) return (
     <div style={{ padding: 16, lineHeight: 1.6 }}>
-      <p>{t("No other catalogues yet. Upload a supplier's price list (CSV or Excel), or connect a supplier's API with your key so its catalogue is fetched automatically.")}</p>
-      <div className="row"><button className="btn" onClick={onUpload}>{t("Upload catalogue…")}</button><button className="btn" onClick={() => onConnect()}>{t("Connect supplier API…")}</button></div>
+      <p>{t("No supplier price lists yet. Upload a supplier's price list (CSV or Excel), or connect a supplier's API with your key so its price list is fetched automatically.")}</p>
+      <div className="row"><button className="btn" onClick={onUpload}>{t("Upload price list…")}</button><button className="btn" onClick={() => onConnect()}>{t("Connect supplier API…")}</button></div>
     </div>
   );
   const rows: CRow[] = (src?.items ?? []).map((i) => ({
@@ -395,7 +395,7 @@ function SupplierSection({ pick, setPick, edit, onUpload, onConnect }: {
             <span className="grow" />
             {src.kind === "api" && <><button className="btn" disabled={busy} onClick={sync}>{busy ? t("Syncing…") : t("Sync now")}</button>
               <button className="btn" onClick={() => onConnect(src)}>{t("Edit connection…")}</button></>}
-            <button className="btn" onClick={async () => { if (confirm(t("Delete the catalogue \"{c}\"?", { c: src.name }))) { await deleteSource(src.id); } }}>{t("Delete")}</button>
+            <button className="btn" onClick={async () => { if (confirm(t("Delete the price list \"{c}\"?", { c: src.name }))) { await deleteSource(src.id); } }}>{t("Delete")}</button>
             <input className="field" style={{ width: 200 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search…")} />
           </div>}
           {(msg || c?.last_error) && <div className="hint small" style={c?.last_error && !msg?.startsWith(t("Synced")) ? { color: "#a00000" } : undefined}>{msg ?? `${t("Last sync failed")}: ${c?.last_error}`}</div>}
@@ -465,7 +465,7 @@ function AddRowDialog({ chapter, onClose }: { chapter: number; onClose: () => vo
       <Field label="kg CO₂e"><input className="field grow" inputMode="decimal" value={f.co2} onChange={(e) => setF({ ...f, co2: e.target.value })} /></Field>
       <div className="hint small">{part
         ? t("This sub-chapter supplies the Wizard's {p} measures: with a U-value and a price per m² (or per window with its size, e.g. 12x12) the row becomes a measure.", { p: t(part) })
-        : t("This sub-chapter is not used by the Wizard; the row is listed in the catalogue only.")}</div>
+        : t("This sub-chapter is not used by the Wizard; the row is listed in the Material Bank only.")}</div>
     </Dialog>
   );
 }
@@ -479,7 +479,7 @@ function AddColumnDialog({ onClose }: { onClose: () => void }) {
       <button className="btn" onClick={onClose}>{t("Cancel")}</button></>}>
       <Field label={t("Column name")}><input className="field grow" autoFocus value={label} onChange={(e) => setLabel(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && label.trim()) { addColumn(label); onClose(); } }} placeholder={t("e.g. Supplier, Lead time, Note")} /></Field>
-      <div className="hint small">{t("The column appears in every catalogue table. Turn on ✎ Edit to fill in values.")}</div>
+      <div className="hint small">{t("The column appears in every Material Bank table. Turn on ✎ Edit to fill in values.")}</div>
     </Dialog>
   );
 }
@@ -521,13 +521,13 @@ function UploadDialog({ onClose }: { onClose: (id?: string) => void }) {
     catch (e) { setErr((e as Error).message); setBusy(false); }
   };
   return (
-    <Dialog title={t("Upload catalogue")} onClose={() => onClose()} width={620} buttons={<>
+    <Dialog title={t("Upload price list")} onClose={() => onClose()} width={620} buttons={<>
       <button className="btn default" disabled={!table || map.desc == null || !name.trim() || busy} onClick={save}>{busy ? t("Saving…") : t("Upload")}</button>
       <button className="btn" onClick={() => onClose()}>{t("Cancel")}</button></>}>
       <Field label={t("File (CSV or Excel .xlsx)")}><input type="file" accept=".csv,.txt,.xlsx" onChange={(e) => onFile(e.target.files?.[0])} /></Field>
       {err && <div className="hint small" style={{ color: "#a00000" }}>{err}</div>}
       {table && <>
-        <Field label={t("Catalogue name")}><input className="field grow" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label={t("Price list name")}><input className="field grow" value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <div className="small">{t("{n} rows. Which column is which?", { n: table.rows.length })}{table.sheet ? ` (${t("sheet")} “${table.sheet}”)` : ""}</div>
         {MAP_FIELDS.map(([f, label]) => (
           <Field key={f} label={t(label) + (f === "desc" ? " *" : "")}>
@@ -570,7 +570,7 @@ function ConnectDialog({ source, onClose }: { source?: Source; onClose: (id?: st
       <button className="btn default" disabled={busy || !f.name.trim() || !f.url.trim() || !mapping.desc} onClick={() => save(true)}>{busy ? t("Connecting…") : t("Save and sync")}</button>
       <button className="btn" disabled={busy || !f.name.trim() || !f.url.trim()} onClick={() => save(false)}>{t("Save")}</button>
       <button className="btn" onClick={() => onClose()}>{t("Cancel")}</button></>}>
-      <div className="hint small">{t("For suppliers that offer a product/price API returning JSON. Your key is stored on the Poseidon server and is never shown again or sent to the browser; the server fetches the catalogue itself (HTTPS only) and refreshes it once a day when the catalogue is opened.")}</div>
+      <div className="hint small">{t("For suppliers that offer a product/price API returning JSON. Your key is stored on the Poseidon server and is never shown again or sent to the browser; the server fetches the price list itself (HTTPS only) and refreshes it once a day when the Material Bank is opened.")}</div>
       <Field label={t("Supplier name")}><input className="field grow" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Beijer, Ahlsell, Byggmax" /></Field>
       <Field label={t("API address (URL)")}><input className="field grow" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="https://api.supplier.se/v1/products" /></Field>
       <Field label={t("How the key is sent")}><select className="field grow" value={f.auth} onChange={(e) => setF({ ...f, auth: e.target.value as Connector["auth"] })}>
@@ -583,7 +583,7 @@ function ConnectDialog({ source, onClose }: { source?: Source; onClose: (id?: st
       {f.auth !== "none" && <Field label={t("API key")}><input className="field grow" type="password" autoComplete="off" value={f.api_key} onChange={(e) => setF({ ...f, api_key: e.target.value })}
         placeholder={c?.key_hint ? `${t("stored")}: ${c.key_hint} — ${t("leave empty to keep")}` : ""} /></Field>}
       <Field label={t("Item list path")}><input className="field grow" value={f.items_path} onChange={(e) => setF({ ...f, items_path: e.target.value })} placeholder={t("e.g. data.products (empty = the response itself)")} /></Field>
-      <div className="small" style={{ marginTop: 4 }}>{t("Which field in the supplier's items is which catalogue field (dotted paths allowed, e.g. price.sek):")}</div>
+      <div className="small" style={{ marginTop: 4 }}>{t("Which field in the supplier's items is which Material Bank field (dotted paths allowed, e.g. price.sek):")}</div>
       {MAP_FIELDS.map(([k, label]) => (
         <Field key={k} label={t(label) + (k === "desc" ? " *" : "")}><input className="field grow" value={mapping[k] ?? ""} onChange={(e) => setMapping({ ...mapping, [k]: e.target.value })} /></Field>
       ))}

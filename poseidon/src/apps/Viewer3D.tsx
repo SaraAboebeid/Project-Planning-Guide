@@ -80,8 +80,8 @@ export default function Viewer3D() {
       if (m.type !== "action") return;
       const label = m.address ?? m.rowId ?? "";
       if (m.action === "table") {
-        const a = APPS.stocktable;
-        wm.open("stocktable", { title: a.title, icon: a.icon, w: a.w, h: a.h, props: { filter: m.address?.split("|")[0].trim() ?? "" } });
+        const a = APPS.stockmap;   // the map window holds the Building Table too
+        wm.open("stockmap", { title: a.title, icon: a.icon, w: a.w, h: a.h, props: { filter: m.address?.split("|")[0].trim() ?? "" } });
       } else if (m.action === "history" && m.rowId) openHistory(wm, m.rowId, label);
       else if (m.action === "facade" && m.rowId) openFacade(wm, m.rowId, label);
       else if (m.action === "toggle") await toggleBuilding(m);

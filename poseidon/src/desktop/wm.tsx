@@ -179,7 +179,7 @@ export function WindowFrame({ win, active, children, menu, status }: {
       className={`window${active ? " active" : ""}${win.max ? " maximized" : ""}`}
       style={{ left: win.x, top: win.y, width: win.w, height: win.h }}
       onPointerDownCapture={() => { if (!active) focus(win.id); }}
-      role="dialog" aria-label={winTitle(win)}
+      role="dialog" aria-label={winTitle(win)} data-win={win.id}
     >
       <div className="title-bar" onPointerDown={start("move")} onPointerMove={moveTo} onPointerUp={end}
         onDoubleClick={() => toggleMax(win.id)}>

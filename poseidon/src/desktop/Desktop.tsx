@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useWM, WindowFrame, MessageBoxes, winTitle, type Win } from "./wm";
 import { BrandMark, PixelIcon } from "../icons/PixelIcon";
 import { locale, setLang, useLang } from "../i18n";
-import { APPS, openApp } from "../apps/launch";
+import { APPS, openApp, openWizard } from "../apps/launch";
 import StockMap from "../apps/StockMap";
 import StockTable from "../apps/StockTable";
 import CsvImport from "../apps/CsvImport";
@@ -15,12 +15,19 @@ import Viewer3D from "../apps/Viewer3D";
 import { ReportView, ReportsFolder } from "../apps/ReportsApps";
 import { CatalogueWindow } from "../apps/Catalogue";
 import MeasuresDesigner from "../apps/MeasuresDesigner";
+import { TourHost, requestTour, tourFor } from "./Tour";
 
-const DESKTOP_ICONS = ["stockmap", "stocktable", "wizard", "catalogue", "reports", "readme"] as const;
+const DESKTOP_ICONS = ["wizard", "stockmap", "catalogue", "reports", "readme"] as const;
 
 function renderApp(win: Win): ReactNode {
   switch (win.app) {
-    case "stockmap": return <div className="window-body flush"><StockMap /></div>;
+    // map and Building Table in one window (2026-12-30, user)
+    case "stockmap": return (
+      <div className="window-body flush" style={{ display: "flex", flexDirection: "column", gap: 4, minHeight: 0 }}>
+        <div className="col" style={{ flex: "0 0 50%", minHeight: 0 }}><StockMap withTable /></div>
+        <div className="col grow" style={{ minHeight: 0, borderTop: "1px solid #808080" }}><StockTable win={win} inMap /></div>
+      </div>
+    );
     case "stocktable": return <div className="window-body flush"><StockTable win={win} /></div>;
     case "csvimport": return <CsvImport />;
     case "wizard": return <Wizard win={win} />;
@@ -84,14 +91,23 @@ function StartMenu({ onClose }: { onClose: () => void }) {
         <b>Poseidon</b> {t("Planner")}
       </div>
       <ul>
-        {item("stockmap")}
-        {item("stocktable")}
-        {item("csvimport")}
         {item("wizard")}
+        {item("stockmap")}
+        {item("csvimport")}
         {item("catalogue")}
         {item("reports")}
         <li className="sep" />
         {item("readme", "Help (README)")}
+        <li><button onClick={() => { requestTour("desktop", undefined, true); onClose(); }}>
+          <PixelIcon name="info" size={24} />{t("Tour of the desktop")}
+        </button></li>
+        {(() => {
+          const top = [...wm.wins].reverse().find((w) => !w.min);
+          const tour = top ? tourFor(top) : null;
+          return top && tour ? <li><button onClick={() => { requestTour(tour, top.id, true); onClose(); }}>
+            <PixelIcon name="info" size={24} />{t("Tour of this window")}
+          </button></li> : null;
+        })()}
         {item("about", "About Poseidon…")}
         <li className="sep" />
         <li><button onClick={() => { setLang(lang === "en" ? "sv" : "en"); onClose(); }}>
@@ -112,6 +128,8 @@ export default function Desktop() {
   useEffect(() => {
     try {
       if (!localStorage.getItem("poseidon-seen")) { openApp(wm, "readme"); localStorage.setItem("poseidon-seen", "1"); }
+      // Another project was just opened (projects.ts reloads the page): continue in the Wizard.
+      if (sessionStorage.getItem("poseidon-open-wizard")) { sessionStorage.removeItem("poseidon-open-wizard"); openWizard(wm, "all", false); }
     } catch { /* storage blocked */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -152,6 +170,7 @@ export default function Desktop() {
         </div>
         <div className="tray"><LangSwitch /><BrandMark size={16} /><Clock /></div>
       </footer>
+      <TourHost />
       <MessageBoxes />
     </>
   );

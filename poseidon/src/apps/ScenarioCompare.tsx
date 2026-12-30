@@ -116,23 +116,23 @@ export default function ScenarioCompare({ columns, rows, prices, studyYears, goa
           </tbody>
         </table>
       </div>
-      <div className="small muted">{t("Bold = the best in the row. Every column is worked out the same way (the optimiser's estimate, anchored on each building's energy model), so the columns compare fairly; the Measures table shows the full energy model for the option that is open.")}</div>
+      <div className="small muted">{t("Bold = the best in the row. Every column is worked out the same way (the optimiser's estimate, anchored on each building's energy model), so the columns compare fairly; the Measures table shows the full energy model for the branch that is open.")}</div>
 
       {columns.length > 1 && (
         <fieldset className="group" style={{ marginTop: 4 }}>
-          <legend>{t("What changes compared with Option A")}</legend>
+          <legend>{t("What changes compared with Main")}</legend>
           <div className="row" style={{ gap: 6, marginBottom: 4 }}>
-            <span>{t("Option:")}</span>
+            <span>{t("Branch:")}</span>
             <select className="field" value={diffOf} onChange={(e) => setDiffOf(e.target.value)}>
               {columns.slice(1).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
-            <span className="small muted">{diffs.length ? t("{n} buildings changed", { n: diffs.length }) : t("Nothing changed yet - every building follows Option A.")}</span>
+            <span className="small muted">{diffs.length ? t("{n} buildings changed", { n: diffs.length }) : t("Nothing changed yet - every building follows Main.")}</span>
           </div>
           {diffs.length > 0 && (
             <div className="sunken-panel" style={{ padding: 0 }}>
               <table className="list sheet">
                 <thead><tr>
-                  <th>{t("Building")}</th><th>{t("Part")}</th><th>{t("Option A")}</th><th>{target?.name}</th>
+                  <th>{t("Building")}</th><th>{t("Part")}</th><th>{t("Main")}</th><th>{target?.name}</th>
                   <th className="num">{t("Investment")}</th><th className="num">{t("Life-cycle cost")}</th>
                   <th className="num">{t("Embodied CO₂ (t)")}</th><th className="num">{t("Climate goal")}</th>
                 </tr></thead>
@@ -157,7 +157,7 @@ export default function ScenarioCompare({ columns, rows, prices, studyYears, goa
               </table>
             </div>
           )}
-          <div className="small muted" style={{ marginTop: 4 }}>{t("Differences are the option minus Option A; − is Option A's choice, + the option's. Climate goal: primary energy, goal {g} kWh/m².", { g: goal })}</div>
+          <div className="small muted" style={{ marginTop: 4 }}>{t("Differences are the branch minus Main; − is Main's choice, + the branch's. Climate goal: primary energy, goal {g} kWh/m².", { g: goal })}</div>
         </fieldset>
       )}
     </div>

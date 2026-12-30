@@ -104,11 +104,12 @@ export function ReportsFolder() {
             </div>
           ) : (
             <table className="list">
-              <thead><tr><th>{t("Name")}</th><th>{t("Saved")}</th><th className="num">{t("Buildings")}</th><th className="num">{t("Measures")}</th></tr></thead>
+              <thead><tr><th>{t("Name")}</th><th>{t("Project")}</th><th>{t("Saved")}</th><th className="num">{t("Buildings")}</th><th className="num">{t("Measures")}</th></tr></thead>
               <tbody>
                 {items.map((r) => (
                   <tr key={r.id} className={sel === r.id ? "sel" : ""} onClick={() => setSel(r.id)} onDoubleClick={() => openReport(wm, r.id, r.title)}>
                     <td><span className="row" style={{ gap: 4 }}><PixelIcon name="report" size={16} />{r.title}</span></td>
+                    <td>{r.project ?? <span className="muted">–</span>}</td>
                     <td>{new Date(r.created_at).toLocaleString(locale())}</td>
                     <td className="num">{r.buildings}</td><td className="num">{r.measures}</td>
                   </tr>

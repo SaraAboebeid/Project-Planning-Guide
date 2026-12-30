@@ -245,7 +245,8 @@ export interface TableEmbed {
   toolbar?: import("react").ReactNode;
 }
 
-export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmbed }) {
+/** inMap: shown next to the map in the Poseidon Map window (no "Open map" button). */
+export default function StockTable({ win, embed, inMap = false }: { win?: Win; embed?: TableEmbed; inMap?: boolean }) {
   const wm = useWM();
   const [, t] = useLang();
   const { sync } = useSync();
@@ -373,7 +374,7 @@ export default function StockTable({ win, embed }: { win?: Win; embed?: TableEmb
           <span className="row" style={{ gap: 6 }}><PixelIcon name="report" size={16} />{t("Download Excel…")}</span>
         </button>
         {!embed && <button className="btn" onClick={() => openApp(wm, "csvimport")}>{t("Import CSV…")}</button>}
-        {!embed && <button className="btn" onClick={() => openApp(wm, "stockmap")}>{t("Open map")}</button>}
+        {!embed && !inMap && <button className="btn" onClick={() => openApp(wm, "stockmap")}>{t("Open map")}</button>}
         <button className="btn" disabled={prog.running || !allBodies.length} onClick={() => rerunAll(allBodies)}>{t("Re-run RC")}</button>
         <span className="tb-sep" />
         {!embed && <button className="btn" disabled={!data} onClick={newRow}>{t("Add row")}</button>}

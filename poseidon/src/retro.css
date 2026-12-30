@@ -120,6 +120,14 @@ img.px, svg.px { image-rendering: pixelated; shape-rendering: crispEdges; }
 }
 .menu-bar > button:hover, .menu-bar > button.open { box-shadow: var(--raised); }
 .menu-bar u { text-decoration: underline; }
+/* A menu bar's drop-down (Wizard ▸ File, 2026-12-30) - looks like the Start menu's list. */
+.menu-bar { position: relative; }
+.menu-drop { position: absolute; left: 0; top: 100%; z-index: 9000; list-style: none; margin: 0; padding: 2px; min-width: 200px;
+  background: var(--face); box-shadow: var(--raised); }
+.menu-drop li button { display: block; width: 100%; text-align: left; font: inherit; background: none; border: 0; padding: 3px 18px; cursor: default; }
+.menu-drop li button:hover:not(:disabled) { background: var(--select); color: #fff; }
+.menu-drop li button:disabled { color: var(--shadow); }
+.menu-drop li.sep { height: 2px; margin: 3px 2px; box-shadow: var(--groove); }
 
 .window-body { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 4px 3px 3px; overflow: auto; }
 .window-body.flush { margin: 2px 0 0; }
