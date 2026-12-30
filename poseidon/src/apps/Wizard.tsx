@@ -31,7 +31,7 @@ import { DesignerBody } from "./MeasuresDesigner";
 import { OptimiserPanel } from "./OptimiserPanel";
 import { addScenarioBuildings, createScenario, deleteScenario, loadScenarios, markScenarioMerged, nextOptionName, removeScenarioBuilding, renameScenario, resetScenarioBuilding, setActiveScenario, setScenarioChoices, setScenarioList, useScenarios, type Scenario } from "../scenarios";
 import { useStock, entrances, type Row } from "../useStock";
-import { getSetting, putSetting } from "../stockStore";
+import { getSetting, putSetting, setRcPriority } from "../stockStore";
 import { inspectStreetView } from "../facadeRun";
 import { download, xlsxBlob } from "../xlsx";
 import { CRITERION_COLORS, WEIGHT_PRESETS, type CriterionKey, type PriorityResult } from "../planner/retrofitPriority";
@@ -763,6 +763,8 @@ function WizardInner({ win, onStart }: { win?: Win; onStart: () => void }) {
     const order = (m: ReportMaterial) => MEASURE_COMPONENTS.indexOf(m.part as MeasureComponent);
     return { total: [...total.values()].sort((a, b) => order(a) - order(b) || b.cost - a.cost), byBuilding };
   };
+  // the energy model runs the buildings on the list (and the open branch's) before the rest of the stock
+  useEffect(() => { setRcPriority([...measureRows, ...scenRows].flatMap((r) => r.ids)); }, [measureRows, scenRows]);
   /* Solar production per building and settings (PVGIS, cached); a new answer re-computes the tables. */
   const pvWanted = useMemo(() => {
     const out: { lat: number; lon: number; s: NonNullable<ReturnType<typeof pvOf>> }[] = [];

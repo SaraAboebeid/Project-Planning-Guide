@@ -210,6 +210,7 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
       id: b.id, label: r.b.addr ?? r.id, outline: b.poly, color,
       heightM: own?.height_used ?? rc.height_used ?? (Number(r.v.height_m) || fl * 3),
       floors: fl, windowShare: wallA + winA > 0 ? winA / (wallA + winA) : 0.2,
+      shared: own?.party_walls ?? undefined,
     };
   });
   const partName = (c: BimPart) => t(c === "Floor" ? "Ground floor" : c);
@@ -329,12 +330,15 @@ export function DesignerBody({ rowId, initial: initialProp, embedded = false, ot
           {bim.length ? (
             <BuildingBim3D buildings={bim}
               picked={step === "Heating" ? null : step === "PV" ? "Roof" : (step as BimPart)} onPick={(p) => setStep(p)}
-              partLabel={{ Walls: partName("Walls"), Windows: partName("Windows"), Roof: partName("Roof"), Floor: partName("Floor") }} />
+              partLabel={{ Walls: partName("Walls"), Windows: partName("Windows"), Roof: partName("Roof"), Floor: partName("Floor") }}
+              sharedLabel={t("Wall shared with the next entrance or building: no heat lost through it, no windows")} />
           ) : <div className="hint" style={{ margin: 8 }}>{t("No outline for this building on the map.")}</div>}
         </div>
         <div className="small row" style={{ flexWrap: "wrap", gap: "2px 10px" }}>
           {(["Walls", "Windows", "Roof", "Floor"] as BimPart[]).map((k) => <span key={k} className="row" style={{ gap: 3 }}><span style={{ width: 10, height: 10, background: MEASURE_COL[k][0], border: "1px solid #808080" }} />{partName(k)}</span>)}
           <span className="row" style={{ gap: 3 }}><span style={{ width: 10, height: 10, background: "#dcd9d0", border: "1px solid #808080" }} />{t("no measure")}</span>
+          {bim.some((b) => b.shared?.length) && <span className="row" style={{ gap: 3 }} title={t("Wall shared with the next entrance or building: no heat lost through it, no windows")}>
+            <span style={{ width: 10, height: 10, background: "#7d7d7d", opacity: 0.5, border: "1px solid #808080" }} />{t("shared wall")}</span>}
         </div>
         <div className="small muted">{t("Built from the building's outline and the energy model's floors, height and window share. Click a wall, window, roof or floor to work on it; drag to turn, scroll to zoom.")}</div>
       </div>}

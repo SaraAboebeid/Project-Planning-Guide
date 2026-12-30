@@ -1968,6 +1968,8 @@ const SV: Record<string, string> = {
   "Tour of this window": "Rundtur i det här fönstret",
   "Poseidon's buildings on a map, with the Building Table next to it: their data, ready to download to Excel.": "Poseidons byggnader på en karta, med byggnadstabellen bredvid: deras data, klar att ladda ner till Excel.",
   "The table beside the map has every building with its data. Download it to Excel, add your own columns, and save changes for everyone.": "Tabellen bredvid kartan har varje byggnad med dess data. Ladda ner den till Excel, lägg till egna kolumner och spara ändringar för alla.",
+  "Wall shared with the next entrance or building: no heat lost through it, no windows": "Vägg mot nästa trappuppgång eller byggnad: ingen värme går förlorad genom den, inga fönster",
+  "shared wall": "gemensam vägg",
 };
 
 export const README: Record<Lang, string> = {

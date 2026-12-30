@@ -20,6 +20,7 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import math
 import sqlite3
 from functools import lru_cache
 from pathlib import Path
@@ -415,6 +416,80 @@ def _extra_outlines() -> dict[str, dict]:
     return _extra_cache["data"]
 
 
+# ── Shared walls between entrances and touching blocks (2026-12-30, user) ────
+# A block split into one building per entrance (split_by_entrance.py), or a block that touches
+# the next one, has walls with heated rooms on both sides: no heat loss and no windows there
+# (Doktor Forselius backe: the cut walls between entrances were modelled as outside walls with
+# windows). Same rule as tools/se/terraced_houses.py for houses: an edge of at least
+# PARTY_MIN_EDGE_M whose midpoint lies within PARTY_TOUCH_M of another building's outline is
+# shared. The RC model (rc_engine) treats walls with these midpoints as adiabatic.
+PARTY_TOUCH_M = 0.6
+PARTY_MIN_EDGE_M = 2.0
+_party_cache: dict = {"mtime": None, "tree": None, "polys": [], "ids": [], "rings": {}}
+
+
+def _party_index():
+    from shapely.geometry import Polygon
+    from shapely.strtree import STRtree
+    mt = MAP_FILE.stat().st_mtime
+    if _party_cache["mtime"] != mt:
+        polys, ids, rings = [], [], {}
+        lat0 = 57.7
+        kx, ky = 111320.0 * math.cos(math.radians(lat0)), 110540.0
+        for b in json.loads(MAP_FILE.read_text(encoding="utf-8")).get("buildings", []):
+            ring = b.get("poly") or []
+            if len(ring) < 3:
+                continue
+            xy = [((lon - 11.97) * kx, (lat - lat0) * ky) for lon, lat in ring]
+            try:
+                pg = Polygon(xy)
+                if not pg.is_valid:
+                    pg = pg.buffer(0)
+            except Exception:  # noqa: BLE001 - an odd outline is skipped, not fatal
+                continue
+            polys.append(pg); ids.append(b["id"]); rings[b["id"]] = (ring, xy)
+        _party_cache.update(mtime=mt, tree=STRtree(polys) if polys else None, polys=polys, ids=ids, rings=rings)
+    return _party_cache
+
+
+def _party_walls(body_id: str) -> list[list[float]]:
+    """[[lon, lat], …] midpoints of the outline's walls shared with another building."""
+    from shapely.geometry import Point
+    try:
+        ix = _party_index()
+    except OSError:
+        return []
+    got = ix["rings"].get(body_id)
+    if not got or ix["tree"] is None:
+        return []
+    ring, xy = got
+    me = ix["ids"].index(body_id)
+    mine = ix["polys"][me]
+    n = len(xy) - (1 if xy[0] == xy[-1] else 0)
+
+    def neighbour(j: int) -> bool:
+        if j == me:
+            return False
+        other = ix["polys"][j]
+        # a second outline of the SAME building (two sources) overlaps it: not a neighbour
+        try:
+            return mine.intersection(other).area < 0.2 * min(mine.area, other.area)
+        except Exception:  # noqa: BLE001
+            return False
+
+    out = []
+    for i in range(n):
+        (x0, y0), (x1, y1) = xy[i], xy[(i + 1) % n]
+        if math.hypot(x1 - x0, y1 - y0) < PARTY_MIN_EDGE_M:
+            continue
+        mid = Point((x0 + x1) / 2, (y0 + y1) / 2)
+        near = ix["tree"].query(mid.buffer(PARTY_TOUCH_M))
+        if any(ix["polys"][int(j)].distance(mid) < PARTY_TOUCH_M and neighbour(int(j)) for j in near):
+            (lo0, la0), (lo1, la1) = ring[i], ring[(i + 1) % n]
+            out.append([round((lo0 + lo1) / 2, 7), round((la0 + la1) / 2, 7)])
+    return out
+
+
 def _inputs_key(b: "RcBody", epw_name: str) -> str:
     rec = _clean_recorded(b.recorded_u)
     parts = [_clean_edits(b.edits), _model_token(), epw_name, RESULT_VERSION,
@@ -424,6 +499,9 @@ def _inputs_key(b: "RcBody", epw_name: str) -> str:
     extra = _extra_outlines().get(b.id)
     if extra:   # a Lantmäteriet-only outline: its own record decides the result
         parts.append({k: v for k, v in extra.items() if k != "coordinates"})
+    party = _party_walls(b.id)
+    if party:   # only when present, so results without shared walls stay cached
+        parts.append({"party_walls": party, "v": 2})   # v2: the midpoints are in the result too
     return hashlib.sha1(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
@@ -497,6 +575,12 @@ def _rc_run(req: RcRun) -> dict:
             # Recorded renovations first, then the table's own values on top (a
             # typed value wins). u_floor is not a Step 2 table field, so it goes
             # through the planner's recorded-U path too.
+            # walls shared with the next entrance or block: no heat loss, no windows
+            # (before the edits: "shared walls: off" in the table removes them again)
+            if not building.get("party_wall_midpoints"):
+                party = _party_walls(b.id)
+                if party:
+                    building = {**building, "party_wall_midpoints": party}   # a copy: the planner's record stays as it is
             rec = _clean_recorded(b.recorded_u)
             if e.get("u_floor"):
                 rec["floor"] = e["u_floor"]
@@ -534,6 +618,7 @@ def _rc_run(req: RcRun) -> dict:
                 # the main planner's rules that applied (RESULT_VERSION 5)
                 "ventilation": building.get("vent_declared"), "ventilation_source": building.get("vent_source"),
                 "shared_walls": len(building.get("party_wall_midpoints") or []),
+                "party_walls": building.get("party_wall_midpoints") or None,   # [lon, lat] midpoints: the 3D view draws them windowless
                 "terraced": building.get("terraced"), "heated_basement": bool(building.get("heated_basement")),
                 "floors_source": building.get("floors_source"),
                 "height_note": building.get("height_corrected_reason"), "outline_height_m": building.get("height_corrected_from_m"),

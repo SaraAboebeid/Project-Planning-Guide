@@ -123,12 +123,23 @@ async function pump() {
   set((s) => ({ prog: { ...s.prog, running: false } }));
 }
 
+/** Bodies the user is working on (the Wizard's list): they jump the queue (2026-12-30). */
+let rcFirst = new Set<string>();
+const byPriority = () => {
+  if (!rcFirst.size) return;
+  queue = [...queue.filter((q) => rcFirst.has(q.body.id)), ...queue.filter((q) => !rcFirst.has(q.body.id))];
+};
+export function setRcPriority(ids: string[]) {
+  rcFirst = new Set(ids);
+  byPriority();
+}
+
 function enqueue(bodies: RcBody[], opts: { priority?: boolean; force?: boolean } = {}) {
   if (!bodies.length) return;
   const ids = new Set(bodies.map((b) => b.id));
   queue = queue.filter((q) => !ids.has(q.body.id));   // newer inputs replace queued ones
   const items = bodies.map((body) => ({ body, force: !!opts.force }));
-  if (opts.priority) queue.unshift(...items); else queue.push(...items);
+  if (opts.priority) queue.unshift(...items); else { queue.push(...items); byPriority(); }
   set((s) => {
     const rc = { ...s.rc };
     ids.forEach((id) => delete rc[id]);                  // "…" while it runs

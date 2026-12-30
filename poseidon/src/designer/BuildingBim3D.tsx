@@ -14,6 +14,8 @@ export type BimPart = "Walls" | "Windows" | "Roof" | "Floor";
 export interface BimBuilding {
   id: string; label: string; outline: [number, number][];   // [lon, lat]
   heightM: number; floors: number; windowShare: number;
+  /** Midpoints [lon, lat] of walls shared with a neighbour: drawn plain grey, without windows. */
+  shared?: [number, number][];
   color: Record<BimPart, string>;
 }
 /** An added layer, outside first in each list. */
@@ -51,12 +53,14 @@ const disposeGroup = (g: THREE.Group) => {
   g.clear();
 };
 
-export default function BuildingBim3D({ buildings, onPick, picked, partLabel, explode = false, layers }: {
+export default function BuildingBim3D({ buildings, onPick, picked, partLabel, explode = false, layers, sharedLabel }: {
   buildings: BimBuilding[]; onPick: (part: BimPart) => void; picked?: BimPart | null;
   /** The parts' names in the user's language (hover label). */
   partLabel?: Record<BimPart, string>;
   explode?: boolean;
   layers?: Partial<Record<"Walls" | "Roof" | "Floor", BimLayer[]>>;
+  /** Hover label of a shared wall, in the user's language. */
+  sharedLabel?: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; content: THREE.Group } | null>(null);
@@ -165,15 +169,22 @@ export default function BuildingBim3D({ buildings, onPick, picked, partLabel, ex
       if (poly.length < 3) continue;
       const H = b.heightM, nF = Math.max(1, Math.round(b.floors)), fh = H / nF;
       const lbl = (p: BimPart) => `${b.label} · ${partLabel?.[p] ?? p}`;
-      const wallPos: number[] = [];
-      for (let i = 0; i < poly.length; i++) wallPos.push(...quad(poly[i]!, poly[(i + 1) % poly.length]!, 0, H, E));
-      add(geom(wallPos), b.color.Walls, "Walls", lbl("Walls"));
+      const mx = 111_320 * Math.cos((lat0 * Math.PI) / 180), my = 110_540;
+      const sharedPts: P[] = (b.shared ?? []).map(([lon, lat]) => [(lon - lon0) * mx, (lat - lat0) * my]);
+      const isShared = (i: number) => {
+        const a = poly[i]!, c = poly[(i + 1) % poly.length]!, m: P = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2];
+        return sharedPts.some((q) => Math.hypot(q[0] - m[0], q[1] - m[1]) < 1.2);
+      };
+      const wallPos: number[] = [], sharedPos: number[] = [];
+      for (let i = 0; i < poly.length; i++) (isShared(i) ? sharedPos : wallPos).push(...quad(poly[i]!, poly[(i + 1) % poly.length]!, 0, H, E));
+      if (wallPos.length) add(geom(wallPos), b.color.Walls, "Walls", lbl("Walls"));
+      if (sharedPos.length) add(geom(sharedPos), "#7d7d7d", "Walls", `${b.label} · ${sharedLabel ?? "Shared wall"}`, { transparent: true, opacity: 0.35 });
       // windows: per façade and floor, a row of panes adding up to the glazed share
       const winPos: number[] = [];
       for (let i = 0; i < poly.length; i++) {
         const a = poly[i]!, c = poly[(i + 1) % poly.length]!;
         const L = Math.hypot(c[0] - a[0], c[1] - a[1]);
-        if (L < 2.5) continue;
+        if (L < 2.5 || isShared(i)) continue;            // no windows in a wall shared with the neighbour
         const n = Math.max(1, Math.floor(L / 3.4));
         const wh = Math.min(1.5, fh * 0.55);
         const ww = Math.min((L / n) * 0.8, (b.windowShare * L * fh) / (n * wh));

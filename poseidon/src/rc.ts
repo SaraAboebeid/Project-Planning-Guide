@@ -19,6 +19,8 @@ export interface RcRes {
   u_source?: Partial<Record<UPart, USource>>;
   archetype?: string | null;
   floors_used?: number | null; height_used?: number | null;
+  /** Midpoints [lon, lat] of walls shared with the next entrance or block (no heat loss, no windows). */
+  party_walls?: [number, number][] | null;
   ach?: number; setpoint_c?: number;
   geometry?: Geometry; atemp?: number | null;
   /** Envelope areas the model used (m²) — what measures are costed on. */
